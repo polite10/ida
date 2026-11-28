@@ -46,7 +46,7 @@ Bilinen boşluk **G-K14** bu dilimde kapatıldı. Diğer 19 madde uygulanmışt�
 | 1 — G-K tablosu | Yukarıda; 20/20 kanıtlı, G-K14 boşluğu kapatıldı. |
 | 2 — G-K14/W5-K7 | Uygulandı ve test edildi (`test_gk14_bozuk_daraltici`; kabul testi güncellendi). |
 | 3 — W5-K5 | Uygulandı; `sim.kopru.olay_fire_kabul` ve `eksik_kume_tutarli` kabul edilmiş `FC_FIRE` ile geçiyor. |
-| 4 — Zaman çerçevesiz step | `ida_link_ust_cagri_gecerli`; take içinde savunma; üç çağrı yolu. Test: `protokol.birim.ust_parti` (sayaç) ve mevcut uçtan uca testler. |
+| 4 — Zaman çerçevesiz step | `ida_link_ust_cagri_gecerli`; take içinde savunma; üç çağrı yolu. Test: `protokol.birim.ust_komut` (`test_w5k70_zaman_cercevesiz_step`) ve mevcut uçtan uca testler. |
 | 5 — W5-K69 | Karar: yeni davranış yok; mevcut test değişmeden geçiyor. |
 | 6 — Tam tur | `host-debug`: `ctest -E host.cekirdek_siniri` → **510 testin 508'i geçti**, 2 düştü (`host.cmake_moduller.iki_dizin`, `host.cmake_moduller.bos_yol`; bu Mac'in bozuk CommandLineTools SDK'sı), 2 atlandı (`sim.a3.*web`). `host.cekirdek_siniri.*` (10 test) aynı SDK sorunu nedeniyle dışlandı. `host-release` ve `fw-release` koşulmadı; CI'ya bırakıldı. |
 | 7 — Kısa HIL | **Koşulmadı.** Bu worktree'de `ida_sim`/`fw-release` derlemesi yapılmadı; kart koşusu ayrı iş. |

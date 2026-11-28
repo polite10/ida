@@ -549,7 +549,7 @@ bool ida_link_ust_cagri_gecerli(ida_link_ust_t *l, const ida_in_t *in, ida_link_
         return true;
     }
     if (l != NULL) {
-        l->say[IDA_LINK_SAY_STEP_TF_YOK] += 1u;
+        l->ozel_step_tf_yok += 1u;
     }
     return false;
 }
@@ -578,7 +578,7 @@ ida_link_cagri_t ida_link_ust_take(ida_link_ust_t *l, ida_in_t *in)
         /* W5-K70 (savunma; olağan yolda erişilemez): step zaman çerçevesi ister. Platform
            sözleşme dışı girdi üretmez; üretilmişse step yapılmaz, çağrı ızgara sayılır ve
            IMU taşınmaz. Sayaç taşımada görünür. */
-        l->say[IDA_LINK_SAY_STEP_TF_YOK] += 1u;
+        l->ozel_step_tf_yok += 1u;
         tur = IDA_LINK_CAGRI_IZGARA;
         l->ozel_bek.imu_var = 0u;
     }

@@ -440,8 +440,7 @@ static void bozuk_alanli(ida_link_ust_rol_t rol)
     }
     for (size_t i = c0; i < ko_cagri_boy(); ++i) {
         TEST_ASSERT_EQUAL_HEX8_MESSAGE(0u,
-                                       (uint8_t)(ko_cagri(i)->narrow.mask &
-                                                 (uint8_t)~((1u << 2) | (1u << 3))),
+                                       (uint8_t)(ko_cagri(i)->narrow.mask & 0xF3u),
                                        "yalnız biçim hatası daraltıcılar mandalda (W5-K7)");
     }
     bozuk_yok();

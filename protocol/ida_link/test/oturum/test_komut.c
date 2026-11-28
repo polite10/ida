@@ -298,6 +298,19 @@ static void test_gk14_bozuk_daraltici(void)
     sonuc_bekle(820u, (uint8_t)IDA_ACK_ACCEPTED, (uint16_t)IDA_REASON_NONE);
 }
 
+/* W5-K70: step zaman çerçevesi ister; çağrı denetimi sayar, tick'i etkilemez. */
+static void test_w5k70_zaman_cercevesiz_step(void)
+{
+    ida_in_t in;
+    (void)memset(&in, 0, sizeof in);
+    TEST_ASSERT_FALSE(ida_link_ust_cagri_gecerli(&DT.l, &in, IDA_LINK_CAGRI_STEP));
+    TEST_ASSERT_EQUAL_UINT32(1u, DT.l.ozel_step_tf_yok);
+    in.tf.present = 1u;
+    TEST_ASSERT_TRUE(ida_link_ust_cagri_gecerli(&DT.l, &in, IDA_LINK_CAGRI_STEP));
+    TEST_ASSERT_TRUE(ida_link_ust_cagri_gecerli(&DT.l, &in, IDA_LINK_CAGRI_TICK_TF));
+    TEST_ASSERT_EQUAL_UINT32(1u, DT.l.ozel_step_tf_yok);
+}
+
 static void test_eski_oturum_komutu(void)
 {
     ida_in_t in;
@@ -338,6 +351,7 @@ int main(void)
     RUN_TEST(test_nihai_kimlikli_daraltici_mandala);
     RUN_TEST(test_donusum_hatalari);
     RUN_TEST(test_gk14_bozuk_daraltici);
+    RUN_TEST(test_w5k70_zaman_cercevesiz_step);
     RUN_TEST(test_eski_oturum_komutu);
     RUN_TEST(test_dup_penceresi_komutlari);
     return UNITY_END();

@@ -115,8 +115,7 @@ enum {
     IDA_LINK_SAY_EVENTS_SENT = 33,
     IDA_LINK_SAY_EVENTS_RESENT = 34,
     IDA_LINK_SAY_SESSIONS = 35,
-    IDA_LINK_SAY_STEP_TF_YOK = 36,       /* W5-K70: zaman çerçevesiz step engellendi  */
-    IDA_LINK_SAY_N = 37
+    IDA_LINK_SAY_N = 36
 };
 
 /* ------------------------------------------------------------------ */
@@ -347,6 +346,8 @@ typedef struct {
     uint8_t  ozel_nihai_bas;
     uint32_t ozel_nihai[IDA_LINK_UST_NIHAI_N];
     uint32_t ozel_last_cmd_id;
+    /* W5-K70: zaman çerçevesiz step engellendi sayısı (A1 sayaç listesinde değil; iç sayaç). */
+    uint32_t ozel_step_tf_yok;
 
     /* Olaylar */
     ida_link_ozel_olay_t ozel_olay[IDA_LINK_UST_N_OLAY];
