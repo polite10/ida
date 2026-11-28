@@ -200,6 +200,8 @@ void Kopru::Ic::oturum_bitti(bool planli, bool yeniden)
     }
     dar_bu_pencerede.fill(false);
     oturum_komutlari.clear();
+    fire_komutlari.clear();              /* W5-K5: oturum sonu yetki izleri silinir */
+    fire_kabul = {};
     sess_ = 0;
     durum = OturumDurumu::kapali;
     if (yeniden) {
