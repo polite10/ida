@@ -6,6 +6,13 @@ Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bi
 
 ## Şu an
 
+- **2026-11-29 ek kaydı (K35, K36):**
+  - K35/K36 dağılımı yürütülüyor; testler duruyor.
+  - Sözleşme notları işlendi (A1 1.0.2, A2 1.0.1, A3 1.0.2, A4 1.0.2, A6 1.0.1; iskelet 0.13; README güncellendi). Uygulama bekleyen: W5-K7, W5-K5, W5-K71. Karar bekleyen: W5-K71 ile A1-K79.
+  - Ortak çekirdek `is/cekirdek-sol` dalında (commit edilmedi): `gpt-6.1-sol` beş maddeyi yazdı (W5-K71, görev süreleri, kestirim, SCAN, MANUAL); mimar incelemesi iki emniyet bulgusu çıkardı (S1: `DEPTH_HOLD`'da bağlantı kaybında eski `MANUAL` komutu; S2: toplam görev süresinin acilde durması — kaynağı görev belgesindeki mimar ifade hatası); `gpt-6.2-sol` düzeltiyor (W5-K72).
+  - Simülatör `is/sim-gemini` dalında Gemini 4 Neon çalışıyor (ilk tur bir derleme komutu reddedilince bitti; komutsuz sürdürüldü). 3B görünüm `is/viz-astra` dalında `gpt-6.2-astra` çalışıyor.
+  - `agy` 1.5.20 Google imzası doğrulanarak kuruldu.
+  - Web ve kart ekranı düzeltmeleri bu dalda (yalnız derlendi). Hiçbir şey push edilmedi.
 - **2026-11-29 kaydı:**
   - `main` ucu `557a22d` (PR #60 birleşik). Açık PR: #61 (taslak, Windows CI başarısız), #59 (çakışmalı; K33 bu dalı seçmişti ama `main`'e #60 girdi: karar bekliyor), #7.
   - Kart sonar ekranı (K34) `is/w5-kart-ekran` dalında, push edilmedi; ayrıntı ve ölçümler `docs/gorevler/inceleme/W5-kart-ekran-inceleme.md`; kartta şu an ekranlı deneme sürümü yüklü; fiziksel panel doğrulanmadı; açık B6–B9.

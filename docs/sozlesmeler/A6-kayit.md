@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Sözleşme | A6 |
-| Sürüm | 1.0 (donduruldu, 2026-11-21; dosya sürümü `a6_surumu = 1.0`) |
+| Sürüm | 1.0.1 (2026-11-29; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0 2026-11-21'de donduruldu; dosya sürümü `a6_surumu = 1.0` ve `a6-kanallar.json` değişmedi |
 | Durum | **Donduruldu (2026-11-21; kullanıcı kararı K20).** Fark incelemesi turunun (D-17…D-27) düzeltmeleri sol'a yeniden incelettirilmedi; kalan hatalar uygulama sırasında bulunur ve küçük sürüm artışıyla (1.0.x) düzeltilir. |
 | Tarih | 2026-11-19; düzeltme turu 1: 2026-11-20 (`docs/sozlesmeler/inceleme/A3A6-yanit.md`); düzeltme turu 2: 2026-11-20 (`docs/sozlesmeler/inceleme/A3A6-yanit-2.md`); çapraz uyum turu: 2026-11-20 (`docs/gorevler/W1-uyum.md`, §12) |
 | Görev | `docs/gorevler/W1-A3A6.md` |
@@ -52,6 +52,7 @@ Bu belge kural yazar; gerekçe 08 §2.6 ve §3.5'tedir. Makinece okunur dosya bu
 
 - Bir çalıştırma bir dosyadır: `<kayit_dizini>/<run_id>.mcap`. `run_id` A3-K63'teki biçimdedir (`YYYYMMDD-hhmmss-xxxxxx`).
 - Varsayılan kayıt dizini sim sunucusunun çalışma dizinindeki `kayitlar/`'dır; kayıtlar depoya girmez (`.gitignore`; AGENTS.md "Git").
+  - **1.0.1 notu (W5-K40) — `ida_sim` kaydı yalnız `--kayit-dizini` ile açar:** Kayıt yalnız `--kayit-dizini <dizin>` verildiğinde açılır. Seçenek yokken dosya açılmaz, kayıt iş parçacığı başlamaz ve çıktılar kaydın bağlanmasından öncekiyle bayt bayt aynıdır. Bu, yukarıdaki varsayılan `kayitlar/` dizininden ve A6-K01'in "her canlı ve tekrar çalıştırması için bir dosya açılır" hükmünden bilinçli sapmadır (not geçerlidir). Kademe senaryonun `kalite.kayit` alanından gelir. Düzen A2'deki `--a2-port` ile aynıdır (W5-K31).
 
 ### 3.2 MCAP kayıtlarının kullanımı
 
@@ -70,6 +71,8 @@ MCAP biçimi birincil kaynaktan doğrulandı (https://mcap.dev/spec ve https://m
 | Attachment | §3.6'daki ekler; ekler parça içine yazılmaz (spec) |
 
 `ida-yuk-v1` ve `ida-ikili-v1` MCAP kaydındaki iyi bilinen kodlamalar listesinde yoktur (registry: ileti kodlamaları `ros1`, `cdr`, `protobuf`, `flatbuffer`, `capnproto`, `cbor`, `msgpack`, `json`; şema kodlamaları `protobuf`, `flatbuffer`, `capnproto`, `ros1msg`, `ros2msg`, `ros2idl`, `omgidl`, `jsonschema`). Registry kayıtlı olmayan kodlama hakkında bir şey söylemez; genel MCAP okuyucularının bu kanalları açıp çözemeyeceği beklenir, çizebileceği iddia edilmez.
+
+**1.0.1 notu (W5-K39) — veri bölümü CRC'si zorunlu; okuyucunun güvence kısıtları.** (a) Yazıcı veri bölümü CRC'sini (`data_section_crc`) her kapanış yolunda yazar; `DataEnd{0}` yazılmaz. Kapsam, kitaplığın davranışıdır (`foxglove/mcap` 2.1.3): dosyanın ilk baytından (baştaki sihirli baytlar dahil) Data End kaydının başına kadar. (b) Okuyucu bu CRC'yi doğrular; uyuşmazlıkta dosya `bozuk`'tur; değeri 0 olan (yazılmamış) dosya `izleme`'yi aşamaz. (c) §3.6'nın zorunlu eklerinden biri ya da zorunlu üst veri anahtarı eksikse güvence `izleme`'dir. (d) Okuyucu öneki dosyanın kendi içeriğiyle sınırlar (düzeyin kanallarında görülen ilk `kayit/eksik` adımı; dosyada yazılmış son fizik adımı; erken kapanmış kayıt öneksiz güvence veremez) ve güvenceyi hiçbir zaman kapanış kaydındakinin üstüne çıkarmaz. Yukarıdaki tablonun Data End satırındaki "kitaplığın varsayılanlarıyla yazılır" ifadesinden bilinçli sapmadır (not geçerlidir).
 
 ### 3.3 Kanal kataloğu
 
@@ -519,8 +522,10 @@ A3 ile ortak yüklerin tabloları A3 §3.4'tedir ve burada yinelenmez: `yuk_cali
 ### 4.1 Yazma
 
 - **A6-K01** Her canlı ve tekrar çalıştırması için bir dosya açılır (A3-K108); dosya adı `<run_id>.mcap`'tir ve aynı adlı dosya varsa yazıcı onu ezmez, çalıştırma başlamaz (ön denetim `kayit_disk_alani` maddesi `kaldi`, ileti "dosya var").
+  - **1.0.1 notu (W5-K40):** `ida_sim` dosyayı yalnız `--kayit-dizini` verildiğinde açar (§3.1'in 1.0.1 notu).
 - **A6-K02** Dosya MCAP büyük sürüm 0 biçimindedir; Header `profile` alanı `ida`'dır.
 - **A6-K03** Yazıcı `foxglove/mcap` C++ kitaplığıdır (Ö7, Ç11); sürümü W2'de paket yöneticisiyle sabitlenir ve `bagimliliklar` üst verisine yazılır. Yazım parçalıdır; sıkıştırma zstd'dir; parça hedef boyutu 1 MiB sıkıştırmasız veridir (kitaplığın `DefaultChunkSize` değeri; hedeftir, bir kayıt kadar aşılabilir); parça CRC'si (A6-K51), ileti indeksleri ve özet bölümü kitaplık varsayılanlarıyla açıktır. Sıkıştırmadan kazanç olmayan parçayı kitaplık sıkıştırmasız yazabilir (`forceCompression = false`, kitaplık varsayılanı).
+  - **1.0.1 notu (W5-kayit incelemesi, PR #52) — parça hedefi:** Parantez içindeki "kitaplığın `DefaultChunkSize` değeri" ifadesi yanlıştır: `foxglove/mcap` 2.1.3'te `DefaultChunkSize` 768 KiB'dır (`types.hpp`). Parça hedefi 1 MiB (1 048 576 B) olarak kalır ve sayı yazıcıya açıkça verilir (`a6-kanallar.json` `parca_hedefi_bayt`; `sim/kayit/src/mcap_yazim.cpp`). Veri bölümü CRC'si için §3.2'nin 1.0.1 notu.
 - **A6-K04** Yazıcı açık parçayı en geç 1 s duvar saatinde bir kapatır (`McapWriter::closeLastChunk`; mimari seçimi, tahmin). Böylece çökmede kaybolan veri en çok son parçanın verisidir.
 - **A6-K05** Dosyaya tek bir iş parçacığı (kayıt yazıcısı) yazar. Kitaplığın yazıcısının iş parçacığı güvenliği belgelenmemiştir (`writer.hpp`'de buna dair açıklama yok; 08 §3.5).
 - **A6-K06** Üreticiler (dünya, HIL G/Ç, A3 sunucusu, A2 kare alıcısı, A8 kayıt alıcısı) veriyi yazıcıya üretici başına ayrı tek üretici–tek tüketici halka tamponlarıyla verir. Tampon doluysa üretici iletiyi atar, düşen iletinin kanalını, sim zamanını ve adımını kendi düşme sayaçlarında biriktirir ve beklemez; hiçbir üretici kayıt nedeniyle beklemez (04 §2.12; 08 §2.1).
@@ -563,6 +568,7 @@ A3 ile ortak yüklerin tabloları A3 §3.4'tedir ve burada yinelenmez: `yuk_cali
 
 - **A6-K30** Bir üreticinin halka tamponunda ileti düştüğünde yazıcı, üreticinin düşme sayaçlarındaki değişikliği gördüğü ilk fırsatta ve en geç 1 s içinde (duvar saati) her etkilenen kanal için bir `kayit/eksik` kaydı yazar (kanal, ilk ve son düşen iletinin sim zamanı ve adımı, düşen ileti sayısı, neden); `sayac/gercek_zaman.kayit_dusen` artar ve `kayit_eksik` olayı üretilir (AB-098).
 - **A6-K31** Disk yazma hatasında ya da disk dolduğunda yazıcı dosyayı özetiyle kapatmayı dener, `kayit_durumu` olayını (`disk_dolu` ya da `yazma_hatasi`) üretir ve `bitis_durumu`'nu buna göre yazar; çalıştırma kayıtsız sürer.
+  - **1.0.1 notu (W5-kayit incelemesi, PR #52; bilinçli sapma) — hata yolunda özet yok:** Disk yazma hatasında ya da disk dolduğunda dosya **özet bölümü olmadan** kapatılır: kesilen dosyaya kitaplığın özeti yazılamaz (MCAP'te özet isteğe bağlıdır). "Dosyayı özetiyle kapatmayı dener" ifadesi uygulanmaz. Uygulama (`sim/kayit/BENIOKU.md`, "Kapanış"): dosya son sağlam parçanın sonuna kesilir; kaybolan iletiler `kayit/eksik` olarak, ardından kapanış kaydı ve dosya sonu yazılır; bu da yazılamazsa dosya kapanmamış ama tutarlı kalır (kurtarma okuması, A6-K60).
 - **A6-K32** Kayıt eksikliği çalıştırmanın `gecerli` değerini değiştirmez (kayıt koşunun fiziği değil izidir; 08 §3.5); yalnız tekrar güvencesini daraltır (A6-K33).
 
 ### 4.6 Tekrar oynatmanın üç düzeyi ve yeniden kurma
@@ -577,6 +583,15 @@ A3 ile ortak yüklerin tabloları A3 §3.4'tedir ve burada yinelenmez: `yuk_cali
 | (d) `yeniden_kurma` | `tam`, `hil_1x` ya da `hil_bariyer` kaydı | `a1/sim_kart`, `a1/kart_sim` (alım damgalarıyla), `hil/oturum`, `hil/kart_acilis` (oturum başına açılış alanları), `hil/zaman_esleme` ve `hil/tf_yazim` (yalnız üst veri) | Kayıtlı sim → kart bayt blokları PC'deki ortak platform katmanı koduna verilir, bu katman çağrı girdilerini yeniden kurar ve PC'deki çekirdeği çağırır; her oturum kayıttaki açılış alanlarıyla yeniden başlatılır, el sıkışması karta karşı tekrar edilmez (A6-K56, K57) | **Güvence yoktur.** Kartın o koşudaki çıktılarıyla karşılaştırma yalnız raporlanır | — (güvence olmadığı için sürüm koşulu yoktur) |
 
 - **A6-K33** Kapanışta yazıcı `tekrar_guvencesi`'ni şöyle belirler: düzeyin kademe, kip ve kanal gereği sağlanan en yüksek düzey (`fizik` için `telemetri`; `girdi` için `tam` ve `sil` kipi; HIL kaydı en çok `fizik` verir, `yeniden_kurma` bir güvence düzeyi değildir); `olaylar` kademesinde `izleme`; A6-K38 ve A6-K53'teki durumlarda `yok`. O düzeyin gerektirdiği bir kanalda `kayit/eksik` kaydı varsa güvence o düzeyde **önek güvencesidir**: `guvence_on_eki_son_adim` = gereken kanallardaki ilk eksik adım − 1 yazılır ve güvence yalnız 0 … bu adım için geçerlidir; ilk eksik adım 0 ise o düzey verilmez ve bir alt düzeye inilir.
+  - **1.0.1 notu (W5-K39) — kip × kademe için beklenen en yüksek düzey** (Tablo 4.6'ya göre; kısıtlayan okuma). Hücre, kapanıştaki `tekrar_guvencesi`'nin o birleşimde alabileceği en yüksek değerdir; bu maddenin öteki koşulları (`yok` durumları, eksik kayıtta önek ve alt düzeye inme) ayrıca uygulanır. Bu tabloda olmayan (bilinmeyen) kip `izleme`'yi aşamaz.
+
+    | kip | `olaylar` | `telemetri` | `tam` |
+    |---|---|---|---|
+    | `sil` | `izleme` | `fizik` | `girdi` |
+    | `hil_1x`, `hil_bariyer` | `izleme` | `fizik` | `fizik` |
+    | `tekrar_fizik` | `izleme` | `fizik` | `fizik` |
+    | `tekrar_girdi_sil` | `izleme` | `izleme` | `izleme` |
+    | `tekrar_yeniden_kurma` | `izleme` | `izleme` | `izleme` |
 - **A6-K34** Bariyer beklemesi olan ya da gerçek zamanı kaçıran bir çalıştırmanın kaydı `fizik` düzeyini korur (komutlar kayıtlı adımlarda uygulanır). HIL kaydından `girdi` güvencesi hiçbir koşulda verilmez; kartın duvar saatine bağlı davranışı (gözetim, emniyet süreleri, bağlantı zaman aşımı) için güvence yoktur (iskelet §4; Ç1).
 - **A6-K35** Fizik yeniden koşturmada sim kayıtlı sürekli komutları ve tek seferlik olay kararlarını kaydedildikleri adımlarda uygular ve kararı yeniden hesaplar; aynı fizik sınırındaki emniyet işlemleri iskelet §3.2'deki sırayla (A3-K95) uygulanır. Yeniden hesaplanan karar kayıttakinden farklıysa kayıttaki uygulanır ve `uyari` olayı (`kod = tekrar_karar_farki`) üretilir.
 - **A6-K36** Fizik yeniden koşturmada sensör modelleri ve sonar tohumdan yeniden üretilir ve hiçbir yere iletilmez; sonar çıktısının kayıttakiyle eşitliği güvence değildir (Embree'nin bit eşitliği garantisi bulunamadı, aynı ikili ve platformda eşitlik M11/M15 ile doğrulanmadı; 08 §2.6.2). Fizik sonar çıktısını tüketmediği için kanonik fizik izi bundan etkilenmez.
@@ -801,3 +816,26 @@ Bu turda `docs/gorevler/W1-uyum.md`'nin A6'ya düşen maddeleri işlendi; kural 
 | A1-K127, K129 | A6-K57 (oturum sonu çağrısının izi); `sayac/gercek_zaman.komut_bayat_yetki` |
 | Fark incelemesi (W1-fark-sol-2: bulgu 2–5) | A6-K61 (sıra numaraları artan, ardışık değil); §6 (gereken kanal yoksa 422 `gecersiz_deger`, A3-K68); 10. başlık A4 md. 6 karşılandı; A6-K18 (her `kare_sirasi` için tek düşme kaydı) |
 | A2-K80, K96 | A6-K27 (yeni çalıştırma = yeni dosya; önceki oturumun kapanışı); `$defs/olay_surec_durumu.a2_veda_nedeni` (`yeni_calistirma` = 5 dahil) |
+
+---
+
+## Sürüm geçmişi
+
+`1.0.x` belge düzeltme sürümüdür (K20: dondurulmuş sözleşmenin hataları uygulama sırasında bulunur ve küçük sürüm artışıyla düzeltilir). Var olan maddelerin metni ve numaraları değişmez; her düzeltme ilgili maddenin ya da tablonun altına "1.0.x notu" olarak, kaynağı olan mimar kararıyla (`docs/gorevler/W5-ortak.md`) ve inceleme kaydıyla (`docs/gorevler/inceleme/W5-kayit-inceleme.md`) eklenir. Not ile 1.0 metni çelişirse not geçerlidir ve notta bu açıkça yazılıdır. Dosya sürümü (`a6_surumu`) ayrıdır: 1.0.x onu değiştirmez.
+
+| Sürüm | Tarih | Değişiklik |
+|---|---|---|
+| 1.0 | 2026-11-21 | Donduruldu (kullanıcı kararı K20). |
+| 1.0.1 | 2026-11-29 | W5 mimar kararlarının ve PR #52 incelemesinin notları (K35: sözleşmelerin tamamlanması). `docs/sozlesmeler/sema/a6-kanallar.json`, yük düzenleri ve kanal kataloğu değişmedi; yeni kural numarası yok. |
+
+**1.0.1 notları** (hepsi `sim/kayit` ve `sim/sunucu` koduyla karşılaştırıldı; yeni test koşturulmadı):
+
+| Kaynak | Not düşülen yer | Konu |
+|---|---|---|
+| PR #52 incelemesi | A6-K03 | `DefaultChunkSize` 1 MiB değil 768 KiB'dır; 1 MiB hedef açıkça verilir |
+| W5-K39 | §3.2 | Veri bölümü CRC'si zorunlu; okuyucunun güvence kısıtları |
+| PR #52 incelemesi | A6-K31 | Hata yolunda dosya özet bölümü olmadan kapatılır |
+| W5-K39 | A6-K33 (Tablo 4.6) | Kip × kademe için beklenen en yüksek düzey |
+| W5-K40 | §3.1; çapraz: A6-K01 | `ida_sim` kaydı yalnız `--kayit-dizini` ile açar |
+
+**Bu sürümde yapılmayanlar:** `yuk_kayit_eksik.neden` kapalı listesine sıra sınırı için ayrı değer eklenmesi (şema değişikliği; PR #52 incelemesinde "küçük sürüm adayı"; mimar kararı yok; bugün `yazma_hatasi` kullanılıyor).

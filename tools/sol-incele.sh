@@ -12,7 +12,7 @@
 #   -1 <ilk>        İkinci inceleme kipinde ilk incelemenin dosyası
 #
 # Ortam değişkenleri:
-#   CODEX_MODEL   Kullanılacak model (varsayılan: gpt-6.1-sol)
+#   CODEX_MODEL   Kullanılacak model (varsayılan: gpt-6.2-sol; K36)
 #   DRY_RUN=1     Codex'i çalıştırmadan istemi ekrana yazar
 #
 # Seçenekler konumsal argümanlardan önce gelir. Codex effort'u açıkça `high` verilir (karar günlüğü K14).
@@ -24,7 +24,7 @@ set -euo pipefail
 
 KOK="$(cd "$(dirname "$0")/.." && pwd)"
 LOG="$KOK/.codex-log"
-MODEL="${CODEX_MODEL:-gpt-6.1-sol}"
+MODEL="${CODEX_MODEL:-gpt-6.2-sol}"
 YANIT=""
 ILK=""
 

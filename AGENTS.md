@@ -74,6 +74,8 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 
 **2026-11-29 kullanıcı kararı (K35):** Ortak çekirdek Sol'a (`gpt-6.1-sol`), simülatör Antigravity'deki Gemini 4 Neon'a, 3B görünüm kullanım sınırı kalırsa GPT Astra'ya, yetmezse Gemini 4 Neon'a yaptırılır. Kart yazılımını, kart–simülatör bağlantısını ve web panellerini mimar oturumu yazar; gerekirse Opus alt agent'ı kullanır, Opus hata verirse kendisi yazar (bu işlerde "mimar kod yazmaz" kuralının önüne geçer). Testler şimdilik duruyor: yeni test yazılmaz ve koşturulmaz, yalnız derleme denetimi yapılır; emniyet zincirine dokunan değişiklik, testler açılıp bağımsız kabul testi yazılmadan birleştirilmez (K20). Atış kontrol kodu, karttaki hedef algılama ve torpido fiziği hiçbir agent'a verilmez. Commit'i yine `ida-kayit` atar.
 
+**2026-11-29 kullanıcı kararı (K36):** Sol işlerinde (yazım ve inceleme) bundan sonra `gpt-6.2-sol` kullanılır; `gpt-6.1-sol` yeni işte kullanılmaz. Bu dosyada `gpt-6.1-sol` yazan yerlerin önüne geçer.
+
 1. Mimar oturum kullanıcıyla kararları netleştirir, fikir yapısını kurar, görev belgelerini yazar, alt agent'ları gönderir ve çıktıları denetler. Kod yazmaz ve commit atmaz.
 2. Araştırma ve uygulama işleri alt agent'lara verilir. Codex `gpt-6.1-sol` yalnızca inceleme için değil kodlama için de kullanılabilir.
 3. Yazan ile inceleyen farklı model ailesinden olur: Claude'un yazdığını sol, sol'un yazdığını Claude inceler. Aynı iş iki modele yazdırılmaz.

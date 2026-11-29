@@ -76,6 +76,8 @@ Uygulama sırasında bulunanlar; sözleşme dosyaları şimdi değiştirilmez, n
 
 W3'te biriken öteki notlar (`SAFETY_CLOSE` `safety_rev`, `yuk_ping1d` menzil penceresi, A7-K22 Godot davranışı, A2-K15/K62) ilgili işlerin raporlarındadır; toplu işlemede bu tabloya alınır.
 
+**2026-11-29 durumu (belge işi; karar günlüğü K35).** 1.0.1'de işlenmemiş olan W4 notları işlendi: W4-K27, W4-K28 (2) ve W4-K30 (1) → A3 1.0.2; W4-K30 (2), (3) → A1 1.0.2 (K30 (2) için A4-K66'ya çapraz not, A4 1.0.2); yukarıdaki "W4-K19 (a)'nın daraltılması" → A3 1.0.2 (A3-K54). W4-K28 (1) geçiciydi ve W4-duraklat (PR #44) ile kalktı. W3'te biriken notlardan A2-K15/K62, W5-K28 ile A2 1.0.1'e girdi; `SAFETY_CLOSE` `safety_rev`, `yuk_ping1d` menzil penceresi ve A7-K22 için karar metni hâlâ yok.
+
 ## Bilinen açık konular (W4 içinde izlenir)
 
 - Kart: tel katmanının oturumdaki maliyeti 485 ns/B; periyot başına en kötü 0,63 ms (MP5 eşiği 0,50 ms; 394 600 periyodun 4'ünde aşıldı; ölçüm, kart, W3-kart dilim 2). `PARAM_SAVE`'i işleyen step 2,5 ms (bütçe 3,5 ms). İkisi de Z2 ölçümünden sonra değerlendirilir; şimdilik iş açılmadı.
