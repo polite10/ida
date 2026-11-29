@@ -58,3 +58,26 @@ Ekran sayaçları (açık): başlatma kodu 0; alınan satır 608, atlanan 0; çi
 - **B9 — alt şeritte yazı artığı.** Ortalanan satırın genişliği değişince eski pikseller kalıyor ("SATIIR", "DIPI").
 
 Denenmeyenler: gerçek `ida_sim` ile HIL (sonar için sürüm derlemesi, o da vcpkg ister), Windows derlemesi, uzun süreli koşu.
+
+## İkinci kart denemesi (mimar; 2026-11-29, düzeltmelerden sonra)
+
+Kullanıcının isteğiyle ("Evet, ekranlı yükle") `is/w5-hil` kodundan (ölçüm bloğu `fw_git` = `0x7F9712F7`) `IDA_DISPLAY=ON` Release imajı yüklendi. Yeni ortak çekirdeği de içerir. Yapay veri `sahte_sim.py ekran`, 40 s, depodaki araçla (ek sarmalayıcı gerekmedi).
+
+| Ölçüm | Sonuç |
+|---|---|
+| Parti / eksik / birleşen / ızgara kaçırması | 8240 / 0 / 0 / 0 |
+| CRC hatası, sıra boşluğu | 0, 0 |
+| Sonar satırı: gönderilen / alınan / atlanan | 412 / 412 / 0 |
+| Ekran başlatma kodu | 0 |
+| Çizim dilimi en kötü; 200 µs üstü | 295 µs; 11 800 dilimin 420'si |
+
+Çerçeve tamponu ST-LINK ile işlemci durdurulmadan okundu (okuma 1,2 s sürer; akan görüntüde satırlar farklı anlardandır). Duruk görüntü için yalnız sonar satırlarını durdurup oturumu açık tutan, depoya girmeyen bir sarmalayıcı kullanıldı.
+
+- **B6:** birikmiş çizgi artığı görülmedi; duruk bir okumada tarama çizgisi merkezden kenara tek parça. Duvar yayı hâlâ kesik görünüyor (satır açı adımı 5 gradyan; nedeni ayrıca incelenmedi).
+- **B7:** kapandı: `sahte_sim.py ekran` kartta çalıştı.
+- **B8:** iyileşti ama **hedef tutmuyor** (açık).
+- **B9:** alt ve üst yazılarda eski harf kalıntısı görülmedi.
+- **B10 (yeni, görsel):** akış bitince gelen `VERI YOK` ekranında dış halkanın sağ ve alt teğet parçaları ile `2.25M` etiketi silinmeden kalıyor.
+- **B11 (yeni, görsel):** ikinci duruk okumada tarama çizgisinin iki ucu ve `TEMAS` işaretinin çoğu yoktu. Kodda `kaplama_kur` kaplamanın başında işareti ve çizgiyi siliyor, ikisi de dilimlenen kaplamanın sonunda yeniden çiziliyor; tek tampon olduğu için okuma bu araya denk gelmiş olabilir (çıkarım). Panelde titreme olup olmadığı **doğrulanmadı**.
+
+**Fiziksel panel görüntüsü hâlâ doğrulanmadı** (mimar ekranı göremez); kullanıcının bakması gerekir. Gerçek `ida_sim` sonar akışıyla denenmedi.

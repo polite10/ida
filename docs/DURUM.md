@@ -6,8 +6,12 @@ Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bi
 
 ## Şu an
 
+- **2026-11-29 (kart ekranı, ikinci deneme) kaydı (K38; günceldir):** olgular mimarın bildirdiğidir; ayrıntı `docs/gorevler/inceleme/W5-kart-ekran-inceleme.md`'de. Test koşulmadı.
+  - Kartta artık `is/w5-hil` kodundan `IDA_DISPLAY=ON` imajı var (`fw_git` `0x7F9712F7`).
+  - Yapay sonarla 40 s'de 412 satırın 412'si alındı, ızgara kaçırması 0. B7 kapandı; B6 ve B9 görüntüde görülmedi; B8 iyileşti ama açık; yeni görsel bulgular B10 ve B11.
+  - **Bekleyen:** fiziksel panele kullanıcının bakması (panel görüntüsü doğrulanmadı).
 - **2026-11-29 (ölçüm) kaydı (K37; günceldir; aşağıdaki kayıtların bu ölçümle eskiyen ifadeleri işaretlendi):** olgular mimarın bildirdiğidir; ayrıntı ve sayılar `docs/olcumler/W5-hil-bariyer.md`'de.
-  - Kullanıcı bariyerin kartta ölçülmesine izin verdi ("Evet, kartta ölç"). Karta `is/w5-hil` `7f9712f`'den ekransız `fw-release` yüklendi (önceki ekranlı deneme imajının yerine).
+  - Kullanıcı bariyerin kartta ölçülmesine izin verdi ("Evet, kartta ölç"). Karta `is/w5-hil` `7f9712f`'den ekransız `fw-release` yüklendi (önceki ekranlı deneme imajının yerine). *(Eski: kartta artık ekransız imaj yok; bkz. üstteki kart ekranı kaydı.)*
   - **Bariyer:** olağan 90 s koşuda iki kipte de kaçırılan parti 0, geçersizlik `0x0`. Sanal acil durdurmada iki kipte de acil boyunca fiziğe nötr dışı itici komutu giden satır 0, kaçırılan parti 0 (`hil` koşusunda geçersizlik `0x4`). Sim süreci 0,9–1,1 s arayla 25 ms donduruldu (iki tekrar): `hil` 12 ve 13 parti kaçırdı, `hil_bariyer` 0; dondurmalı koşular iki kipte de geçersiz işaretli. Beklemeler en çok 0,093 ms: kartı milisaniye ölçeğinde bekleme ve `T_bekle` aşımı görülmedi; aradaki fark tümüyle kartı beklemeye bağlanamaz (AB-268).
   - **Yeni ortak çekirdek kartta ilk kez koştu:** `step` en kötü 1,25–1,27 ms, bütçe aşımı 0 (sonar yükü yok).
   - **Sınır ve açık:** bu bir kabul testi değildir; test koşulmadı. L1/L2 emülatör profilleri hâlâ hiç çalıştırılmadı. Emniyet zincirine dokunan dallar `main`'e birleştirilmez. Yeni açık bulgu AB-268.
@@ -23,7 +27,7 @@ Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bi
   - **Simülatör** (Gemini 4 Neon; `is/sim-gemini`: `fa6962f` ve düzeltme commit'i `020a1eb`): görevin 8 maddesi. İnceleme (`ida-inceleyici`) K21 sınıfında bulgu bulmadı, 12 bulgu; düzeltme turu ve mimarın dar denetimi tamam; AB-261…AB-264 açık. Ayrıntı: `docs/gorevler/inceleme/W5-sim-gemini-inceleme.md`.
   - **3B görünüm** (GPT Astra + Gemini; `is/viz-astra` `d4441c1`): Godot derleme denetimi ve model üretimi denetimi geçti; görüntü doğrulanmadı.
   - **Web** (`is/w5-kart-ekran`): acil durdurma bulguları (`3b84a7c`) ve `senaryo/yukle` 202 düzeltmesi (`f16a68a`); yalnız tip denetimi.
-  - **Kart sonar ekranı:** son düzeltmeler commit'li (`af2c063`) ama karta yüklenmedi; kartta ekranlı eski sürüm yüklü. *(Kısmen eski: kartta artık ekransız `fw-release` yüklü; ekran düzeltmeleri karta yüklenmiş değil; bkz. üstteki ölçüm kaydı.)*
+  - **Kart sonar ekranı:** son düzeltmeler commit'li (`af2c063`) ama karta yüklenmedi; kartta ekranlı eski sürüm yüklü. *(Kısmen eski: kartta artık ekransız `fw-release` yüklü; ekran düzeltmeleri karta yüklenmiş değil; bkz. üstteki ölçüm kaydı.)* *(Bu satır ve ölçüm notu da eski: kartta artık ekranlı yeni imaj var; bkz. üstteki kart ekranı kaydı.)*
   - **Sözleşme:** A3 1.0.3: `senaryo/yukle` için 202 `kuyrukta` (A3-K14'ten bilinçli sapma; mimar kararı).
   - *(eski)* **Sürecek iş (K37):** HIL adım bariyeri kipi ve bağlantı emülatörü, yerel dal `is/w5-hil`; mimar oturumu yazacak. Henüz kod yazılmadı.
   - **Sol incelemesi borcu:** web ve kart ekranı düzeltmeleri, yazılacak HIL kodu. *(Kısmen eski: bariyer kipi ve emülatörün ilk dilimi yazıldı; güncel borç üstteki kayıtta.)*
@@ -37,7 +41,7 @@ Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bi
   - Web ve kart ekranı düzeltmeleri bu dalda (yalnız derlendi). Hiçbir şey push edilmedi.
 - **2026-11-29 kaydı:**
   - `main` ucu `557a22d` (PR #60 birleşik). Açık PR: #61 (taslak, Windows CI başarısız), #59 (çakışmalı; K33 bu dalı seçmişti ama `main`'e #60 girdi: karar bekliyor), #7.
-  - Kart sonar ekranı (K34) `is/w5-kart-ekran` dalında, push edilmedi; ayrıntı ve ölçümler `docs/gorevler/inceleme/W5-kart-ekran-inceleme.md`; kartta şu an ekranlı deneme sürümü yüklü; fiziksel panel doğrulanmadı; açık B6–B9. *(B6–B9 ifadesi eski: düzeltmeleri `af2c063`'te commit'li; karta yüklenmedi, doğrulanmadı.)* *("Kartta şu an ekranlı deneme sürümü yüklü" ifadesi de eski: bkz. üstteki ölçüm kaydı.)*
+  - Kart sonar ekranı (K34) `is/w5-kart-ekran` dalında, push edilmedi; ayrıntı ve ölçümler `docs/gorevler/inceleme/W5-kart-ekran-inceleme.md`; kartta şu an ekranlı deneme sürümü yüklü; fiziksel panel doğrulanmadı; açık B6–B9. *(B6–B9 ifadesi eski: düzeltmeleri `af2c063`'te commit'li; karta yüklenmedi, doğrulanmadı.)* *("Kartta şu an ekranlı deneme sürümü yüklü" ifadesi de eski: bkz. üstteki ölçüm kaydı.)* *(Düzeltmeler için "karta yüklenmedi" ifadesi ve B6–B9'un durumu da eski: bkz. üstteki kart ekranı kaydı.)*
   - Web acil durdurma elle denendi (SIL, Chrome, penceresiz sim): tek adımlı basma, iki adımlı gevşetme, onay süresinin dolması beklendiği gibi. Gözlem: acil durdurma kalkınca araç silahlı ve AUTO kaldığı için itki kendiliğinden döndü (tasarım sorusu, karara bağlanmadı). Gözlem: Girdiler panelinde istek yokken "Bağlantı koptu; onay jetonu düştü" yazıyor. Bu deneme aşağıdaki çekirdek bulgusunu göremez (rapora göre sim'in bağımsız kapısı maskeler).
   - 28 Kasım'daki sol borç denetimlerinin beş raporu depoya alındı (statik inceleme; bulgular testle yeniden üretilmedi): W5-kontrol-acil #1 K21 kritik (çekirdekte acil durdurma geç uygulanabilir; `main`'de düzeltme yok); W5-a3-senaryo #1 K21 kritik (`sifirla` başlangıç emniyet girdisini koruyamayabilir) ve AB-260'ın K21 kritik sayılması önerisi; W5-web-emniyet: K21 bulgusu sahte sunucuda, panelde iki ayrı hata; W4-duraklat ve W5-kestirim-yatay düzeltme istiyor.
   - `is/sol-acil-notr` dalında W5-K71 birim testi taslağı (koşturulmadı, düzeltme kodu yok) ve `is/sol-kestirim-duzeltme` dalında küçük bir test değişikliği yerel commit'te.

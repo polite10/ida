@@ -53,7 +53,7 @@ python3 -I firmware/araclar/olcum_oku.py --onayar fw-release --json <dosya>     
 
 Bariyer kipi her iki tekrarda bütün yuvaları kurtardı ve koşuyu zamanlama bakımından geçersiz işaretledi (`kGecBariyer` biti dahil). Dondurmalar sırasında kart iki kipte de eşzamansız güvenli (nötr) çıktı üretti (37).
 
-**Beklemelerin anlamı sınırlıdır.** En uzun bekleme 0,093 ms, olağan yanıt süresi ise yaklaşık 1,7 ms. Bu, kurtarılan yanıtların büyük olasılıkla karttan zaten gelmiş ve bilgisayarda okunmayı beklediğini gösterir (çıkarım). Nedeni koddadır: `Calistirici::bekle_ve_oku` hedef an geçmişse seri portu okumadan döner (`main`'de de böyledir). Sim gerideyken `hil` kipi, gelmiş ama okunmamış yanıtı "kaçırıldı" sayabilir; bariyer döngüsü önce okur (AB-268). Bu yüzden 2.3'teki fark tümüyle "kartı bekleme"nin etkisi sayılmamalıdır.
+**Beklemelerin anlamı sınırlıdır.** En uzun bekleme 0,093 ms; yanıt süresinin ortancası ise bu koşularda 1,70 ms (2.3), olağan 90 s koşuda 1,88 ms (2.1). Bu, kurtarılan yanıtların büyük olasılıkla karttan zaten gelmiş ve bilgisayarda okunmayı beklediğini gösterir (çıkarım). Nedeni koddadır: `Calistirici::bekle_ve_oku` hedef an geçmişse seri portu okumadan döner (`main`'de de böyledir). Sim gerideyken `hil` kipi, gelmiş ama okunmamış yanıtı "kaçırıldı" sayabilir; bariyer döngüsü önce okur (AB-268). Bu yüzden 2.3'teki fark tümüyle "kartı bekleme"nin etkisi sayılmamalıdır.
 
 ### 2.4 Kart ölçüm bloğu (yeni ortak çekirdek kartta ilk kez)
 
