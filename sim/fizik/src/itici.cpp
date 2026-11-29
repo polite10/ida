@@ -150,7 +150,7 @@ std::string IticiModeliIc::kur(const IticiModeli& m, const Esc& esc)
     const std::size_t nv = m.gerilim_noktalari.size();
     if (nv < 2 || nv > 8 || m.azami_itki_ileri.size() != nv || m.azami_itki_geri.size() != nv ||
         m.tam_gaz_akimi.size() != nv) {
-        return bicim("A5-K30", "gerilim noktaları ve azami itki dizileri 2–8 elemanlı ve aynı uzunlukta olmalı");
+        return bicim("A5-K30", "gerilim noktaları, azami itki ve tam gaz akımı dizileri 2–8 elemanlı ve aynı uzunlukta olmalı");
     }
     if (!kesin_artan(m.gerilim_noktalari) || !hepsi_sonlu(m.gerilim_noktalari) ||
         m.gerilim_noktalari.front() <= 0.0) {
@@ -351,8 +351,8 @@ double IticiModeliIc::azami_itki(double v_bara, bool ileri) const
 
 double IticiModeliIc::tam_gaz_akimi(double v_bara) const
 {
-    if (!(v_bara >= 7.0)) {
-        return 0.0;   // ESC çalışma alanı dışı (04 §2.7.4)
+    if (!(v_bara >= 7.0) || V_.size() < 2u || Im_.size() != V_.size()) {
+        return 0.0;   // ESC çalışma alanı dışı (04 §2.7.4) ya da kurulmamış tablo
     }
     const std::size_t n = V_.size();
     if (v_bara >= V_[n - 1]) {

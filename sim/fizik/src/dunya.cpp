@@ -346,6 +346,10 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
             return hata("A5-K25", "itici matrisi B'nin rankı 6 değil");
         }
     }
+    if (a.itici_modeli.gerilim_noktalari.empty() || a.itici_modeli.tam_gaz_akimi.empty() ||
+        a.itici_modeli.tam_gaz_akimi.size() != a.itici_modeli.gerilim_noktalari.size()) {
+        return hata("A5-K30", "tam_gaz_akimi boş olamaz ve gerilim_noktalari ile aynı uzunlukta olmalı");
+    }
     if (std::string e = model.kur(a.itici_modeli, a.esc); !e.empty()) {
         return e;
     }
@@ -776,8 +780,13 @@ void Dunya::Ic::turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const
     V f_it{}, m_it{};
     for (int i = 0; i < kIticiSayisi; ++i) {
         const auto u = static_cast<std::size_t>(i);
-        const V p_it = p + R * r_i[u];
-        const double derinlik = dalga_var ? (p_it.z + dalga.yuzey_yuksekligi(p_it.x, p_it.y, t_s)) : p_it.z;
+        double derinlik = 0.0;
+        if (dalga_var) {
+            const V p_it = p + R * r_i[u];
+            derinlik = p_it.z + dalga.yuzey_yuksekligi(p_it.x, p_it.y, t_s);
+        } else {
+            derinlik = p.z + R.m[2][0] * r_i[u].x + R.m[2][1] * r_i[u].y + R.m[2][2] * r_i[u].z;
+        }
         const double beta = model.havalanma(derinlik);
         const double F = beta * y[u] * carpan[static_cast<std::size_t>(kanal[u])];
         f_it += F * e_i[u];
@@ -1011,10 +1020,9 @@ void Dunya::Ic::esc_guncelle()
         if (esc_hazir[k]) {
             continue;
         }
-        if (arac.esc.baslatma_suresi_ns == 0) {
-            esc_hazir[k] = true;
-            continue;
-        }
+        // Arıza sonrasında notr_basi[k] == -1'dir; baslatma_suresi_ns == 0 olsa bile en az bir adım
+        // nötr komut görülmeden (sonraki adımda t - notr_basi[k] >= 0) ESC hazır olmaz. İlk açılışta
+        // esc_hazir[k] kur() içinde baslatma_suresi_ns == 0 için zaten true başlatılmıştır.
         if (notr_basi[k] >= 0 && t - notr_basi[k] >= arac.esc.baslatma_suresi_ns) {
             esc_hazir[k] = true;
             continue;

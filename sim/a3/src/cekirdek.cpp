@@ -162,6 +162,8 @@ struct YinelemeKaydi {
     std::string govde;
     std::optional<std::string> run_id;
     Zaman zaman{};
+    bool isleniyor = false;
+    std::uint32_t komut_no = 0;
 };
 
 struct Jeton {
@@ -1949,9 +1951,23 @@ struct Cekirdek::Ic {
             is.istek_kimligi = istek_kimligi;
             is.zaman = simdi;
             if (!isci_gonder(std::move(is))) {
-                return ret("mesgul", "senaryo iş kuyruğu dolu", {}, no);
+                // A3-K53: iş kuyruğa alınamazsa yineleme kaydı bırakılmaz.
+                const Yanit ry = ret("mesgul", "senaryo iş kuyruğu dolu", {}, no);
+                komut_yanit_kaydet(no, istemci, yontem, yol, oz, istek_kimligi, simdi, ry, false);
+                yaz(b, ry);
+                return std::nullopt;
             }
             komut_kaydet(no, istemci, KomutDurum::kuyrukta);
+            if (yinelemeler.size() < sinir::yineleme_kaydi) {
+                YinelemeKaydi yk;
+                yk.yontem = yontem;
+                yk.yol = yol;
+                yk.ozet = oz;
+                yk.zaman = simdi;
+                yk.isleniyor = true;
+                yk.komut_no = no;
+                yinelemeler.insert_or_assign(std::make_pair(istemci, istek_kimligi), std::move(yk));
+            }
             b.asenkron_bekliyor = true;
             b.asenkron_kapat = b.govde_asildi || kapatma_istenir(b.istek);
             return std::nullopt;
@@ -2428,6 +2444,12 @@ struct Cekirdek::Ic {
         if (yit != yinelemeler.end()) {
             const YinelemeKaydi& k = yit->second;
             if (k.yontem == r.yontem && k.yol == r.yol && k.ozet == oz) {
+                if (k.isleniyor) {
+                    json::Nesne n;
+                    n.metin("sonuc", "kuyrukta").sayi_u("komut_no", k.komut_no).mantik("yineleme", true);
+                    yaz_ham(b, 202, "application/json", n.bitir());
+                    return;
+                }
                 std::string govde = k.govde;
                 if (govde.size() >= 2 && govde.front() == '{') {
                     govde.insert(1, "\"yineleme\":true,");
@@ -2471,7 +2493,7 @@ struct Cekirdek::Ic {
 
     void komut_yanit_kaydet(std::uint32_t no, std::uint32_t istemci, const std::string& yontem, const std::string& yol,
                             const std::array<std::uint8_t, 32>& oz, const std::string& istek_kimligi, Zaman simdi,
-                            const Yanit& y, bool yineleme_ekle = true)
+                            const Yanit& y, bool yineleme_ekle = true, bool yalniz_isleniyor_guncelle = false)
     {
         // Ret ise komut kaydı (kuyrukta olanlar alici_gonder'de kaydedildi).
         if (y.http >= 400) {
@@ -2485,7 +2507,24 @@ struct Cekirdek::Ic {
                              il != nullptr ? il->metin : std::string());
             }
         }
-        if (yineleme_ekle && yinelemeler.size() < sinir::yineleme_kaydi) {
+        if (!yineleme_ekle) {
+            return;
+        }
+        const auto anahtar = std::make_pair(istemci, istek_kimligi);
+        if (yalniz_isleniyor_guncelle) {
+            // A3-K53: eşzamansız iş açılırken eklenen "işleniyor" kaydı nihai yanıtla değiştirilir;
+            // süresi dolup ya da istemci silinip temizlenmişse yeniden diriltilmez.
+            const auto it = yinelemeler.find(anahtar);
+            if (it != yinelemeler.end() && it->second.isleniyor && it->second.komut_no == no) {
+                it->second.http = y.http;
+                it->second.govde = y.govde;
+                it->second.run_id = son_run_id;
+                it->second.zaman = simdi;
+                it->second.isleniyor = false;
+            }
+            return;
+        }
+        if (yinelemeler.size() < sinir::yineleme_kaydi) {
             YinelemeKaydi k;
             k.yontem = yontem;
             k.yol = yol;
@@ -2494,7 +2533,8 @@ struct Cekirdek::Ic {
             k.govde = y.govde;
             k.run_id = son_run_id;
             k.zaman = simdi;
-            yinelemeler.emplace(std::make_pair(istemci, istek_kimligi), std::move(k));
+            k.komut_no = no;
+            yinelemeler.emplace(anahtar, std::move(k));
         }
     }
 
@@ -3704,7 +3744,7 @@ struct Cekirdek::Ic {
                 if (s.aday.sonuc != SenaryoAdayi::Sonuc::hazir) {
                     const Yanit y = senaryo_aday_ret(s.aday, s.is.komut_no);
                     komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet,
-                                       s.is.istek_kimligi, simdi, y);
+                                       s.is.istek_kimligi, simdi, y, true, true);
                     if (b != nullptr && !b->kapanacak) {
                         yaz(*b, y);
                         asenkron_bitir(*b, simdi);
@@ -3715,7 +3755,7 @@ struct Cekirdek::Ic {
                     ayar.senaryo->aday_birak(s.aday.aday_id);
                     const Yanit y = ret("mesgul", "sunucu kapanıyor", {}, s.is.komut_no);
                     komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet,
-                                       s.is.istek_kimligi, simdi, y);
+                                       s.is.istek_kimligi, simdi, y, true, true);
                     if (b != nullptr && !b->kapanacak) {
                         yaz(*b, y);
                         asenkron_bitir(*b, simdi);
@@ -3727,7 +3767,7 @@ struct Cekirdek::Ic {
                 if (y.http != 202) {
                     ayar.senaryo->aday_birak(s.aday.aday_id);
                     komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet,
-                                       s.is.istek_kimligi, simdi, y);
+                                       s.is.istek_kimligi, simdi, y, true, true);
                     if (b != nullptr && !b->kapanacak) {
                         yaz(*b, y);
                         asenkron_bitir(*b, simdi);
@@ -3736,11 +3776,17 @@ struct Cekirdek::Ic {
                 }
                 SenaryoIs bekle = std::move(s.is);
                 const std::uint32_t bekle_no = bekle.komut_no;
+                const std::uint32_t bekle_istemci = bekle.istemci;
+                const std::string bekle_kimlik = bekle.istek_kimligi;
                 bekle.tur = SenaryoIsTuru::yukle_bekle;
                 bekle.aday_id = s.aday.aday_id;
                 bekle.aday_ozet = std::move(s.aday.ozet);
                 bekle.aday_rapor = std::move(s.aday.rapor_json);
                 if (!isci_gonder(std::move(bekle), true)) {
+                    if (const auto yit = yinelemeler.find(std::make_pair(bekle_istemci, bekle_kimlik));
+                        yit != yinelemeler.end() && yit->second.isleniyor && yit->second.komut_no == bekle_no) {
+                        yinelemeler.erase(yit);
+                    }
                     const Yanit ry = ret("mesgul", "sunucu kapanıyor", {}, bekle_no);
                     if (b != nullptr && !b->kapanacak) {
                         yaz(*b, ry);
@@ -3752,7 +3798,7 @@ struct Cekirdek::Ic {
             case SenaryoIsTuru::yukle_bekle: {
                 const Yanit y = senaryo_yukleme_yanit(s.yukleme, s.is.komut_no, s.is.aday_ozet, s.is.aday_rapor);
                 komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet, s.is.istek_kimligi,
-                                   simdi, y);
+                                   simdi, y, true, true);
                 if (b != nullptr && !b->kapanacak) {
                     yaz(*b, y);
                     asenkron_bitir(*b, simdi);

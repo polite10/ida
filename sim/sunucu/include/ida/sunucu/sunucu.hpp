@@ -251,8 +251,11 @@ struct Ayar {
 
     // SIL hız çarpanının başlangıç değeri (`--sil-hiz`; A3-K66 ile aynı düzenek: yalnız bekleme,
     // bayt akışı ve CSV değişmez). 0: olabildiğince hızlı (varsayılan). A3 açıkken panelin
-    // `calistirma/hiz` komutu bu değerin yerine geçer. Yalnız SIL.
+    // `calistirma/hiz` komutu bu değerin yerine geçer. Komut satırında verildiyse (0 dahil)
+    // senaryonun `calistirma.sil_hiz_carpani`/`sil_azami_hiz` alanlarından önceliklidir (W5-K38).
+    // Yalnız SIL.
     double sil_hiz = 0.0;
+    bool sil_hiz_verildi = false;   // --sil-hiz komut satırında verildi (0 dahil)
 };
 
 // Bir kontrol adımının kaydı (tests/zincir Satir ile aynı anlamlar; kart tarafı A1'den).

@@ -101,6 +101,7 @@ public:
         std::string depo_koku = ".";
         std::string dizin = "scenarios";    // depo köküne göre göreli, `/` ayırıcılı
         double sil_hiz = 0.0;               // plan denemesi için (yalnız uyarı metnini etkiler)
+        bool sil_hiz_verildi = false;       // --sil-hiz komut satırında verildi (0 dahil)
         bool sonar_acik = false;            // W5-a3-senaryo sol #2: sonar varlıkları da adayla dondurulur
         bool kayit_acik = false;            // AB-256: kayıt girdisi de hazırlıkta denenir
         bool karsi_verildi = false;         // AB-256: kip/karşı taraf uyumu hazırlıkta denetlenir

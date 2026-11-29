@@ -29,12 +29,14 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 
@@ -628,6 +630,8 @@ private:
     void a3_kalanlari_reddet();
     void a3_sunucuyu_durdur();
     void a3_yukleme_sonucu();
+    OnDenetimGirdisi on_denetim_girdisi_kur(bool a1_kaldi, std::string_view a1_hata = {}, bool a1_gecti = false) const;
+    void a3_on_denetim_yayinla(const OnDenetimRaporu& r);
     void a3_on_denetim_kaydet();
     bool a3_yeniden_iste_yeniden();
     bool a3_devam_edecek() const;
@@ -670,7 +674,7 @@ private:
     // ---- A6 kayıt (W5-bagla-kayit) ----
     // `kb_` null: kayıt kapalı (W5-K40: `--kayit-dizini` yok) → bugünkü davranış, hiçbir kayıt çağrısı yok.
     // Tek yapı, iki hedef (W5-K42): A3'e giden yük aynen kayda da verilir; A3 kapalıyken yalnız kayda.
-    bool kayit_baslat();
+    bool kayit_baslat(const OnDenetimRaporu* hazir_rapor = nullptr);
     void kayit_kapat(Sonuc& r) noexcept;
     void kayit_yayinla(std::uint64_t b);                 // A3 kapalıyken yayın noktası (dünya durumundan gelen kanallar)
     void kayit_denetim();                                // 1 Hz (duvar): taslak, sayaç ve durum olayları
@@ -845,8 +849,10 @@ private:
 
     // ---- A6 kayıt (W5-bagla-kayit) ----
     std::unique_ptr<KayitBaglanti> kb_;
+    std::string kayit_run_id_;                    // kayıt ve ön denetim raporunun ortak run_id'si (A3-K62)
     std::optional<KayitGirdisi> kayit_girdi_;     // senaryodan (dosya_plani); yalnız kayıt açıkken
     std::optional<OnDenetimRaporu> kayit_on_denetim_kaldi_;   // `kayit_disk_alani` kaldığında (A3-K62)
+    bool a3_on_denetim_yayinlandi_ = false;       // A3-K62: bir `baslat` için tek on_denetim_sonucu olayı
     std::uint64_t yayin_b_ = 0;                   // yayın noktasının sınırı (A3 kapalıyken a3_b_ ilerlemez)
     a3::yuk_sayac_gercek_zaman kayit_son_sayac_;  // kapanış kaydının `sayaclar` alanı
     sensor::EmniyetDurumu kayit_emn_;             // emniyet girdisi değişim denetimi (A3 kapalıyken)
@@ -1457,7 +1463,7 @@ bool Calistirici::dosya_plani()
         }
     }
     std::string hata;
-    if (!plan_kur(*cs.cozumlenmis, cs.rapor, plan_, hata, a_.sil_hiz)) {
+    if (!plan_kur(*cs.cozumlenmis, cs.rapor, plan_, hata, a_.sil_hiz, a_.sil_hiz_verildi)) {
         s_.hata = "senaryo bu dilimde yürütülemez: " + hata;
         s_.hata_turu = HataTuru::senaryo_yurutulemez;
         return false;
@@ -1762,11 +1768,25 @@ void Calistirici::plan_sinir(std::uint64_t b)
             }
             olay_sonucu(i, "uygulandi", t);
             break;
-        case PlanOlayTuru::itici:
-            itici_.push_back({o.kanal_maskesi, o.carpan,
+        case PlanOlayTuru::itici: {
+            std::uint8_t km = o.kanal_maskesi;
+            if (plan_.dosyadan) {
+                // A5 t1..t8 itici adını araç eşlemesiyle PWM kanalına çevir (esc_kayip ile aynı).
+                km = 0;
+                for (std::size_t j = 0; j < 8u; ++j) {
+                    if ((o.kanal_maskesi & (1u << j)) != 0u) {
+                        const int ch = arac_.iticiler[j].kanal;
+                        if (ch >= 0 && ch < 8) {
+                            km = static_cast<std::uint8_t>(km | (1u << static_cast<unsigned>(ch)));
+                        }
+                    }
+                }
+            }
+            itici_.push_back({km, o.carpan,
                               o.sure_ns > 0 ? t + o.sure_ns : std::numeric_limits<std::int64_t>::max(), o.kimlik, t});
             olay_sonucu(i, "uygulandi", t);
             break;
+        }
         case PlanOlayTuru::esc_kayip: {
             std::uint8_t km = 0;
             for (std::size_t j = 0; j < 8u; ++j) {
@@ -4556,28 +4576,54 @@ bool Calistirici::a3_bosta_bekle()
     }
 }
 
-// Ön denetim raporu (A3 §3.8, A3-K62): çalıştırma başlarken bir kez. Kayıt açıksa dosyanın eki olan
+OnDenetimGirdisi Calistirici::on_denetim_girdisi_kur(bool a1_kaldi, std::string_view a1_hata, bool a1_gecti) const
+{
+    OnDenetimGirdisi g;
+    g.run_id = !kayit_run_id_.empty() ? kayit_run_id_ : a3_run_id_;
+    g.kip = a_.kip == Kip::hil ? "hil_1x" : "sil";
+    g.senaryo_dogrulandi = plan_.dosyadan;   // W5-a3-senaryo sol #4: yerleşik senaryoda A5 doğrulaması yapılmadı
+    g.kayit_istendi = a_.kayit_acik;
+    if (a_.kayit_acik) {
+        g.kayit_dizini = a_.kayit_dizini;
+        g.disk_siniri_bayt = a_.kayit_disk_siniri_bayt;
+    }
+    g.a1_gecti = a1_gecti;
+    g.a1_kaldi = a1_kaldi;
+    g.a1_hata = std::string(a1_hata);
+    return g;
+}
+
+void Calistirici::a3_on_denetim_yayinla(const OnDenetimRaporu& r)
+{
+    if (a3_on_denetim_yayinlandi_ || yay_ == nullptr) {
+        return;
+    }
+    a3_on_denetim_yayinlandi_ = true;
+    if (kalici_ != nullptr && kalici_->hizmet) {
+        kalici_->hizmet->on_denetim_ekle(r.kimlik, r.json);
+    }
+    const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
+    const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
+    a3_olay(14, static_cast<std::uint8_t>(r.kaldi ? 2u : 0u), 0, kno, ist, r.olay_ozeti_json);
+}
+
+// Ön denetim raporu (A3 §3.8, A3-K62): SIL'de çalıştırma başlarken bir kez. Kayıt açıksa dosyanın eki olan
 // belge (aynı üretici; W5-K49), değilse aynı üreticiyle kayıtsız biçim. `GET /on_denetim` bunu verir
 // ve `on_denetim_sonucu` (tür 14) olayı aynı rapor kimliğiyle yayınlanır (W5-a3-senaryo sol #3, #4).
 void Calistirici::a3_on_denetim_kaydet()
 {
-    if (kalici_ == nullptr || !kalici_->hizmet) {
+    if (a3_on_denetim_yayinlandi_ || kalici_ == nullptr || !kalici_->hizmet) {
         return;
     }
-    const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
-    const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
     if (kb_) {
+        a3_on_denetim_yayinlandi_ = true;
         kalici_->hizmet->on_denetim_ekle(kb_->on_denetim_kimligi(), kb_->on_denetim_json());
+        const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
+        const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
         a3_olay(14, 0, 0, kno, ist, kb_->on_denetim_olay_ozeti());
         return;
     }
-    OnDenetimGirdisi g;
-    g.run_id = a3_run_id_;
-    g.kip = a_.kip == Kip::hil ? "hil_1x" : "sil";
-    g.senaryo_dogrulandi = plan_.dosyadan;   // W5-a3-senaryo sol #4: yerleşik senaryoda A5 doğrulaması yapılmadı
-    const OnDenetimRaporu r = on_denetim_kur(g);
-    kalici_->hizmet->on_denetim_ekle(r.kimlik, r.json);
-    a3_olay(14, static_cast<std::uint8_t>(r.kaldi ? 2u : 0u), 0, kno, ist, r.olay_ozeti_json);
+    a3_on_denetim_yayinla(on_denetim_kur(on_denetim_girdisi_kur(false)));
 }
 
 // Her çıkışın tek kapanış yolu: dünya döngüsü ve A1 kapanışı bitti. A2 ve kayıt kapanır (yeni dünya ya da
@@ -4965,13 +5011,15 @@ void Calistirici::kayit_oge(std::size_t i, const char* sonuc, std::int64_t t, co
 
 // Kayıt dosyasını açar: dünya ve köprü kuruldu, A1 oturumu henüz kurulmadı, ilk fizik adımından önce.
 // false: dosya açılamadı (aynı adlı dosya varsa A6-K01) → çalıştırma başlamaz.
-bool Calistirici::kayit_baslat()
+bool Calistirici::kayit_baslat(const OnDenetimRaporu* hazir_rapor)
 {
     s_.kayit.istendi = true;
     KayitBaglantiAyari ba;
     ba.dizin = a_.kayit_dizini;
     // A3 açıksa A3'ün kimliği (dosya adı = A3 run_id); yalnız sınamada sabitlenebilir.
-    ba.run_id = !a_.kayit_run_id.empty() ? a_.kayit_run_id : (!a3_run_id_.empty() ? a3_run_id_ : a3b::run_id_uret());
+    ba.run_id = !kayit_run_id_.empty()
+                    ? kayit_run_id_
+                    : (!a_.kayit_run_id.empty() ? a_.kayit_run_id : (!a3_run_id_.empty() ? a3_run_id_ : a3b::run_id_uret()));
     ba.a1_run_id = std::to_string(k_->run_id());
     ba.kip = a_.kip == Kip::sil ? "sil" : "hil_1x";
     ba.tohum = std::to_string(a_.tohum);
@@ -4983,6 +5031,9 @@ bool Calistirici::kayit_baslat()
     ba.halka_bayt = a_.kayit_halka_bayt;
     ba.ilk_sira = a_.kayit_ilk_sira;
     ba.disk_siniri_bayt = a_.kayit_disk_siniri_bayt;
+    if (hazir_rapor != nullptr) {
+        ba.on_denetim_raporu = *hazir_rapor;
+    }
     ba.girdi = *kayit_girdi_;
     std::string hata;
     OnDenetimRaporu basarisiz;
@@ -5145,14 +5196,15 @@ Sonuc Calistirici::kos_ic()
         }
         plan_ = yerlesik_plan(a_);
     }
-    if (a_.sil_hiz > 0.0 && a_.kip != Kip::sil) {
+    const bool sil_hiz_cli = a_.sil_hiz_verildi || a_.sil_hiz > 0.0;
+    if (sil_hiz_cli && a_.kip != Kip::sil) {
         s_.hata = "--sil-hiz yalnız SIL kipinde kullanılabilir (HIL duvar saatine kilitlidir)";
         s_.hata_turu = HataTuru::kullanim;
         return s_;
     }
     if (a_.kip == Kip::sil) {
-        if (a_.sil_hiz > 0.0) {
-            hiz_ = a_.sil_hiz;   // W5-K38: komut satırı --sil-hiz senaryo alanlarından önceliklidir
+        if (sil_hiz_cli) {
+            hiz_ = a_.sil_hiz;   // W5-K38: komut satırı --sil-hiz (0 dahil) senaryo alanlarından önceliklidir
         } else if (plan_.dosyadan) {
             // A5 §3.8: sil_azami_hiz = true → 0 (olabildiğince hızlı); false → sil_hiz_carpani.
             hiz_ = plan_.sil_azami_hiz ? 0.0 : plan_.sil_hiz_carpani;
@@ -5289,19 +5341,69 @@ Sonuc Calistirici::kos_ic()
         s_.hata = "başlangıç emniyet durumu kurulamadı";
         return s_;
     }
-    // ---- A6 kayıt dosyası (W5-bagla-kayit; W5-K40): yalnız --kayit-dizini verildiyse. Dünya ve köprü
-    // kuruldu; A1 oturumu ve ilk fizik adımı henüz yok. Aynı adlı dosya varsa çalıştırma başlamaz (A6-K01).
-    if (a_.kayit_acik && !kayit_baslat()) {
+    if (a_.kayit_acik || yay_ != nullptr) {
+        kayit_run_id_ = !a_.kayit_run_id.empty() ? a_.kayit_run_id
+                        : (!a3_run_id_.empty() ? a3_run_id_ : a3b::run_id_uret());
+    }
+    const bool hil_kip = a_.kip == Kip::hil;
+    auto hil_on_denetim_kaldi_bitir = [&]() {
+        const OnDenetimRaporu od = on_denetim_kur(on_denetim_girdisi_kur(true, s_.hata));
+        if (a_.kayit_acik && !kb_) {
+            const std::string eski_hata = s_.hata;
+            if (!kayit_baslat(&od) && !eski_hata.empty()) {
+                s_.hata = eski_hata;
+            }
+        }
+        if (yay_ != nullptr) {
+            if (!s_.sinyal_kesti) {
+                a3_on_denetim_yayinla(od);
+            }
+            a3_gecis(a3::CalistirmaDurumu::yuklendi, "on_denetim_kaldi", true);
+            a3_on_denetim_kaldi_ = true;   // kayıt kapanışı: `on_denetim_kaldi` (A6-K45); `durduruldu` değil
+            s_.calistirma_sonu = "yuklendi";
+            if (a3_baslat_komutu_) {
+                a3_sonuc(*a3_baslat_komutu_, false, 0, "on_denetim_kaldi");
+                a3_baslat_komutu_.reset();
+            }
+            a3_bitir();
+        }
+    };
+    // ---- A6 kayıt dosyası (W5-bagla-kayit; W5-K40): yalnız --kayit-dizini verildiyse.
+    // SIL'de dosya oturumdan önce açılır (davranış değişmez). HIL'de A3-K62 gereği ön denetim
+    // raporu ve kayıt eki A1 el sıkışmasının sonucu belli olduktan sonra aynı belge olarak üretilir;
+    // yalnız disk alanı denetimi el sıkışmadan önce yapılır.
+    if (hil_kip) {
+        if (a_.kayit_acik) {
+            s_.kayit.istendi = true;
+            std::error_code ec;
+            std::filesystem::create_directories(std::filesystem::path(a_.kayit_dizini), ec);
+            if (ec) {
+                s_.kayit.hata = "kayıt dizini oluşturulamadı: " + a_.kayit_dizini + ": " + ec.message();
+                s_.hata = "kayıt açılamadı: " + s_.kayit.hata;
+                return s_;
+            }
+            const OnDenetimRaporu od = on_denetim_kur(on_denetim_girdisi_kur(false));
+            if (od.kaldi) {
+                s_.kayit.hata = od.kaldi_ileti;
+                s_.hata = "kayıt açılamadı: " + od.kaldi_ileti;
+                if (yay_ != nullptr) {
+                    a3_on_denetim_yayinla(od);
+                    a3_on_denetim_kaldi_ = true;
+                    s_.calistirma_sonu = "yuklendi";
+                    if (a3_baslat_komutu_) {
+                        a3_sonuc(*a3_baslat_komutu_, false, 0, "on_denetim_kaldi");
+                        a3_baslat_komutu_.reset();
+                    }
+                    a3_bitir();
+                }
+                return s_;
+            }
+        }
+    } else if (a_.kayit_acik && !kayit_baslat()) {
         if (yay_ != nullptr && kayit_on_denetim_kaldi_.has_value()) {
             // A3-K62 (W5-a3-senaryo sol #3): başarısız ön denetim raporu saklanır ve `on_denetim_sonucu`
             // olayı yayınlanır; `baslat` `on_denetim_kaldi` ile reddedilir.
-            const OnDenetimRaporu& od = *kayit_on_denetim_kaldi_;
-            if (kalici_ != nullptr && kalici_->hizmet) {
-                kalici_->hizmet->on_denetim_ekle(od.kimlik, od.json);
-            }
-            const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
-            const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
-            a3_olay(14, 2, 0, kno, ist, od.olay_ozeti_json);
+            a3_on_denetim_yayinla(*kayit_on_denetim_kaldi_);
             a3_on_denetim_kaldi_ = true;
             s_.calistirma_sonu = "yuklendi";
             if (a3_baslat_komutu_) {
@@ -5313,7 +5415,9 @@ Sonuc Calistirici::kos_ic()
         return s_;
     }
     if (yay_ != nullptr) {
-        a3_on_denetim_kaydet();   // GET /on_denetim (W5-a3-senaryo); kayıt açıksa dosya ekiyle aynı belge
+        if (!hil_kip) {
+            a3_on_denetim_kaydet();   // SIL: davranış bugünkü gibi (A1 öncesi; kayıt açıksa ekle aynı)
+        }
         // A3-K62, K63: çalıştırma başladı (baslat ya da kendiliğinden); ön denetim A1 el sıkışmasıdır.
         a3d_.run_var = true;
         metin_kopyala(a3p_.run_id, a3_run_id_);
@@ -5371,6 +5475,9 @@ Sonuc Calistirici::kos_ic()
         kopru::SozdeUcbirim su = kopru::sozde_ucbirim_ac(hata);
         if (!su.ana) {
             s_.hata = hata;
+            if (hil_kip) {
+                hil_on_denetim_kaldi_bitir();
+            }
             return s_;
         }
         kopru::SeriAyar sea;
@@ -5378,6 +5485,9 @@ Sonuc Calistirici::kos_ic()
         tas_ = kopru::seri_ac(su.yol, sea, hata);
         if (!tas_) {
             s_.hata = "seri_ac(" + su.yol + "): " + hata;
+            if (hil_kip) {
+                hil_on_denetim_kaldi_bitir();
+            }
             return s_;
         }
         kopru::KarsiAyari kk;
@@ -5386,6 +5496,9 @@ Sonuc Calistirici::kos_ic()
         ic_ = std::make_unique<kopru::KarsiTaraf>(std::move(su.ana), kk);
         if (!ic_->kur()) {
             s_.hata = "karşı taraf: " + ic_->hata();
+            if (hil_kip) {
+                hil_on_denetim_kaldi_bitir();
+            }
             return s_;
         }
         karsi_is_ = std::thread([this] { ic_->calistir([this] { return dur_.load(); }); });
@@ -5395,6 +5508,9 @@ Sonuc Calistirici::kos_ic()
         tas_ = kopru::seri_ac(a_.seri, kopru::SeriAyar{}, hata);
         if (!tas_) {
             s_.hata = "seri_ac(" + a_.seri + "): " + hata;
+            if (hil_kip) {
+                hil_on_denetim_kaldi_bitir();
+            }
             return s_;
         }
         tas_->giris_bosalt();   // A1-K12
@@ -5413,6 +5529,25 @@ Sonuc Calistirici::kos_ic()
     // kapanış; olağan bitiş ve açık erken kapanış koruyucuyu işaretler.
     KapanisKoruyucu koruyucu(*this);
     bool kuruldu = oturum_kur();
+    std::optional<OnDenetimRaporu> hil_gecti_rapor;
+    if (kuruldu && hil_kip) {
+        // A3-K62: HIL'de ön denetim raporu A1 el sıkışması tamamlandıktan sonra tek kez kurulur;
+        // kayıt eki ile yayınlanan `on_denetim_sonucu` aynı rapordur (aynı rapor_kimligi).
+        hil_gecti_rapor = on_denetim_kur(on_denetim_girdisi_kur(false, {}, true));
+        if (a_.kayit_acik && !kayit_baslat(&*hil_gecti_rapor)) {
+            erken_kapanis();
+            koruyucu.yapildi();
+            if (yay_ != nullptr) {
+                if (a3_baslat_komutu_) {
+                    a3_sonuc(*a3_baslat_komutu_, false, 0, "sunucu_hatasi");
+                    a3_baslat_komutu_.reset();
+                }
+                a3_gecis(a3::CalistirmaDurumu::hata, "calistirma_hatasi", true);
+                a3_bitir();
+            }
+            return s_;
+        }
+    }
     if (kuruldu && yay_ != nullptr) {
         // EMNİYET (W4-K28 (3); sol-2 #5): hazırlığın tamamlanması ile kabul edilmiş durdurmanın
         // sahipliği birlikte çözülür. Üretici kilidi altında son çekiş: son el sıkışma pompası
@@ -5423,6 +5558,9 @@ Sonuc Calistirici::kos_ic()
         if (a3_hazirlik_durdu(false)) {
             kuruldu = false;
         } else {
+            if (hil_kip && hil_gecti_rapor.has_value()) {
+                a3_on_denetim_yayinla(*hil_gecti_rapor);
+            }
             a3_gecis(a3::CalistirmaDurumu::kosuyor, "on_denetim_gecti", true);
             a3_anlik_guncelle();
         }
@@ -5438,6 +5576,9 @@ Sonuc Calistirici::kos_ic()
         s_.kart = k_->kart();
         if (yay_ != nullptr && a3_durdur_) {
             // W4-K27 (4): hazırlanırken durdurma: çalıştırma `yuklendi`'de kalır, başlamaz.
+            if (hil_kip && a_.kayit_acik && !kb_) {
+                (void)kayit_baslat(nullptr);
+            }
             if (a3_baslat_komutu_) {
                 a3_sonuc(*a3_baslat_komutu_, true, 0, nullptr);
                 a3_baslat_komutu_.reset();
@@ -5448,22 +5589,11 @@ Sonuc Calistirici::kos_ic()
             s_.tamam = true;
             return s_;
         }
+        if (hil_kip) {
+            hil_on_denetim_kaldi_bitir();
+            return s_;
+        }
         if (yay_ != nullptr) {
-            // A3-K62 (W5-a3-senaryo sol #3): ön denetim kaldı → başarısız rapor saklanır ve
-            // `on_denetim_sonucu` olayı yayınlanır; durum `yuklendi`'ye döner, `baslat` reddedilir.
-            if (!s_.sinyal_kesti && kalici_ != nullptr && kalici_->hizmet) {
-                OnDenetimGirdisi g;
-                g.run_id = a3_run_id_;
-                g.kip = a_.kip == Kip::hil ? "hil_1x" : "sil";
-                g.senaryo_dogrulandi = plan_.dosyadan;
-                g.a1_kaldi = true;
-                g.a1_hata = s_.hata;
-                const OnDenetimRaporu r = on_denetim_kur(g);
-                kalici_->hizmet->on_denetim_ekle(r.kimlik, r.json);
-                const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
-                const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
-                a3_olay(14, 2, 0, kno, ist, r.olay_ozeti_json);
-            }
             a3_gecis(a3::CalistirmaDurumu::yuklendi, "on_denetim_kaldi", true);
             a3_on_denetim_kaldi_ = true;   // kayıt kapanışı: `on_denetim_kaldi` (A6-K45); `durduruldu` değil
             s_.calistirma_sonu = "yuklendi";   // W4-K27 (4): sonradan kendiliğinden başlamaz
@@ -5747,6 +5877,7 @@ Sonuc kos_a3(const Ayar& ayar)
     ha.depo_koku = ayar.depo_koku;
     ha.dizin = ayar.senaryo_dizini;
     ha.sil_hiz = ayar.sil_hiz;
+    ha.sil_hiz_verildi = ayar.sil_hiz_verildi;
     ha.sonar_acik = ayar.sonar_acik;
     ha.kayit_acik = ayar.kayit_acik;
     ha.karsi_verildi = ayar.karsi_verildi;

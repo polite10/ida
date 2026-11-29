@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,7 @@ struct OnDenetimGirdisi {
     bool kayit_istendi = false;    // true: `kayit_dizini`nde boş alan ölçülür
     std::filesystem::path kayit_dizini;
     std::uint64_t disk_siniri_bayt = std::uint64_t{1} << 30;
+    bool a1_gecti = false;         // HIL: A1 el sıkışması tamamlandı → `surum_uyumu` gecti (SIL'de atlandi kalır)
     bool a1_kaldi = false;         // A1 el sıkışma / hazırlık başarısız: `surum_uyumu` kaldi
     std::string a1_hata;
 };
@@ -80,6 +82,9 @@ struct KayitBaglantiAyari {
     std::uint32_t ilk_sira = 1;   // yalnız sınama: ilk `sequence` (A6-K12 sınırı)
     // Ön denetim `kayit_disk_alani` (A3 §3.8): kayıt dizininde en az bu kadar boş alan (bayt) gerekir.
     std::uint64_t disk_siniri_bayt = std::uint64_t{1} << 30;
+    // Doluysa `on_denetim_kur` yeniden çağrılmaz; bu belge `on_denetim_raporu.json` eki olarak yazılır
+    // (HIL'de A1 el sıkışmasından sonra üretilen nihai raporla ek bire bir aynı olsun: A3-K62).
+    std::optional<OnDenetimRaporu> on_denetim_raporu;
     KayitGirdisi girdi;
 };
 

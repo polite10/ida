@@ -332,7 +332,7 @@ a3::SenaryoAdayi SenaryoHizmeti::hazirla(const a3::SenaryoGirdisi& g)
     // (dünya yıkıldıktan sonra yeni dünya kurulamazsa kalıcı zarar vermesin).
     Plan plan;
     std::string hata;
-    if (!plan_kur(*cs.cozumlenmis, cs.rapor, plan, hata, ayar_.sil_hiz)) {
+    if (!plan_kur(*cs.cozumlenmis, cs.rapor, plan, hata, ayar_.sil_hiz, ayar_.sil_hiz_verildi)) {
         a.sonuc = a3::SenaryoAdayi::Sonuc::yurutulemez;
         a.ileti = "senaryo bu sim'de yürütülemez: " + hata;
         return a;

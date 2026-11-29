@@ -217,4 +217,51 @@ Derleme durumu: **derlenmedi** (bu oturumda derleme/komut çalıştırma reddedi
   3. `sim/fizik/test/test_dunya.cpp:145` — Madde 6: `jonswap` + `hs = 0` hatası artık `"dilim 1"` yerine `"A5-K37: ..."` döner.
   4. `tests/butunleme/test_senaryo.cpp:198-202` — Madde 7: `kosul.buyukluk = "gorev_ogesi"` artık yürütülebilir (önceden `senaryo_yurutulemez`).
   5. `tests/butunleme/test_a2.cpp:566` — Madde 7: `--sil-hiz` verilmediğinde `calistirma.sil_hiz_carpani/sil_azami_hiz` artık uygulandığı için "uygulanmaz" uyarısı üretilmez.
+  6. `tests/butunleme/test_sonar.cpp:328` ve `:865`, `tests/butunleme/a3_senaryo_uctan_uca.mjs:121` ve `:123`, `test_a3_senaryo` içindeki metin senaryoları — Madde 6(c): `sil_azami_hiz` belirtilmeyen senaryolar A5-K98 gereği artık 1× gerçek zamanda koşabilir (test dosyaları değiştirilmedi).
 - **Dokunulmayan yasak alanlar:** `core/`, `protocol/`, `firmware/`, `web/`, `viz/`, `tests/`, `*/test/`, `sim/kopru/`, `sim/kayit/`, `sim/include/ida/a2_wire.h`, `docs/sozlesmeler/`, `docs/mimari/`, `docs/research/`, `.claude/`, `.github/`.
+
+---
+
+## Düzeltme turu
+
+Derleme durumu: **derlenmedi** (bu oturumda hiçbir komut çalıştırılmadı; derleme ve testleri mimar yürütecek).
+
+- **Madde 1 (Yüksek — düz suda bit eşitliği):**
+  - `sim/fizik/src/dunya.cpp:781-789`: `dalga_var == false` dalında eski kayan nokta toplama sırası birebir geri kondu (`p.z + R.m[2][0] * r_i[u].x + R.m[2][1] * r_i[u].y + R.m[2][2] * r_i[u].z`); `p_it = p + R * r_i[u]` yalnız `dalga_var == true` dalında hesaplanır.
+  - Doğrulama: derleme ve bit eşitliği koşusu çalıştırılmadı (**doğrulanmadı**).
+
+- **Madde 2 (A3-K62 — HIL tek `on_denetim_sonucu` olayı, tek rapor kimliği ve uyumlu kayıt eki):**
+  - `sim/sunucu/src/kayit_baglanti.hpp:22, 57, 84-87` ve `sim/sunucu/src/kayit_baglanti.cpp:130-132, 184-201, 329-350`: `OnDenetimGirdisi::a1_gecti` ve `KayitBaglantiAyari::on_denetim_raporu` eklendi; `rapor_kimligi` tek `sha256(run_id).substr(0, 16)` (ayrı `":kaldi"` eki yok); `surum_uyumu` HIL'de A1 sonucuna göre `gecti`/`kaldi`, SIL'de eskisi gibi `atlandi`; `KayitBaglanti::ac` hazır rapor verildiyse onu doğrudan `on_denetim_raporu.json` eki olarak yazar.
+  - `sim/sunucu/src/sunucu.cpp:32, 39, 632-635, 677, 851-855, 4579-4616, 5014-5040, 5344-5604`: `on_denetim_girdisi_kur` (her durumda `kayit_istendi`, `kayit_dizini`, `disk_siniri_bayt`, `senaryo_dogrulandi` ve ortak `kayit_run_id_` ile), `a3_on_denetim_yayinla` (tek yayın kilidi `a3_on_denetim_yayinlandi_`) ve `kayit_baslat(const OnDenetimRaporu* hazir_rapor = nullptr)` eklendi. HIL'de yalnız disk alanı ön denetimi A1 öncesi yapılır; dosya açılışı ve `on_denetim_sonucu` yayını taşıma/A1 el sıkışmasının sonucu belli olduktan sonra tek rapor kimliği ve aynı belgeyle yapılır (`kaldi` raporu `kayit_istendi` dahil tam girdilerle kurulur; kayıt eki ile yayınlanan olay aynı rapordur). SIL davranışı değiştirilmedi.
+  - Doğrulama: derleme ve HIL/SIL testleri çalıştırılmadı (**doğrulanmadı**).
+
+- **Madde 3 (A3-K53 — eşzamansız `senaryo/yukle` sürerken yineleme kaydı):**
+  - `sim/a3/src/cekirdek.cpp:157-167, 1940-1974, 2443-2462, 2494-2538, 3743-3806`: `YinelemeKaydi`'ye `isleniyor` ve `komut_no` eklendi. `senaryo_yukle_baslat` işçi kuyruğuna başarıyla gönderince `(istemci, istek_kimligi)` için `yontem`, `yol`, `ozet`, `komut_no` ve `isleniyor = true` kaydı açar (`run_id` boş bırakılır ki bitmiş bir önceki koşudan sonraki `bakim` kaydı erken silmesin); `isci_gonder` başarısız olursa `yineleme_ekle = false` ile hiç kayıt bırakmaz (`yukle_bekle` kuyruğa alınamazsa da ilgili `"işleniyor"` kaydı silinir). Sürerken aynı anahtar ve aynı özet gelirse yeni iş ve yeni `komut_no` açılmadan `202 {"sonuc":"kuyrukta","komut_no":<ilk_no>,"yineleme":true}` döner; farklı yöntem/yol/özet 409 `kimlik_cakismasi` alır. İş bitince `komut_yanit_kaydet(..., yalniz_isleniyor_guncelle = true)` yalnız hâlâ duran ve aynı `komut_no`'lu `"işleniyor"` kaydını nihai yanıtla değiştirir; süresi dolmuş (`bakim`) ya da istemcisi silinmiş (`istemci_unut`) kayıtları geri diriltmez.
+  - Doğrulama: derleme ve eşzamanlı bağlantı testleri çalıştırılmadı (**doğrulanmadı**).
+
+- **Madde 4 (AB-254 — `sim/sunucu/BENIOKU.md`):**
+  - `sim/sunucu/BENIOKU.md:202`: `senaryo/yukle` bekleme süresi aşımında 503 yerine `202 kuyrukta` döndüğü ve nihai sonucun `komut_sonucu` olayı ile `GET /komutlar/{no}` üzerinden bildirildiği bir cümleyle belgelendi; sunucu davranışı değiştirilmedi.
+
+- **Madde 6 (SIL hız alanları, BENIOKU ve test çelişkileri):**
+  - **(a)** `sim/sunucu/include/ida/sunucu/sunucu.hpp:252-257`, `sim/sunucu/src/main.cpp:273-282`, `sim/sunucu/src/senaryo_plani.hpp:101-106`, `sim/sunucu/src/senaryo_plani.cpp:323-360`, `sim/sunucu/src/senaryo_hizmeti.hpp:103-104`, `sim/sunucu/src/senaryo_hizmeti.cpp:335`, `sim/sunucu/src/sunucu.cpp:1466, 5199-5215, 5876-5877`: `Ayar::sil_hiz_verildi` (ve `SenaryoHizmeti::Ayar::sil_hiz_verildi`, `plan_kur(..., komut_sil_hizi_verildi)`) eklendi; `--sil-hiz 0` dahil komut satırında verilen her değer senaryonun `sil_azami_hiz` / `sil_hiz_carpani` değerini ezer (W5-K38) ve gerektiğinde uyarı üretir.
+  - **(b)** `sim/sunucu/BENIOKU.md:44-50, 164`: `aktuator/esc_sinyal_kaybi`, `guc/ic_direnc_artisi`, `guc/bara_kopmasi`, `kosul.buyukluk = gorev_ogesi` ve `calistirma.sil_azami_hiz` / `sil_hiz_carpani` (CLI `--sil-hiz` önceliğiyle) uygulananlar olarak güncellendi.
+  - **(c)** Yukarıdaki "Var olan testlerle bilinen çelişkiler" listesine madde 6 olarak eklendi (`tests/butunleme/test_sonar.cpp:328`, `:865`; `tests/butunleme/a3_senaryo_uctan_uca.mjs:121`, `:123`; `test_a3_senaryo` metin senaryoları); test dosyaları değiştirilmedi.
+  - Doğrulama: derleme ve CLI `--sil-hiz 0` koşusu çalıştırılmadı (**doğrulanmadı**).
+
+- **Madde 8 (Dalga 04 §2.5 sapmaları ve A5-K110 sayaç ataması):**
+  - `sim/fizik/BENIOKU.md:10-32`: Bileşen başına tek rastgele yön çekimi (`cos2s` ters CDF), bant enerjisinin `H_s`'ye yeniden ölçeklenmesi ve A5 Ek D Philox4x32-10 sayaç ataması (`"fizik/dalga"`, `n = i`, `c2 = 0`, `c3 = 0`, `w[0]` frekans, `w[1]` faz, `w[2]` yön, `w[3]` ayrılmış) belgelendi. Fizik kodu bu madde için değiştirilmedi.
+
+- **Madde 9 (`tam_gaz_akimi` tablo uzunluk doğrulaması):**
+  - `sim/fizik/src/dunya.cpp:349-352`: Dünya kurulumunda `gerilim_noktalari` veya `tam_gaz_akimi` boşsa ya da uzunlukları farklıysa `hata("A5-K30", ...)` ile reddedilir.
+  - `sim/fizik/src/itici.cpp:150-154, 352-357`: `IticiModeliIc::kur` hata metni güncellendi ve `tam_gaz_akimi` içine savunmacı `V_.size() < 2u || Im_.size() != V_.size()` koruması eklendi.
+  - Doğrulama: derleme ve kurulum hata testi çalıştırılmadı (**doğrulanmadı**).
+
+- **Madde 10 (Mimar kararı — arıza sonrası `baslatma_suresi_ns == 0` iken ESC nötr koşulu):**
+  - `sim/fizik/src/dunya.cpp:1020-1035`: `esc_guncelle()` içindeki `baslatma_suresi_ns == 0` erken kısayolu kaldırıldı. İlk açılışta `kur()` `esc_hazir`'i `baslatma_suresi_ns == 0` için `true` başlattığından ilk açılış ve arızasız koşular değişmez; bir arıza (`esc_sinyal_kaybi`, `bara_kopmasi`, `guc_cokmesi`) bitince `notr_basi[k] == -1` olduğundan ESC `baslatma_suresi_ns == 0` olsa bile en az bir adım nötr komut görmeden hazır olmaz.
+  - Doğrulama: derleme ve arıza sonrası ESC testi çalıştırılmadı (**doğrulanmadı**).
+
+- **Madde 11 (`itki_carpani` itici-kanal eşlemesi):**
+  - `sim/sunucu/src/sunucu.cpp:1771-1788`: `PlanOlayTuru::itici` artık dosyalı senaryolarda (`plan_.dosyadan`) A5 `t1..t8` bitlerini `esc_kayip` ile aynı biçimde `arac_.iticiler[j].kanal` üzerinden PWM kanalına çevirir. Birim eşlemeli `ida0` aracında ve yerleşik senaryoda çıktı değişmez.
+  - Doğrulama: derleme ve birim dışı eşlemeli araç testi çalıştırılmadı (**doğrulanmadı**).
+
+- **Bu turda bilerek dokunulmayanlar (mimar kapsam dışı):** senaryo yanıt gövdesinin G/Ç iş parçacığında kurulması ve canlı çalıştırmada erken gövde reddi; dalga nokta modeli–ağ modeli histerezisi; kapanıştaki 503 ve bırakılmayan adaylar.

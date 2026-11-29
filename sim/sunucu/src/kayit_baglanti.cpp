@@ -128,8 +128,7 @@ OnDenetimRaporu on_denetim_kur(const OnDenetimGirdisi& g)
     // isteniyorsa boş alan ölçümü. Yapılmayanlar şemanın `atlandi` durumuyla ve nedeniyle yazılır;
     // `gecti` uydurulmaz.
     OnDenetimRaporu r;
-    const std::string kimlik_girdi = g.a1_kaldi ? (g.run_id + ":kaldi") : g.run_id;
-    r.kimlik = senaryo::sha256_hex(kimlik_girdi).substr(0, 16);
+    r.kimlik = senaryo::sha256_hex(g.run_id).substr(0, 16);
     nlohmann::json maddeler = nlohmann::json::array();
     if (g.senaryo_dogrulandi) {
         maddeler.push_back({{"kod", "senaryo_gecerli"},
@@ -188,6 +187,11 @@ OnDenetimRaporu on_denetim_kur(const OnDenetimGirdisi& g)
         maddeler.push_back({{"kod", "surum_uyumu"},
                             {"durum", "kaldi"},
                             {"ileti", r.kaldi_ileti},
+                            {"dayanak", "A1; A3-K62"}});
+    } else if (g.a1_gecti) {
+        maddeler.push_back({{"kod", "surum_uyumu"},
+                            {"durum", "gecti"},
+                            {"ileti", "A1 el sıkışması, protokol/dialect ve parametre uyumu geçti"},
                             {"dayanak", "A1; A3-K62"}});
     } else {
         maddeler.push_back({{"kod", "surum_uyumu"},
@@ -323,20 +327,26 @@ std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar,
         return nullptr;
     }
     // Ön denetim raporu (A3 §3.8): tek üretici `on_denetim_kur`dur (W5-a3-senaryo, W5-K49): kayıt eki ile
-    // `GET /on_denetim` aynı işlevden gelir.
-    OnDenetimGirdisi odg;
-    odg.run_id = ayar.run_id;
-    odg.kip = ayar.kip;
-    odg.kayit_istendi = true;
-    odg.kayit_dizini = ayar.dizin;
-    odg.disk_siniri_bayt = ayar.disk_siniri_bayt;
-    OnDenetimRaporu od = on_denetim_kur(odg);
-    if (od.kaldi) {
-        hata = od.kaldi_ileti;
-        if (basarisiz_rapor != nullptr) {
-            *basarisiz_rapor = std::move(od);
+    // `GET /on_denetim` aynı işlevden gelir. HIL'de A1 el sıkışmasından sonra üretilen nihai rapor verildiyse
+    // yeniden üretilmez, aynen ek olarak yazılır (A3-K62).
+    OnDenetimRaporu od;
+    if (ayar.on_denetim_raporu.has_value()) {
+        od = *ayar.on_denetim_raporu;
+    } else {
+        OnDenetimGirdisi odg;
+        odg.run_id = ayar.run_id;
+        odg.kip = ayar.kip;
+        odg.kayit_istendi = true;
+        odg.kayit_dizini = ayar.dizin;
+        odg.disk_siniri_bayt = ayar.disk_siniri_bayt;
+        od = on_denetim_kur(odg);
+        if (od.kaldi) {
+            hata = od.kaldi_ileti;
+            if (basarisiz_rapor != nullptr) {
+                *basarisiz_rapor = std::move(od);
+            }
+            return nullptr;
         }
-        return nullptr;
     }
     const std::string on_denetim_json = od.json;
     const auto ek = [](const char* ad, const std::string& s) {

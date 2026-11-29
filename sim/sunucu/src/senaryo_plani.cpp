@@ -321,7 +321,7 @@ std::string emniyet_alani(const PlanOlayi& o)
 }
 
 bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRaporu& rapor, Plan& p,
-              std::string& hata, double komut_sil_hizi)
+              std::string& hata, double komut_sil_hizi, bool komut_sil_hizi_verildi)
 {
     const Deger& k = dz.agac();
     p = Plan{};
@@ -338,12 +338,24 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
         if (!(std::isfinite(p.sil_hiz_carpani) && p.sil_hiz_carpani > 0.0)) {
             p.sil_hiz_carpani = 1.0;
         }
-        if (komut_sil_hizi > 0.0 && (p.sil_azami_hiz || p.sil_hiz_carpani != komut_sil_hizi)) {
-            // W5-K38: --sil-hiz komut satırı geçersiz kılmasıdır (senaryonun hız alanlarından önceliklidir).
-            char hiz[32];
-            std::snprintf(hiz, sizeof hiz, "%g", komut_sil_hizi);
-            p.uyarilar.push_back("calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: hız komut satırındaki "
-                                 "--sil-hiz ile belirlenir (" + std::string(hiz) + "x; sonuçları değiştirmez)");
+        const bool cli_verildi = komut_sil_hizi_verildi || komut_sil_hizi > 0.0;
+        if (cli_verildi) {
+            const bool ezildi = (komut_sil_hizi == 0.0)
+                                    ? !p.sil_azami_hiz
+                                    : (p.sil_azami_hiz || p.sil_hiz_carpani != komut_sil_hizi);
+            if (ezildi) {
+                // W5-K38: --sil-hiz komut satırı geçersiz kılmasıdır (0 dahil; senaryo alanlarından önceliklidir).
+                std::string hiz_metin;
+                if (komut_sil_hizi == 0.0) {
+                    hiz_metin = "olabildiğince hızlı";
+                } else {
+                    char hiz[32];
+                    std::snprintf(hiz, sizeof hiz, "%g", komut_sil_hizi);
+                    hiz_metin = std::string(hiz) + "x";
+                }
+                p.uyarilar.push_back("calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: hız komut satırındaki "
+                                     "--sil-hiz ile belirlenir (" + hiz_metin + "; sonuçları değiştirmez)");
+            }
         }
     } else if (kip == "hil_1x") {
         p.kip = Kip::hil;
