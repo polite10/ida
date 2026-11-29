@@ -6,8 +6,9 @@
 // `gcs_komutu` (ARM, DISARM, SET_MODE), `sensor` (sensör kümesinin gövdeli türleri; durumlu
 // üçü sensör kümesinde reddedilir), `aktuator/itki_carpani`, `aktuator/esc_sinyal_kaybi`,
 // `guc/ic_direnc_artisi`, `guc/bara_kopmasi`. Tetik: `zaman_ns` ya da `kosul.buyukluk`
-// (`derinlik`, `gorev_ogesi`). Diğer sınıflar ve bağlantı emülatörü profilleri (L1, L2)
-// başlamadan açık hatayla reddedilir.
+// (`derinlik`, `gorev_ogesi`). Diğer sınıflar başlamadan açık hatayla reddedilir. L0 dışı bağlantı
+// profili yalnız `datagram` ve senaryonun kendi yer istasyonu komutu/görevi yokken yürütülür
+// (W5-hil-emulator).
 #pragma once
 
 #include "ida/kopru/kopru.hpp"
@@ -16,6 +17,7 @@
 #include "ida/sensor/ariza.hpp"
 #include "ida/sensor/ayarlar.hpp"
 #include "ida/sunucu/sunucu.hpp"
+#include "baglanti_emulatoru.hpp"
 
 #include <array>
 #include <cstdint>
@@ -74,6 +76,7 @@ struct Plan {
     bool dosyadan = false;
     Kip kip = Kip::sil;
     bool bariyer = false;                  // calistirma.kip = hil_bariyer (kip == hil; A1-K75)
+    BaglantiAyari baglanti;                // etkin profil L0 dışıysa `etkin` (W5-hil-emulator)
     std::int64_t sure_ns = 0;
     std::uint64_t tohum = 1;
     // SIL hız ayarları (A5 §3.8): yerleşikte olabildiğince hızlı; dosyada senaryodan (CLI `--sil-hiz` öncelikli, W5-K38).

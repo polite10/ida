@@ -35,6 +35,50 @@ bool mantik(const Deger* d, bool v0 = false) { return d != nullptr && d->mantiks
 
 int tup_no(const std::string& s) { return s == "f1" ? 0 : (s == "f2" ? 1 : -1); }
 
+// `baglanti.profiller.<ad>.{yukari,asagi}` (A5 §3.11, K74). false: bu dilimde yürütülemeyen alan.
+bool baglanti_yonu_oku(const Deger* d, const std::string& yer, YonAyari& y, std::string& hata)
+{
+    if (d == nullptr) {
+        return true;   // A5-K99: boş yön ideal
+    }
+    if (d->bul("hava_paketi") != nullptr) {
+        hata = yer + ".hava_paketi: hava paketi gruplaması bu dilimde yok";
+        return false;
+    }
+    if (sayi(d->bul("bayt_bozma_orani")) > 0.0) {
+        hata = yer + ".bayt_bozma_orani: bayt bozma bu dilimde yok";
+        return false;
+    }
+    y.gecikme_taban_ns = tam(d->bul("gecikme_taban_ns"));
+    y.titresim_ns = tam(d->bul("titresim_ns"));
+    y.bant_genisligi = sayi(d->bul("bant_genisligi"));
+    y.kuyruk_siniri = static_cast<std::uint64_t>(tam(d->bul("kuyruk_siniri")));
+    const std::string model = dizgi(d->bul("kayip_modeli"));
+    if (model.empty() || model == "yok") {
+        y.kayip = KayipModeli::yok;
+    } else if (model == "bernoulli") {
+        y.kayip = KayipModeli::bernoulli;
+        y.kayip_p = sayi(d->bul("kayip_p"));
+    } else if (model == "gilbert_elliott") {
+        y.kayip = KayipModeli::gilbert_elliott;
+        y.ge_lambda_gb = sayi(d->bul("ge_lambda_gb"));
+        y.ge_lambda_bg = sayi(d->bul("ge_lambda_bg"));
+        y.ge_k = sayi(d->bul("ge_k"), 1.0);
+        y.ge_h = sayi(d->bul("ge_h"));
+        // Geçişler tek tek yürütülür; çok yüksek hız dünya iş parçacığını bekletir (bu dilimin sınırı).
+        constexpr double kAzamiLambda = 1.0e5;
+        if (!(y.ge_lambda_gb > 0.0 && y.ge_lambda_gb <= kAzamiLambda && y.ge_lambda_bg > 0.0 &&
+              y.ge_lambda_bg <= kAzamiLambda)) {
+            hata = yer + ": ge_lambda_gb ve ge_lambda_bg bu dilimde (0, 1e5] 1/s olmalı";
+            return false;
+        }
+    } else {
+        hata = yer + ".kayip_modeli = " + model + " bilinmiyor";
+        return false;
+    }
+    return true;
+}
+
 // A1 Tablo 3.6a ve IDAW_MODE (protocol/ida.xml).
 std::optional<std::uint16_t> kip_kodu(const std::string& k)
 {
@@ -367,14 +411,27 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
     p.sure_ns = tam(k.yol_bul("calistirma.sure_ns"));
     p.tohum = static_cast<std::uint64_t>(tam(k.yol_bul("rastgelelik.ana_tohum")));
 
-    // Bağlantı emülatörü (kapsam dışı): yalnız L0 (ideal) profil.
+    // Bağlantı emülatörü (06 §2.11): L0'da kurulmaz; L1/L2 yalnız datagram (W5-hil-emulator).
     {
         const std::string etkin = dizgi(k.yol_bul("baglanti.etkin_profil"));
         const Deger* prof = k.yol_bul("baglanti.profiller");
         const Deger* pr = prof != nullptr ? prof->bul(etkin) : nullptr;
-        if (pr == nullptr || dizgi(pr->bul("kademe")) != "L0") {
-            hata = "baglanti.etkin_profil " + etkin + " L0 değil: bağlantı emülatörü bu dilimde yok";
+        if (pr == nullptr) {
+            hata = "baglanti.etkin_profil " + etkin + " baglanti.profiller içinde yok";
             return false;
+        }
+        if (dizgi(pr->bul("kademe")) != "L0") {
+            const std::string yer = "baglanti.profiller." + etkin;
+            if (const std::string tasima = dizgi(pr->bul("tasima")); !tasima.empty() && tasima != "datagram") {
+                hata = yer + ".tasima = " + tasima + ": bu dilimde yalnız datagram";
+                return false;
+            }
+            p.baglanti.etkin = true;
+            p.baglanti.profil = etkin;
+            if (!baglanti_yonu_oku(pr->bul("yukari"), yer + ".yukari", p.baglanti.yukari, hata) ||
+                !baglanti_yonu_oku(pr->bul("asagi"), yer + ".asagi", p.baglanti.asagi, hata)) {
+                return false;
+            }
         }
     }
     if (mantik(k.yol_bul("kalite.kamera_gerekli"))) {
@@ -452,6 +509,19 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
                 return false;
             }
             p.olaylar.push_back(std::move(o));
+        }
+    }
+    if (p.baglanti.etkin) {
+        for (const PlanOlayi& o : p.olaylar) {
+            if (o.tur == PlanOlayTuru::gcs || o.tur == PlanOlayTuru::guided) {
+                hata = "olay " + o.kimlik + ": L0 dışı bağlantı profilinde senaryonun yer istasyonu komutu "
+                       "henüz emülatöre yönlendirilmiyor";
+                return false;
+            }
+        }
+        if (p.gorev_var) {
+            hata = "gorev: L0 dışı bağlantı profilinde görev yükleme henüz emülatöre yönlendirilmiyor";
+            return false;
         }
     }
     return true;

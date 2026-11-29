@@ -703,6 +703,14 @@ private:
     void a3_sonuclari_isle(std::uint64_t b, const kopru::OperatorSonucu* sonuc, std::size_t n,
                            const sensor::EmniyetDurumu& once);
     void a3_yi_uygula(std::uint64_t b, const A3Giris& g, const kopru::SinirSonucu* ss);
+    std::uint32_t a3_yi_koprude(const a3b::YiKarsilik& y, std::int64_t t, bool revizyon_sayildi);
+    void a3_yi_iletildi(std::uint32_t komut_no, std::uint32_t istemci, const a3b::YiKarsilik& y, std::uint32_t id);
+    // ---- Bağlantı emülatörü (W5-hil-emulator; EMNİYET: A3-K101). `emu_` yalnız L0 dışı profilde. ----
+    void emu_yukari(std::uint64_t b, const A3Giris& g);
+    void emu_teslim(std::uint64_t b);
+    void emu_asagi(std::int64_t t, const a3::yuk_kart_durum& k);
+    void emu_olay(std::uint32_t komut_no, std::uint32_t istemci, const char* ad, const char* durum);
+    void emu_iptal();
     void a3_yi_izle();
     void a3_yayinla(std::uint64_t b, bool duran);
     void a3_sensor_yayinla();
@@ -981,6 +989,31 @@ private:
     };
     std::array<YiIzi, 256> a3_yi_{};
     std::size_t a3_yi_n_ = 0;
+
+    // ---- Bağlantı emülatörü durumu: belleği kurulumda ayrılır (dünya döngüsünde ayırma yok) ----
+    static constexpr std::size_t kEmuAzami = 256, kEmuDaralticiPay = 64, kEmuAsagiAzami = 512;
+    struct EmuKomut {                     // emülatörde yolda olan, kabul edilmiş panel komutu
+        std::int64_t teslim_ns = 0;
+        a3b::YiKarsilik yi;
+        std::uint32_t komut_no = 0, istemci_id = 0;
+        std::uint32_t kabul_rev = 0;      // genişleticinin bağlandığı emniyet revizyonu
+        bool genisletici = false, daraltici = false;
+    };
+    struct Emulator {
+        Emulator(const BaglantiAyari& a, std::uint64_t tohum)
+            : yukari(a.yukari, tohum, a.profil, "yukari"), asagi(a.asagi, tohum, a.profil, "asagi")
+        {
+            bekleyen.reserve(kEmuAzami + kEmuDaralticiPay);
+            asagi_bekleyen.reserve(kEmuAsagiAzami);
+        }
+        BaglantiYonu yukari, asagi;
+        std::vector<EmuKomut> bekleyen;   // teslim_ns artan; eşitlikte kabul sırası
+        std::vector<std::pair<std::int64_t, a3::yuk_kart_durum>> asagi_bekleyen;
+        std::array<std::uint64_t, 2> tasma{}, model_tutulamadi{};   // 0: yukarı, 1: aşağı
+        std::uint64_t bayat_yetki = 0, asagi_sayi = 0;
+        std::int64_t asagi_gecikme_toplam_ns = 0;
+    };
+    std::unique_ptr<Emulator> emu_;       // null: L0; komut ve yayın yolu emülatörsüzdür
     std::array<std::uint64_t, 4096> a3_olay_sira_{};   // A6-K41 normallestirilmis_sira
     std::size_t a3_olay_sira_n_ = 0;
     std::array<std::uint8_t, 2> a3_tup_son_olay_{};
@@ -1595,6 +1628,9 @@ bool Calistirici::dosya_plani()
     a_.kip = plan_.kip;
     a_.bariyer = plan_.bariyer;
     a_.tohum = plan_.tohum;
+    if (plan_.baglanti.etkin) {
+        emu_ = std::make_unique<Emulator>(plan_.baglanti, a_.tohum);   // L0'da kurulmaz
+    }
     a_.sure_s = static_cast<double>(plan_.sure_ns) * 1e-9;
     if (!a_.karsi_verildi) {
         a_.karsi = a_.kip == Kip::sil ? Karsi::ic : Karsi::seri;
@@ -3575,6 +3611,9 @@ void Calistirici::a3_sinir_sonrasi(std::uint64_t b, const kopru::SinirSonucu& ss
         a3_kacirma_son_ = ss.yuva_seq;
         ++a3_kacirma_adet_;
     }
+    if (emu_ && !duran) {
+        emu_teslim(b);   // duraklatmada sim zamanı durur: teslim yok
+    }
     std::size_t i = 0;
     for (; i < a3_genel_.size(); ++i) {
         if (k_->bekleyen_komut() >= kDuranYiAzami) {
@@ -3639,42 +3678,181 @@ void Calistirici::a3_yi_uygula(std::uint64_t b, const A3Giris& g, const kopru::S
         a3_olay(12, 0, 6, k.komut_no, k.istemci_id, j.bitir());
         return;
     }
-    // Senaryonun operatör komutlarıyla aynı köprü yolu (komut_basit, komut_guided, komut_fc).
-    const std::int64_t t = static_cast<std::int64_t>(b) * kH;
-    std::uint32_t id = 0;
-    {
-        KopruCagrisi kc;
-        switch (y.tur) {
-        case a3b::YiTur::basit: id = k_->komut_basit(y.a1_tur, y.arg, t); break;
-        case a3b::YiTur::guided: {
-            kopru::GuidedHedef hd;
-            hd.mask = y.sp_mask;
-            hd.pos_ne = y.pos_ne;
-            hd.depth = y.depth;
-            hd.altitude = y.altitude;
-            hd.vel_ned = y.vel_ned;
-            hd.yaw = y.yaw;
-            hd.yaw_rate = y.yaw_rate;
-            id = k_->komut_guided(hd, t);
-            break;
-        }
-        case a3b::YiTur::fc: id = k_->komut_fc(y.a1_tur, static_cast<std::uint8_t>(y.arg), t); break;
-        case a3b::YiTur::desteklenmiyor: break;
-        }
+    if (emu_ && k_->durum() == kopru::OturumDurumu::kosuyor) {
+        emu_yukari(b, g);   // A3-K101: kabul edilen komut emülatöre verilir; karta emülatörden gider
+        return;
     }
+    // Senaryonun operatör komutlarıyla aynı köprü yolu (komut_basit, komut_guided, komut_fc).
+    const std::uint32_t id = a3_yi_koprude(y, static_cast<std::int64_t>(b) * kH, false);
     a3_sonuc(g, true, b, nullptr);
+    a3_yi_iletildi(k.komut_no, k.istemci_id, y, id);
+}
+
+std::uint32_t Calistirici::a3_yi_koprude(const a3b::YiKarsilik& y, std::int64_t t, bool revizyon_sayildi)
+{
+    KopruCagrisi kc;
+    switch (y.tur) {
+    case a3b::YiTur::basit: return k_->komut_basit(y.a1_tur, y.arg, t, 255u, revizyon_sayildi);
+    case a3b::YiTur::guided: {
+        kopru::GuidedHedef hd;
+        hd.mask = y.sp_mask;
+        hd.pos_ne = y.pos_ne;
+        hd.depth = y.depth;
+        hd.altitude = y.altitude;
+        hd.vel_ned = y.vel_ned;
+        hd.yaw = y.yaw;
+        hd.yaw_rate = y.yaw_rate;
+        return k_->komut_guided(hd, t);
+    }
+    case a3b::YiTur::fc:
+        return k_->komut_fc(y.a1_tur, static_cast<std::uint8_t>(y.arg), t, 255u, revizyon_sayildi);
+    case a3b::YiTur::desteklenmiyor: break;
+    }
+    return 0u;
+}
+
+// A3-K102: köprüye verilen komutun aşaması ve kart yanıtının izlenmesi.
+void Calistirici::a3_yi_iletildi(std::uint32_t komut_no, std::uint32_t istemci, const a3b::YiKarsilik& y,
+                                 std::uint32_t id)
+{
     const std::optional<kopru::KomutSonucu> r = k_->komut_sonucu(id);
     const bool oturumsuz = r && r->yerel && r->reason == 129u;   // IDAW_REASON_LINK_SESSION_END
-    j.sayi_u("komut_no", k.komut_no).metin("komut", y.ad).sayi_u("emniyet_rev", k_->emniyet_revizyonu())
-        .metin("durum", oturumsuz ? "oturum_yok" : "karta_iletildi");
-    a3_olay(11, 0, 6, k.komut_no, k.istemci_id, j.bitir());
+    emu_olay(komut_no, istemci, y.ad, oturumsuz ? "oturum_yok" : "karta_iletildi");
     if (!oturumsuz) {
         if (a3_yi_n_ < a3_yi_.size()) {
-            a3_yi_[a3_yi_n_++] = YiIzi{k.komut_no, k.istemci_id, y.ad, id, y.arg};
+            a3_yi_[a3_yi_n_++] = YiIzi{komut_no, istemci, y.ad, id, y.arg};
         } else {
             ++s_.a3_kayit_atilan;   // izleme tablosu dolu: kart yanıtı olaya çevrilmez (sayılır)
         }
     }
+}
+
+// `yer_istasyonu_komutu` olayı (tür 11): komutun ağ geçidi aşaması (A3-K102).
+void Calistirici::emu_olay(std::uint32_t komut_no, std::uint32_t istemci, const char* ad, const char* durum)
+{
+    a3b::JsonYaz j;
+    j.sayi_u("komut_no", komut_no).metin("komut", ad).sayi_u("emniyet_rev", k_->emniyet_revizyonu())
+        .metin("durum", durum);
+    a3_olay(11, 0, 6, komut_no, istemci, j.bitir());
+}
+
+void Calistirici::emu_yukari(std::uint64_t b, const A3Giris& g)
+{
+    using Etki = kopru::Kopru::KomutEtkisi;
+    const a3::Komut& k = g.k;
+    const a3b::YiKarsilik& y = g.yi;
+    Etki etki = Etki::notr;
+    std::uint32_t boy = kopru::Kopru::kBoyKomutGuided;
+    if (y.tur == a3b::YiTur::basit) {
+        etki = kopru::Kopru::basit_etkisi(y.a1_tur, y.arg);
+        boy = kopru::Kopru::kBoyKomutBasit;
+    } else if (y.tur == a3b::YiTur::fc) {
+        etki = kopru::Kopru::fc_etkisi(y.a1_tur);
+        boy = kopru::Kopru::kBoyKomutFc;
+    }
+    const bool daraltici = etki == Etki::daraltir;
+    const bool genisletici = !daraltici && (k.yi_sinif == a3::KomutSinifi::genisletici || etki == Etki::genisletir);
+    if (daraltici) {
+        // EMNİYET (A3-K101): revizyon komutun KABUL EDİLDİĞİ sınırda artar; bağlantı onu geciktirse
+        // ya da kaybetse de.
+        k_->daraltici_say();
+    }
+    a3_sonuc(g, true, b, nullptr);
+    emu_olay(k.komut_no, k.istemci_id, y.ad, "emulatore_verildi");
+
+    const std::int64_t t = static_cast<std::int64_t>(b) * kH;
+    BaglantiYonu::Karar kr;   // varsayılan: kuyruk_dolu
+    if (emu_->bekleyen.size() < (daraltici ? kEmuAzami + kEmuDaralticiPay : kEmuAzami)) {
+        kr = emu_->yukari.gonder(t, boy);
+    } else {
+        ++emu_->tasma[0];
+    }
+    if (kr.sonuc != BaglantiYonu::Sonuc::teslim) {
+        // Yeniden gönderilmez (A3-K102).
+        emu_olay(k.komut_no, k.istemci_id, y.ad,
+                 kr.sonuc == BaglantiYonu::Sonuc::kayip ? "emulator_dusurdu" : "kuyruk_tasti");
+        return;
+    }
+    if (kr.teslim_ns - t < kP) {
+        ++emu_->model_tutulamadi[0];   // 06 §2.11: modellenen gecikme bir periyottan kısa
+    }
+    const auto yer = std::upper_bound(emu_->bekleyen.begin(), emu_->bekleyen.end(), kr.teslim_ns,
+                                      [](std::int64_t an, const EmuKomut& e) { return an < e.teslim_ns; });
+    emu_->bekleyen.insert(yer, EmuKomut{kr.teslim_ns, y, k.komut_no, k.istemci_id, k_->emniyet_revizyonu(),
+                                        genisletici, daraltici});   // ayrılmış sığanın içinde
+}
+
+// Teslim yalnız ilerleyen sınırda ve `sinir_isle`'den SONRA çağrılır: sınırın kısıtlayanları
+// işlenmiş, revizyon güncellenmiştir.
+void Calistirici::emu_teslim(std::uint64_t b)
+{
+    const std::int64_t t = static_cast<std::int64_t>(b) * kH;
+    std::size_t kalan = 0;   // köprü kuyruğu dolu olduğu için bekleyenler (sırayla başa toplanır)
+    std::size_t i = 0;
+    for (; i < emu_->bekleyen.size() && emu_->bekleyen[i].teslim_ns <= t; ++i) {
+        const EmuKomut z = emu_->bekleyen[i];
+        if (!a3b::canli(a3d_.durum) || k_->durum() != kopru::OturumDurumu::kosuyor) {
+            emu_olay(z.komut_no, z.istemci_id, z.yi.ad, "oturum_yok");
+        } else if (z.genisletici && (k_->daraltici_bekliyor() || k_->emniyet_rev_doydu() ||
+                                     k_->emniyet_revizyonu() != z.kabul_rev)) {
+            // EMNİYET (A3-K101 (a)): araya kabul edilen daraltıcı ya da kısıtlama; karta gitmez.
+            // Doymuş revizyon değişemeyeceği için genişletici o durumda da teslim edilmez.
+            ++emu_->bayat_yetki;
+            emu_olay(z.komut_no, z.istemci_id, z.yi.ad, "bayat_yetki");
+        } else if (!z.daraltici && k_->bekleyen_komut() >= kDuranYiAzami) {
+            // W4-K30: köprü kuyruğu dolu. Bu komut bekler; arkasındaki daraltıcı BEKLEMEZ.
+            emu_->bekleyen[kalan++] = z;
+        } else {
+            const std::uint32_t id = a3_yi_koprude(z.yi, t, z.daraltici);
+            a3_yi_iletildi(z.komut_no, z.istemci_id, z.yi, id);
+        }
+    }
+    emu_->bekleyen.erase(emu_->bekleyen.begin() + static_cast<std::ptrdiff_t>(kalan),
+                         emu_->bekleyen.begin() + static_cast<std::ptrdiff_t>(i));
+    std::size_t n = 0;
+    for (; n < emu_->asagi_bekleyen.size() && emu_->asagi_bekleyen[n].first <= t; ++n) {
+        yayin<a3::Kanal::yer_istasyonu_durum, kayit::Kanal::yer_istasyonu_durum>(t, b, emu_->asagi_bekleyen[n].second);
+    }
+    emu_->asagi_bekleyen.erase(emu_->asagi_bekleyen.begin(),
+                               emu_->asagi_bekleyen.begin() + static_cast<std::ptrdiff_t>(n));
+}
+
+// Aşağı yön: `kart/durum` örneği emülatörden geçip `yer_istasyonu/durum` olur.
+void Calistirici::emu_asagi(std::int64_t t, const a3::yuk_kart_durum& k)
+{
+    if (yay_ == nullptr) {
+        return;   // teslim A3 sınırında yürür; A3 yoksa tüketicisi de yoktur
+    }
+    const BaglantiYonu::Karar kr = emu_->asagi.gonder(t, kopru::Kopru::durum_cerceve_boyu());
+    if (kr.sonuc != BaglantiYonu::Sonuc::teslim) {
+        return;
+    }
+    if (emu_->asagi_bekleyen.size() >= kEmuAsagiAzami) {
+        ++emu_->tasma[1];
+        return;
+    }
+    ++emu_->asagi_sayi;
+    emu_->asagi_gecikme_toplam_ns += kr.teslim_ns - t;
+    if (kr.teslim_ns - t < kP) {
+        ++emu_->model_tutulamadi[1];
+    }
+    const auto yer = std::upper_bound(
+        emu_->asagi_bekleyen.begin(), emu_->asagi_bekleyen.end(), kr.teslim_ns,
+        [](std::int64_t an, const std::pair<std::int64_t, a3::yuk_kart_durum>& e) { return an < e.first; });
+    emu_->asagi_bekleyen.insert(yer, {kr.teslim_ns, k});
+}
+
+// Çalıştırma biterken yoldaki komut sonuçsuz kalmaz (A3-K57, K102).
+void Calistirici::emu_iptal()
+{
+    if (!emu_ || !k_) {
+        return;
+    }
+    for (const EmuKomut& z : emu_->bekleyen) {
+        emu_olay(z.komut_no, z.istemci_id, z.yi.ad, "oturum_yok");
+    }
+    emu_->bekleyen.clear();
+    emu_->asagi_bekleyen.clear();
 }
 
 // Yer istasyonu komutlarının kart yanıtı ya da yerel sonucu (A3-K101, K102).
@@ -4117,6 +4295,7 @@ void Calistirici::a3_durum_yayinla(std::int64_t t)
     g.atama_celiskisi = s_.atama_celiskileri.size();
     g.gevsetme_reddedildi = s.gevsetme_reddedildi;
     g.komut_bayat_yetki = s.komut_bayat_yetki;
+    g.bayat_yetki = emu_ ? emu_->bayat_yetki : 0u;
     g.a3_halka_tasma = yay_ != nullptr ? yay_->halka_tasma() : 0u;
     if (kb_) {
         g.kayit_dusen = kayit_dusen_();   // A6-K30: üretici halkasında düşen ileti
@@ -4175,7 +4354,16 @@ void Calistirici::a3_durum_yayinla(std::int64_t t)
         bd.a1_oturum = a1_oturum;
         bd.sess = k_->durum() == kopru::OturumDurumu::kosuyor ? k_->sess() : 0u;
         bd.acilis_sayaci = kb.boot_count;
-        // d_asagi_ort_ns: bağlantı emülatörü yok → yok (INT64_MIN, varsayılan); emulator: boş.
+        // d_asagi_ort_ns ve emulator[]: yalnız emülatör kuruluyken; L0'da yok (INT64_MIN) ve boş.
+        std::array<a3::yuk_baglanti_durum_emulator, 2> em{};
+        if (emu_) {
+            em[0] = {0u, emu_->yukari.kuyruk_bayt(t), emu_->yukari.dusen() + emu_->tasma[0], emu_->model_tutulamadi[0]};
+            em[1] = {1u, emu_->asagi.kuyruk_bayt(t), emu_->asagi.dusen() + emu_->tasma[1], emu_->model_tutulamadi[1]};
+            bd.emulator = em;
+            if (emu_->asagi_sayi != 0u) {
+                bd.d_asagi_ort_ns = emu_->asagi_gecikme_toplam_ns / static_cast<std::int64_t>(emu_->asagi_sayi);
+            }
+        }
         a3_olc([&] { (void)yay_->yayinla<a3::Kanal::baglanti_durum>(t, bd); });
     }
 }
@@ -4349,6 +4537,9 @@ void Calistirici::kart_yayinla(std::uint64_t b)
                 k.kestirim_gecerli = 255u;
             }
             yayin<a3::Kanal::kart_durum, kayit::Kanal::kart_durum>(t, b, k);
+            if (emu_) {
+                emu_asagi(t, k);
+            }
         }
     }
 }
@@ -4553,6 +4744,7 @@ void Calistirici::a3_bitir()
     }
     a3_kalanlari_reddet();
     if (k_) {
+        emu_iptal();
         a3_kapaniyor_ = true;   // planlı kapanış (A1-K21): oturum değişiminin nedeni
         a3_yi_izle();
         a3_oturum_izle();

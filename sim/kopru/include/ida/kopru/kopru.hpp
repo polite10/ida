@@ -531,8 +531,23 @@ public:
 
     // ---- Komutlar (A1 §3.6, §4.5) ----
     // Dönüş: cmd_id. t_ns komutun verildiği sim anı (t_hazır).
+    // Komutun emniyet etkisi (A1 Tablo 3.6); komut_basit ve komut_fc bu ölçütü kullanır.
+    enum class KomutEtkisi : std::uint8_t { notr, daraltir, genisletir };
+    static KomutEtkisi basit_etkisi(std::uint8_t type, std::uint16_t arg);
+    static KomutEtkisi fc_etkisi(std::uint8_t op);
+    // Bağlantı emülatörü (A3-K101): daraltıcı komutun emniyet revizyonu, komut bağlantıda bekleyip
+    // sonra verilse (ya da kaybolsa) da KABUL EDİLDİĞİ sınırda artar. `daraltici_say` artışı bir
+    // sonraki sinir_isle'nin 2. adımına yazar (komut_basit/komut_fc'nin daraltıcı yoluyla aynı);
+    // sayılmış komut sonradan `revizyon_sayildi = true` ile verilir ve ikinci kez saymaz.
+    void daraltici_say();
+    // Henüz işlenmemiş daraltıcı artışı var mı (varken bekleyen genişletici teslim edilmez).
+    bool daraltici_bekliyor() const;
+    // A1 komut çerçevelerinin komut kredisinde sayılan boyları (bayt).
+    static constexpr std::uint32_t kBoyKomutBasit = 22, kBoyKomutParam = 26, kBoyKomutFc = 29,
+                                   kBoyKomutGuided = 56, kBoyKomutGorev = 59;
+    static std::uint32_t durum_cerceve_boyu();   // IDA_STATUS çerçevesi (bayt)
     std::uint32_t komut_basit(std::uint8_t type, std::uint16_t arg, std::int64_t t_ns,
-                              std::uint8_t kaynak = 255);
+                              std::uint8_t kaynak = 255, bool revizyon_sayildi = false);
     std::uint32_t komut_guided(const GuidedHedef& h, std::int64_t t_ns, std::uint8_t kaynak = 255);
     // Görev yüklemesinin öğesi (A1-K69; toplu sınıf). MISSION_BEGIN/END komut_basit'le gider.
     std::uint32_t komut_gorev_ogesi(const GorevOgesi& g, std::int64_t t_ns, std::uint8_t kaynak = 255);
@@ -540,7 +555,7 @@ public:
                                   std::uint32_t value_bits, std::int64_t t_ns,
                                   std::uint8_t kaynak = 250);
     std::uint32_t komut_fc(std::uint8_t op, std::uint8_t tube, std::int64_t t_ns,
-                           std::uint8_t kaynak = 255);
+                           std::uint8_t kaynak = 255, bool revizyon_sayildi = false);
     std::optional<KomutSonucu> komut_sonucu(std::uint32_t cmd_id) const;
     std::size_t bekleyen_komut() const;
 

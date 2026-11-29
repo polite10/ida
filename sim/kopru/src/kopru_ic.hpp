@@ -48,6 +48,7 @@ struct Komut {
     int dar_tur = -1;
     std::int64_t t_hazir = 0;
     std::uint32_t rev = 0;                 // kabul edildiği emniyet revizyonu (A1-K129)
+    bool rev_sayildi = false;              // daraltıcının artışı kabulde sayıldı (A3-K101)
     // Tipli yapı (sess yazımda doldurulur).
     mavlink_ida_cmd_simple_t basit{};
     mavlink_ida_cmd_guided_t guided{};
