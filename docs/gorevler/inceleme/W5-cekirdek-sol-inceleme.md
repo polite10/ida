@@ -13,6 +13,12 @@ Tarih: 2026-11-29. İncelenen: `gpt-6.1-sol`'un `is/cekirdek-sol` dalındaki com
 
 **S2 — emniyet sınırının gevşemesi: toplam görev süresi acil durdurmada duruyor.** `gorev_yurut.c` acil dönemi `gorev_bas_ns`'e ekleyerek toplam görev süresinden çıkarıyor; toplam süreye bağlı arıza sınırı acil durdurma süresi kadar geç tetiklenir. W5-K27 toplam görev süresinin ve ölü hesap beklemesinin acil durdurmada sayılmaya devam etmesini ister. **Kaynak hata mimarındır:** görev belgesi madde 2 "görev süresine ... eklenmemeli" diye yazmıştı; `W5-kontrol-acil-sol.md` bulgu 2 yalnız öğe süresi ve `HOLD` birikimiyle ilgilidir. Düzeltme: toplam görev süresi eski davranışa döner (acil dönem sayılır); öğe süresi, `HOLD` birikimi ve `DIVE_TO` bandında acil aralığın dışlanması kalır; `gorev_yurut.c` başlık yorumu ve ilgili belgeler buna göre düzelir.
 
+## Düzeltme turunun doğrulaması (mimar; 2026-11-29)
+
+- S1 kapandı: `ida_kon_manual_izle` `GCS_1` etkinken saklı eksenleri her kipte bırakıyor. S2 kapandı: toplam görev süresini kaydıran kod yok; acil aralık yalnız öğe süresi, `HOLD` birikimi ve `DIVE_TO` bandından düşülüyor.
+- Mimarın bağımsız derlemesi (geçici dizin, ağsız): `fw-release` 0 uyarı; `host` `ida_core` (Apple Clang, Xcode SDK) 0 uyarı. Windows/MSVC denenmedi; testler koşturulmadı.
+- **S3 — açık (küçük; K23 gereği listeye):** `GCS_1` etkinken `HEARTBEAT`'siz gelen yeni `MANUAL` komutu kabul ediliyor ve o çağrının kontrol adımında uygulanıyor; sonraki çağrıda bırakılıyor (komutlar arıza değerlendirmesinden sonra işleniyor ve kabulde bağlantı durumu denetlenmiyor). `HEARTBEAT` olmadan akan `MANUAL` komutları tek adımlık itki darbeleri üretebilir.
+
 ## Açık kalanlar (bu turun dışında)
 
 - Windows/MSVC derlemesi denenmedi.
