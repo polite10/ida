@@ -123,3 +123,16 @@ IDA_PARAM(0x055Bu, VEL_KI, F32, A, 0.0f, 1000.0f, 10.0f, kon_v_ki)         /* N/
    ≈ 80 N·s/m (ida0.toml doğrusal ve karesel sönüm); V_DAMP_FF TAHMİN. */
 IDA_PARAM(0x055Cu, W_DAMP_FF, F32, A, 0.0f, 1000.0f, 80.0f, kon_w_sonum)   /* N·s/m; Z1'de ayarlandı */
 IDA_PARAM(0x055Du, V_DAMP_FF, F32, A, 0.0f, 1000.0f, 20.0f, kon_v_sonum)   /* N·s/m */
+
+/* A4-K49 manuel ölçekleri; İDA-0 başlangıç TAHMİNLERİ (ölçülmedi).
+   B sınıfı: yalnız silahsızken değiştirilir. Sonrasında genel LIM_* sınırları uygulanır. */
+IDA_PARAM(0x0560u, MAN_TAU_X, F32, B, 0.0f, 1000.0f, 40.0f, kon_man_tau_x)
+IDA_PARAM(0x0561u, MAN_TAU_Y, F32, B, 0.0f, 1000.0f, 40.0f, kon_man_tau_y)
+IDA_PARAM(0x0562u, MAN_TAU_Z, F32, B, 0.0f, 1000.0f, 80.0f, kon_man_tau_z)
+IDA_PARAM(0x0563u, MAN_TAU_K, F32, B, 0.0f, 100.0f, 10.0f, kon_man_tau_k)
+IDA_PARAM(0x0564u, MAN_TAU_M, F32, B, 0.0f, 100.0f, 10.0f, kon_man_tau_m)
+IDA_PARAM(0x0565u, MAN_TAU_N, F32, B, 0.0f, 100.0f, 10.0f, kon_man_tau_n)
+IDA_PARAM(0x0566u, MAN_OMEGA_K, F32, B, 0.0f, 5.0f, 0.8f, kon_man_omega_k)
+IDA_PARAM(0x0567u, MAN_OMEGA_M, F32, B, 0.0f, 5.0f, 0.8f, kon_man_omega_m)
+IDA_PARAM(0x0568u, MAN_OMEGA_N, F32, B, 0.0f, 5.0f, 0.6f, kon_man_omega_n)
+IDA_PARAM(0x0569u, MAN_W_MAX, F32, B, 0.0f, 5.0f, 0.5f, kon_man_w)

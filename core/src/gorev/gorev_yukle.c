@@ -403,6 +403,7 @@ bool ida_gor_gorev_tutarli(const ida_gor_t *g)
                        b_gecerli(&v->kosuyordu) && b_gecerli(&v->operator_durdu) &&
                        b_gecerli(&v->dr_bekliyor) && b_gecerli(&v->iptal_bekliyor) &&
                        b_gecerli(&v->gorev_bas_var) && b_gecerli(&v->son_now_var) &&
+                       b_gecerli(&v->acil_izi) && b_gecerli(&v->acil_olcum_bekle) &&
                        b_gecerli(&v->onceki_yol) && b_gecerli(&v->bant_say) &&
                        b_gecerli(&v->dr_son_var) && b_gecerli(&v->durak_var) &&
                        b_gecerli(&g->nav_irtifa_var) && b_gecerli(&g->gnss_taze) &&
@@ -410,5 +411,7 @@ bool ida_gor_gorev_tutarli(const ida_gor_t *g)
     return bools && (v->hold_birikim_ns >= 0) && (v->n <= IDA_GOR_GOREV_AZAMI) &&
            (v->yuk_n <= IDA_GOR_GOREV_AZAMI) && (v->yuk_alinan <= v->yuk_n) && (g->mission_item <= v->n) &&
            (v->hedef.yatay <= (uint8_t)IDA_GOR_HY_TUT) &&
-           (v->hedef.dikey <= (uint8_t)IDA_GOR_HD_YUZEY) && (v->asama <= 1u);
+           (v->hedef.dikey <= (uint8_t)IDA_GOR_HD_YUZEY) && (v->asama <= 1u) &&
+           (v->tarama.asama <= 2u) && (v->tarama.hat < 100u) && (v->tarama.yay <= 8u) &&
+           ida_sonlu(v->tarama.tur_ref) && ida_sonlu(v->tarama.tur_olculen);
 }

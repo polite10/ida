@@ -112,8 +112,14 @@ void ida_cik_yaz(ida_core_t *c, const ida_cagri_t *cg, const ida_in_t *in, ida_o
             cokme = true;
         }
     }
+    /* W5-K71: acil durdurmanın görüldüğü çağrıdan kalkış step'ine kadar tick ve
+       IMU_REJECTED de platformun önceki komutunu geçerli nötrle değiştirmelidir.
+       Mandal reddedilen/out NULL çağrılarda da kurulur; yalnız kalkış step'i çözer.
+       OK step'in is_safe sınıfı W5-K27(d) uyarınca değişmez. */
+    const bool acil_notr = kabul && !step_ok &&
+                           (ida_kon_acil_kisitli(&c->emn) || (c->kon.acil_mandal != 0u));
     const bool is_safe =
-        !armed || (fs >= (uint8_t)IDA_FS_PASSIVE_SURFACE) || cg->imu_bayat || cokme;
+        !armed || (fs >= (uint8_t)IDA_FS_PASSIVE_SURFACE) || cg->imu_bayat || cokme || acil_notr;
     bool thr_valid = false;
     if (step_ok) {
         thr_valid = true;
