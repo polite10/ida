@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -101,6 +102,12 @@ public:
     // bunu yüksek çözünürlüklü zamanlayıcılı tik iş parçacığından alır: A3-K33).
     void dis_tik(bool acik);
     void tik();
+    // AB-260 (EMNİYET, K21): senaryo dosyası okuma, listeleme, doğrulama ve yükleme hazırlığı
+    // işçi iş parçacığında yürütülür; A3 G/Ç iş parçacığı acil durdurma isteğini bekletmez.
+    // İş bitince `uyandir` çağrılır (sunucunun yoklama döngüsünü uyandırır). Soketsiz birim
+    // testleri bu işlevi çağırmaz ve çekirdeği tek iş parçacığında eşzamanlı sürer.
+    void senaryo_isci_ac(std::function<void()> uyandir);
+    void senaryo_isci_durdur();
     // A3-K49: bütün WebSocket bağlantılarına 1001; yeni isteklere 503.
     void kapaniyor(Zaman simdi);
 

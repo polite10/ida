@@ -10,6 +10,7 @@
 // Kurulumdaki doğrusal cebir Eigen ile, adım içi sıcak yol düz tiplerle (vek.hpp) yazılır.
 #include "ida/fizik/dunya.hpp"
 
+#include "dalga.hpp"
 #include "hidrostatik.hpp"
 #include "itici.hpp"
 #include "matematik.hpp"
@@ -96,7 +97,9 @@ bool anlik_sonlu(const DurumAnlik& a)
            hepsi_sonlu(a.acisal_hiz_b) && hepsi_sonlu(a.dogrusal_ivme_b) && hepsi_sonlu(a.acisal_ivme_b) &&
            hepsi_sonlu(a.ozgul_kuvvet_b) && hepsi_sonlu(a.itki) && hepsi_sonlu(a.itki_istegi) &&
            hepsi_sonlu(a.havalanma) && hepsi_sonlu(a.itici_kuvvet_momenti) && std::isfinite(a.batik_oran) &&
-           std::isfinite(a.batik_hacim) && std::isfinite(a.yuzey_sonumu_agirligi);
+           std::isfinite(a.batik_hacim) && std::isfinite(a.yuzey_sonumu_agirligi) &&
+           std::isfinite(a.bara_gerilimi_v) && std::isfinite(a.paket_akimi_a) && std::isfinite(a.batarya_soc) &&
+           hepsi_sonlu(a.itici_akimi);
 }
 
 // C¹ geçiş: x ≤ 0 → 1, x ≥ 1 → 0.
@@ -109,6 +112,11 @@ double yumusak_dusus(double t)
         return 0.0;
     }
     return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+
+double dortyuzlu_hacmi_dalga(const V& p0, const V& a, const V& b, const V& c)
+{
+    return ic::nokta(a - p0, ic::capraz(b - p0, c - p0)) / 6.0;
 }
 
 }  // namespace
@@ -156,7 +164,11 @@ struct Dunya::Ic {
     std::array<int, kIticiSayisi> kanal{};
     std::vector<ic::KapaliAg> aglar;
     double tam_hacim = 0.0;
+    V tam_merkez_b{};
+    double l_maks = 0.0;
+    ic::DalgaAlani dalga;
     mutable std::vector<V> tampon;
+    mutable std::vector<double> tampon_zrel;
 
     // Durum
     X x{};
@@ -170,6 +182,19 @@ struct Dunya::Ic {
     std::vector<std::pair<std::uint64_t, std::array<double, kIticiSayisi>>> bekleyen;
     std::array<double, kIticiSayisi> carpan{};  // itki çarpanı, kanal sırası (W4-K20)
     std::vector<std::pair<std::uint64_t, std::array<double, kIticiSayisi>>> bekleyen_carpan;
+    // Aktüatör ve minimal güç arızaları (A5 Tablo 3.10-A; 04 §2.7.4, §2.7.6–§2.7.8)
+    std::array<bool, kIticiSayisi> esc_kayip{};
+    std::vector<std::pair<std::uint64_t, std::array<bool, kIticiSayisi>>> bekleyen_esc_kayip;
+    bool guc_etkin = false;
+    double soc = 1.0;
+    double i_paket = 0.0;
+    std::array<double, kIticiSayisi> itici_akimi{};
+    double direnc_carpan = 1.0;
+    bool bara_bagli = true;
+    bool guc_cokmesi = false;
+    std::vector<std::pair<std::uint64_t, double>> bekleyen_direnc;
+    std::vector<std::pair<std::uint64_t, bool>> bekleyen_bara;
+    std::uint64_t elektrik_yedek = 0;
     DurumAnlik anlik;
     bool kuruldu = false;
     bool hatali = false;
@@ -177,10 +202,12 @@ struct Dunya::Ic {
 
     std::string kur(const AracParametreleri& a, const OrtamParametreleri& o,
                     const BaslangicDurumu& b, const SayisalAyarlar& s);
-    void turev(const X& xs, const Y& y, X& d, Cikti* c) const;
+    void turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const;
     Y filtre_cikislari(const XF& f) const;
+    void guc_coz(const Y& y_basi);
     void esc_guncelle();
     void geri_getirici(const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc* bs) const;
+    void geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc* bs) const;
     void yuzey_hesapla();
     Girdi girdi_kur() const;
     bool turetilmis_sonlu() const;
@@ -319,16 +346,27 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
             return hata("A5-K25", "itici matrisi B'nin rankı 6 değil");
         }
     }
+    if (a.itici_modeli.gerilim_noktalari.empty() || a.itici_modeli.tam_gaz_akimi.empty() ||
+        a.itici_modeli.tam_gaz_akimi.size() != a.itici_modeli.gerilim_noktalari.size()) {
+        return hata("A5-K30", "tam_gaz_akimi boş olamaz ve gerilim_noktalari ile aynı uzunlukta olmalı");
+    }
     if (std::string e = model.kur(a.itici_modeli, a.esc); !e.empty()) {
         return e;
     }
 
-    // --- batarya (A5-K28): dilim 1'de bara gerilimi v_sabit'tir
+    // --- batarya (A5-K28; minimal güç modeli: 04 §2.7.6–§2.7.8)
     if (a.batarya.kip != BataryaKipi::ideal) {
         return hata("A5-K28", "yalnız ideal batarya kipi desteklenir");
     }
     if (!(a.batarya.v_sabit > 0.0 && a.batarya.v_sabit <= 26.0)) {
         return hata("A5 §3.4", "v_sabit (0, 26] V aralığında olmalı");
+    }
+    if (!sonlu(a.batarya.r_kablo) || !(a.batarya.r_kablo >= 0.0) || !sonlu(a.batarya.aviyonik_guc) ||
+        !(a.batarya.aviyonik_guc >= 0.0) || !sonlu(a.batarya.kapasite) || !(a.batarya.kapasite >= 0.0)) {
+        return hata("A5 §3.4", "batarya r_kablo, aviyonik_guc ve kapasite sonlu ve ≥ 0 olmalı");
+    }
+    if (!sonlu(b.batarya_soc) || !(b.batarya_soc >= 0.0 && b.batarya_soc <= 1.0)) {
+        return hata("A5 §3.13", "baslangic.batarya_soc [0, 1] aralığında olmalı");
     }
     v_bara = a.batarya.v_sabit;
 
@@ -350,8 +388,8 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     if (!(o.su.yogunluk >= 900.0 && o.su.yogunluk <= 1100.0)) {
         return hata("A5 §3.9", "su.yogunluk [900, 1100] aralığında olmalı");
     }
-    if (o.dalga.spektrum != DalgaSpektrumu::yok) {
-        return hata("W3-fizik dilim 1", "dalga gövdesi bu dilimde yok; yalnız spektrum = yok");
+    if (std::string de = dalga.kur(o, s.ana_tohum); !de.empty()) {
+        return de;
     }
     if (o.ruzgar.hiz_ned != Vek3{0.0, 0.0, 0.0} || o.ruzgar.gauss_markov.etkin) {
         return hata("W3-fizik dilim 1", "rüzgâr gövdesi bu dilimde yok; hız sıfır olmalı");
@@ -446,12 +484,16 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     tam_hacim = 0.0;
     V mom{};
     std::size_t en_cok_kose = 0;
+    l_maks = 0.0;
     for (const auto& ag : aglar) {
         tam_hacim += ag.hacim;
         mom += ag.hacim * ag.merkez;
         en_cok_kose = std::max(en_cok_kose, ag.koseler.size());
+        l_maks = std::max(l_maks, 2.0 * ag.sinir_yaricapi);
     }
+    tam_merkez_b = mom / tam_hacim;
     tampon.reserve(en_cok_kose);
+    tampon_zrel.reserve(en_cok_kose);
 
     h = static_cast<double>(s.adim_ns) * 1e-9;
 
@@ -481,8 +523,25 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     adim = 0;
     pwm.fill(static_cast<double>(a.esc.pwm_notr_us));
     bekleyen.clear();
+    bekleyen.reserve(4);
     carpan.fill(1.0);
     bekleyen_carpan.clear();
+    bekleyen_carpan.reserve(4);
+    esc_kayip.fill(false);
+    bekleyen_esc_kayip.clear();
+    bekleyen_esc_kayip.reserve(4);
+    guc_etkin = s.guc_modeli_etkin;
+    soc = b.batarya_soc;
+    i_paket = 0.0;
+    itici_akimi.fill(0.0);
+    direnc_carpan = 1.0;
+    bara_bagli = true;
+    guc_cokmesi = false;
+    bekleyen_direnc.clear();
+    bekleyen_direnc.reserve(4);
+    bekleyen_bara.clear();
+    bekleyen_bara.reserve(4);
+    elektrik_yedek = 0;
     q_sapma = 0;
     hatali = false;
     // Açılışta komut nötrdür (t = 0'dan beri); başlatma süresi 0 ise ESC hemen hazırdır.
@@ -498,11 +557,14 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     if (!turetilmis_sonlu()) {
         return hata("Sayısal", "kurulumda türetilen büyüklükler sonlu değil (parametre taşması)");
     }
+    if (guc_etkin) {
+        guc_coz(filtre_cikislari(xf));
+    }
     esc_guncelle();
     const Girdi gi = girdi_kur();
     X turev0;
     Cikti cikti0;
-    turev(x, filtre_cikislari(xf), turev0, &cikti0);
+    turev(0.0, x, filtre_cikislari(xf), turev0, &cikti0);
     if (!hepsi_sonlu(turev0)) {
         return hata("Sayısal", "başlangıç durumunda hareket denkleminin türevi sonlu değil (parametre taşması)");
     }
@@ -595,7 +657,106 @@ void Dunya::Ic::geri_getirici(const V& p, const ic::M& R, V& f, V& mo, ic::Batik
     }
 }
 
-void Dunya::Ic::turev(const X& xs, const Y& y, X& d, Cikti* c) const
+// Dalgalı suda hidrostatik + dinamik basınç integrali ya da nokta modeli (04 §2.4).
+void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc* bs) const
+{
+    double d_ust_en_az = HUGE_VAL;
+    for (const auto& ag : aglar) {
+        const V c_n = p + R * ag.sinir_merkezi;
+        d_ust_en_az = std::min(d_ust_en_az, c_n.z - ag.sinir_yaricapi);
+    }
+    const V fg = ic::devrik_carp(R, V{0.0, 0.0, m * g});
+    const double gen_top = dalga.genlik_toplami();
+
+    // 04 §2.4 nokta modeli koşulları: yüzey kesişmesi olanaksız ve tüm bileşenler uzun ya da sönümlü.
+    if (d_ust_en_az >= gen_top + 1e-9 && dalga.nokta_modeli_uygun(d_ust_en_az, l_maks)) {
+        const V p_cb = p + R * tam_merkez_b;
+        const V fb = ic::devrik_carp(R, V{0.0, 0.0, -rho * g * tam_hacim});
+        const V a_fk = dalga.yerel_ivme(p_cb, t_s);
+        const V f_fk = (rho * tam_hacim) * ic::devrik_carp(R, a_fk);
+        f = fb + f_fk + fg;
+        mo = ic::capraz(tam_merkez_b, fb + f_fk) + ic::capraz(rg, fg);
+        if (bs != nullptr) {
+            bs->hacim = tam_hacim;
+            bs->moment = tam_hacim * p_cb;
+            bs->en_ust_derinlik = d_ust_en_az - gen_top;
+        }
+        return;
+    }
+
+    // Ağ kırpma ve yüzey basınç integrali: dF = −p n dA, 3 noktalı kenar orta noktası kuralı.
+    ic::BatikSonuc b_son;
+    b_son.en_ust_derinlik = HUGE_VAL;
+    V f_bas_n{};
+    V m_bas_n{};
+    const V p0{p.x, p.y, -dalga.yuzey_yuksekligi(p.x, p.y, t_s)};
+
+    for (const auto& ag : aglar) {
+        const std::size_t nk = ag.koseler.size();
+        tampon.resize(nk);
+        tampon_zrel.resize(nk);
+        double en_az = HUGE_VAL;
+        double en_cok = -HUGE_VAL;
+        for (std::size_t i = 0; i < nk; ++i) {
+            const V pw = p + R * ag.koseler[i];
+            tampon[i] = pw;
+            const double zr = pw.z + dalga.yuzey_yuksekligi(pw.x, pw.y, t_s);
+            tampon_zrel[i] = zr;
+            en_az = std::min(en_az, zr);
+            en_cok = std::max(en_cok, zr);
+        }
+        b_son.en_ust_derinlik = std::min(b_son.en_ust_derinlik, en_az);
+        if (en_cok <= 0.0) {
+            continue;
+        }
+        for (const auto& u : ag.ucgenler) {
+            V cokgen[4];
+            int nv = 0;
+            for (std::size_t e = 0; e < 3; ++e) {
+                const auto i0 = static_cast<std::size_t>(u[e]);
+                const auto i1 = static_cast<std::size_t>(u[(e + 1u) % 3u]);
+                const V& vp = tampon[i0];
+                const V& vq = tampon[i1];
+                const double zp = tampon_zrel[i0];
+                const double zq = tampon_zrel[i1];
+                const bool p_ic = zp >= 0.0;
+                const bool q_ic = zq >= 0.0;
+                if (p_ic) {
+                    cokgen[nv++] = vp;
+                }
+                if (p_ic != q_ic) {
+                    const double kesir = zp / (zp - zq);
+                    cokgen[nv++] = vp + kesir * (vq - vp);
+                }
+            }
+            for (int kk = 1; kk + 1 < nv; ++kk) {
+                const V& va = cokgen[0];
+                const V& vb = cokgen[kk];
+                const V& vc = cokgen[kk + 1];
+                const double dv = dortyuzlu_hacmi_dalga(p0, va, vb, vc);
+                b_son.hacim += dv;
+                b_son.moment += (dv / 4.0) * (p0 + va + vb + vc);
+                const V n_da = 0.5 * ic::capraz(vb - va, vc - va);
+                const V orta[3] = {0.5 * (va + vb), 0.5 * (vb + vc), 0.5 * (vc + va)};
+                for (int qi = 0; qi < 3; ++qi) {
+                    const V& mq = orta[qi];
+                    const double pg = rho * g * std::max(0.0, dalga.basinc_yuksekligi(mq.x, mq.y, mq.z, t_s));
+                    const V df_n = -(pg / 3.0) * n_da;
+                    f_bas_n += df_n;
+                    m_bas_n += ic::capraz(mq - p, df_n);
+                }
+            }
+        }
+    }
+    b_son.hacim = std::clamp(b_son.hacim, 0.0, tam_hacim);
+    f = ic::devrik_carp(R, f_bas_n) + fg;
+    mo = ic::devrik_carp(R, m_bas_n) + ic::capraz(rg, fg);
+    if (bs != nullptr) {
+        *bs = b_son;
+    }
+}
+
+void Dunya::Ic::turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const
 {
     using ic::capraz;
     using ic::carp;
@@ -603,18 +764,29 @@ void Dunya::Ic::turev(const X& xs, const Y& y, X& d, Cikti* c) const
     const V v = parca(xs, kNu);
     const V w = parca(xs, kNu + 3);
     const ic::M R = donus(xs);
+    const bool dalga_var = dalga.etkin();
 
-    // Hidrostatik ve ağırlık
+    // Hidrostatik / dalga basıncı ve ağırlık
     ic::BatikSonuc bs;
     V f, mo;
-    geri_getirici(p, R, f, mo, &bs);
+    if (dalga_var) {
+        geri_getirici_dalga(t_s, p, R, f, mo, &bs);
+    } else {
+        geri_getirici(p, R, f, mo, &bs);
+    }
     const double s = std::clamp(bs.hacim / tam_hacim, 0.0, 1.0);
 
     // İticiler: F_i = c_i · β(h_i/R) · K(s) F_ss,i (c_i: itki çarpanı, W4-K20; arızasızda 1)
     V f_it{}, m_it{};
     for (int i = 0; i < kIticiSayisi; ++i) {
         const auto u = static_cast<std::size_t>(i);
-        const double derinlik = p.z + R.m[2][0] * r_i[u].x + R.m[2][1] * r_i[u].y + R.m[2][2] * r_i[u].z;
+        double derinlik = 0.0;
+        if (dalga_var) {
+            const V p_it = p + R * r_i[u];
+            derinlik = p_it.z + dalga.yuzey_yuksekligi(p_it.x, p_it.y, t_s);
+        } else {
+            derinlik = p.z + R.m[2][0] * r_i[u].x + R.m[2][1] * r_i[u].y + R.m[2][2] * r_i[u].z;
+        }
         const double beta = model.havalanma(derinlik);
         const double F = beta * y[u] * carpan[static_cast<std::size_t>(kanal[u])];
         f_it += F * e_i[u];
@@ -627,8 +799,20 @@ void Dunya::Ic::turev(const X& xs, const Y& y, X& d, Cikti* c) const
     f += f_it;
     mo += m_it;
 
-    // Akıntıya göre bağıl hız (düzgün, sabit akıntı; su açısal hızı yok)
-    const V vc_b = ic::devrik_carp(R, akinti_n);
+    // Su hızı (akıntı + dalga yörünge hızı) ve gövde çerçevesindeki türevi ν̇_w (04 §2.3)
+    V vc_b{};
+    V nwd{};
+    if (dalga_var) {
+        V vw_d{}, aw_d{};
+        ic::M grad_d{};
+        dalga.kinematik(p, t_s, vw_d, aw_d, grad_d);
+        vc_b = ic::devrik_carp(R, akinti_n + vw_d);
+        const V a_su_n = aw_d + grad_d * (R * v);
+        nwd = -capraz(w, vc_b) + ic::devrik_carp(R, a_su_n);
+    } else {
+        vc_b = ic::devrik_carp(R, akinti_n);
+        nwd = -capraz(w, vc_b);
+    }
     const V vr = v - vc_b;
 
     // Katı cisim Coriolis ve merkezcil terimleri, C_RB(ν) ν (O_b'ye göre, r_g ≠ 0)
@@ -655,8 +839,6 @@ void Dunya::Ic::turev(const X& xs, const Y& y, X& d, Cikti* c) const
     dv[3] += wy * ys[1] * nur[3];
     dv[4] += wy * ys[2] * nur[4];
 
-    // Su hızının gövde çerçevesindeki türevi (düzgün sabit akıntı): ν̇_w = [−ω × Rᵀ v_c ; 0]
-    const V nwd = -capraz(w, vc_b);
     const V ma_nwd = carp(ma_lin, nwd);
 
     const double rhs[6] = {
@@ -709,18 +891,138 @@ Dunya::Ic::Girdi Dunya::Ic::girdi_kur() const
     return gi;
 }
 
+// Elektrik–itki bağlaşımı (04 §2.7.4, §2.7.6–§2.7.8):
+//   f(V) = V − E + R_top · (Σ_i I_i(V) + P_aux / V) = 0,   V ∈ [7 V, E].
+// Birincil: sabit nokta (≤ 8 yineleme, ≤ 1 mV); yedek: 40 adımlı belirlenimci ikiye bölme.
+// Kök yoksa güç çökmesi: ESC'ler kapanır, gerilim yalnız aviyonik yükünden çözülür.
+void Dunya::Ic::guc_coz(const Y& y_basi)
+{
+    constexpr double kVAlt = 7.0;
+    if (!bara_bagli) {
+        v_bara = 0.0;
+        i_paket = 0.0;
+        itici_akimi.fill(0.0);
+        guc_cokmesi = false;
+        xf.fill(0.0);
+        esc_hazir.fill(false);
+        notr_basi.fill(-1);
+        return;
+    }
+    const double E = arac.batarya.v_sabit;
+    const double R_top = direnc_carpan * arac.batarya.r_kablo;
+    const double P_aux = arac.batarya.aviyonik_guc;
+
+    auto aviyonik_cokme = [&]() {
+        guc_cokmesi = true;
+        itici_akimi.fill(0.0);
+        xf.fill(0.0);
+        esc_hazir.fill(false);
+        notr_basi.fill(-1);
+        const double disc = E * E - 4.0 * R_top * P_aux;
+        if (disc >= 0.0) {
+            v_bara = 0.5 * (E + std::sqrt(disc));
+            i_paket = v_bara > 0.0 ? P_aux / v_bara : 0.0;
+        } else {
+            v_bara = 0.0;
+            i_paket = 0.0;
+        }
+    };
+
+    if (E < kVAlt) {
+        aviyonik_cokme();
+        return;
+    }
+
+    auto itici_top = [&](double Vg) {
+        double s_ak = 0.0;
+        for (int i = 0; i < kIticiSayisi; ++i) {
+            const auto u = static_cast<std::size_t>(i);
+            s_ak += model.akim(Vg, y_basi[u]);
+        }
+        return s_ak;
+    };
+    auto toplam_akim = [&](double Vg) { return itici_top(Vg) + (Vg > 0.0 ? P_aux / Vg : 0.0); };
+    auto kalinti = [&](double Vg) { return Vg - E + R_top * toplam_akim(Vg); };
+
+    guc_cokmesi = false;
+    if (R_top == 0.0) {
+        v_bara = E;
+    } else {
+        double v_cozum = (v_bara >= kVAlt && v_bara <= E) ? v_bara : E;
+        bool yakinsadi = false;
+        for (int iter = 0; iter < 8; ++iter) {
+            const double v_yeni = E - R_top * toplam_akim(v_cozum);
+            if (!(v_yeni >= kVAlt && v_yeni <= E) || !std::isfinite(v_yeni)) {
+                break;
+            }
+            v_cozum = v_yeni;
+            if (std::abs(kalinti(v_cozum)) <= 1e-3) {
+                yakinsadi = true;
+                break;
+            }
+        }
+        if (yakinsadi) {
+            v_bara = v_cozum;
+        } else {
+            ++elektrik_yedek;
+            double lo = kVAlt;
+            double f_lo = kalinti(lo);
+            if (f_lo > 0.0 && P_aux > 0.0) {
+                // Sabit güçlü aviyonik yükte f(V) dışbükey olabilir: minimum V_min = √(R_top · P_aux).
+                const double v_min = std::clamp(std::sqrt(R_top * P_aux), kVAlt, E);
+                const double f_min = kalinti(v_min);
+                if (f_min <= 0.0) {
+                    lo = v_min;
+                    f_lo = f_min;
+                }
+            }
+            if (f_lo > 0.0) {
+                aviyonik_cokme();
+                return;
+            }
+            double hi = E;
+            for (int iter = 0; iter < 40; ++iter) {
+                const double orta = 0.5 * (lo + hi);
+                if (kalinti(orta) <= 0.0) {
+                    lo = orta;
+                } else {
+                    hi = orta;
+                }
+            }
+            v_bara = 0.5 * (lo + hi);
+        }
+    }
+    double top_i = 0.0;
+    for (int i = 0; i < kIticiSayisi; ++i) {
+        const auto u = static_cast<std::size_t>(i);
+        const auto k = static_cast<std::size_t>(kanal[u]);
+        const double ak = model.akim(v_bara, y_basi[u]);
+        itici_akimi[k] = ak;
+        top_i += ak;
+    }
+    i_paket = top_i + (v_bara > 0.0 ? P_aux / v_bara : 0.0);
+}
+
 // ESC başlatması (kanal başına; A5 §3.3 `baslatma_suresi_ns` nötr bekleme süresidir): komut
 // [notr − olu_bant, notr + olu_bant] içinde kesintisiz `baslatma_suresi_ns` boyunca tutulunca
-// ESC hazır olur ve öyle kalır (bara kesintisi dilim 1'de yok). Hazır olmadan gelen nötr dışı
-// komut itki üretmez ve süreyi sıfırlar. Adım başında, o adımın komutu yürürlüğe girdikten
-// sonra çağrılır: [notr_basi, t) aralığındaki adımların komutları nötr ise süre dolmuştur.
+// ESC hazır olur. Bara kopması, güç çökmesi ya da `esc_sinyal_kaybi` altında ESC hazır olmaz
+// ve süre sıfırlanır; arıza bitince yeniden `baslatma_suresi_ns` nötr beklenir (A5 Tablo 3.10-A).
 void Dunya::Ic::esc_guncelle()
 {
     const std::int64_t t = static_cast<std::int64_t>(adim) * sayisal.adim_ns;
+    const bool guc_var = !guc_etkin || (bara_bagli && !guc_cokmesi && v_bara >= 7.0);
     for (std::size_t k = 0; k < static_cast<std::size_t>(kIticiSayisi); ++k) {
+        if (!guc_var || esc_kayip[k]) {
+            esc_hazir[k] = false;
+            notr_basi[k] = -1;
+            continue;
+        }
         if (esc_hazir[k]) {
             continue;
         }
+        // Arıza sonrasında notr_basi[k] == -1'dir; baslatma_suresi_ns == 0 olsa bile en az bir adım
+        // nötr komut görülmeden (sonraki adımda t - notr_basi[k] >= 0) ESC hazır olmaz. İlk açılışta
+        // esc_hazir[k] kur() içinde baslatma_suresi_ns == 0 için zaten true başlatılmıştır.
         if (notr_basi[k] >= 0 && t - notr_basi[k] >= arac.esc.baslatma_suresi_ns) {
             esc_hazir[k] = true;
             continue;
@@ -789,6 +1091,14 @@ void Dunya::Ic::anlik_doldur(const Girdi& gi, const Cikti& c)
     a.batik_hacim = c.batik_hacim;
     a.yuzey_sonumu_agirligi = c.w_yuzey;
     a.esc_hazir = esc_hazir;
+    a.guc_modeli_etkin = guc_etkin;
+    a.bara_gerilimi_v = v_bara;
+    a.paket_akimi_a = i_paket;
+    a.batarya_soc = soc;
+    a.bara_bagli = bara_bagli;
+    a.guc_cokmesi = guc_cokmesi;
+    a.itici_akimi = itici_akimi;
+    a.esc_sinyal_kaybi = esc_kayip;
 }
 
 // ------------------------------------------------------------------------------- Dunya
@@ -818,7 +1128,7 @@ AdimDurumu Dunya::adim()
     if (d.hatali) {
         return AdimDurumu::sayisal_hata;
     }
-    // 1. Aktüatör komutu: bu adıma verilmiş komut yürürlüğe girer; ESC başlatması güncellenir.
+    // 1. Aktüatör komutu ve arızalar: bu adıma verilmiş girdiler yürürlüğe girer; güç ve ESC güncellenir.
     while (!d.bekleyen.empty() && d.bekleyen.front().first <= d.adim) {
         d.pwm = d.bekleyen.front().second;
         d.bekleyen.erase(d.bekleyen.begin());
@@ -826,6 +1136,27 @@ AdimDurumu Dunya::adim()
     while (!d.bekleyen_carpan.empty() && d.bekleyen_carpan.front().first <= d.adim) {
         d.carpan = d.bekleyen_carpan.front().second;
         d.bekleyen_carpan.erase(d.bekleyen_carpan.begin());
+    }
+    while (!d.bekleyen_esc_kayip.empty() && d.bekleyen_esc_kayip.front().first <= d.adim) {
+        d.esc_kayip = d.bekleyen_esc_kayip.front().second;
+        d.bekleyen_esc_kayip.erase(d.bekleyen_esc_kayip.begin());
+    }
+    while (!d.bekleyen_direnc.empty() && d.bekleyen_direnc.front().first <= d.adim) {
+        d.direnc_carpan = d.bekleyen_direnc.front().second;
+        if (d.direnc_carpan > 1.0) {
+            d.guc_etkin = true;
+        }
+        d.bekleyen_direnc.erase(d.bekleyen_direnc.begin());
+    }
+    while (!d.bekleyen_bara.empty() && d.bekleyen_bara.front().first <= d.adim) {
+        d.bara_bagli = d.bekleyen_bara.front().second;
+        if (!d.bara_bagli) {
+            d.guc_etkin = true;
+        }
+        d.bekleyen_bara.erase(d.bekleyen_bara.begin());
+    }
+    if (d.guc_etkin) {
+        d.guc_coz(d.filtre_cikislari(d.xf));
     }
     d.esc_guncelle();
     const Ic::Girdi gi = d.girdi_kur();
@@ -842,16 +1173,19 @@ AdimDurumu Dunya::adim()
     const Y y_yarim = d.filtre_cikislari(f_yarim);
     const Y y_son = d.filtre_cikislari(f_son);
 
-    // 3. Gövde: RK4; itici çıkışı aşama zamanlarındaki tam değeriyle.
+    // 3. Gövde: RK4; itici çıkışı ve dalga alanı aşama zamanlarındaki tam değeriyle.
     const double h = d.h;
+    const double t0 = static_cast<double>(static_cast<std::int64_t>(d.adim) * d.sayisal.adim_ns) * 1e-9;
+    const double t_yarim = t0 + 0.5 * h;
+    const double t_son = static_cast<double>(static_cast<std::int64_t>(d.adim + 1u) * d.sayisal.adim_ns) * 1e-9;
     X k1, k2, k3, k4, ara;
-    d.turev(d.x, y0, k1, nullptr);
+    d.turev(t0, d.x, y0, k1, nullptr);
     for (std::size_t i = 0; i < ara.size(); ++i) ara[i] = d.x[i] + (h / 2.0) * k1[i];
-    d.turev(ara, y_yarim, k2, nullptr);
+    d.turev(t_yarim, ara, y_yarim, k2, nullptr);
     for (std::size_t i = 0; i < ara.size(); ++i) ara[i] = d.x[i] + (h / 2.0) * k2[i];
-    d.turev(ara, y_yarim, k3, nullptr);
+    d.turev(t_yarim, ara, y_yarim, k3, nullptr);
     for (std::size_t i = 0; i < ara.size(); ++i) ara[i] = d.x[i] + h * k3[i];
-    d.turev(ara, y_son, k4, nullptr);
+    d.turev(t_son, ara, y_son, k4, nullptr);
     X yeni;
     for (std::size_t i = 0; i < yeni.size(); ++i) {
         yeni[i] = d.x[i] + (h / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
@@ -874,7 +1208,7 @@ AdimDurumu Dunya::adim()
     // 5. Adım sonu çıktıları (ν̇, gerçekleşen itki, batık oran) yeni durumda
     X kson;
     Ic::Cikti c;
-    d.turev(yeni, y_son, kson, &c);
+    d.turev(t_son, yeni, y_son, kson, &c);
     if (!hepsi_sonlu(kson)) {
         d.hatali = true;
         return AdimDurumu::sayisal_hata;
@@ -882,6 +1216,10 @@ AdimDurumu Dunya::adim()
     d.x = yeni;
     d.xf = f_son;
     ++d.adim;
+    // Batarya SoC güncellemesi RK4'ün dışında, tutulan akımla kesin ayrıklaştırmayla (04 §2.10).
+    if (d.guc_etkin && d.arac.batarya.kapasite > 0.0) {
+        d.soc = std::clamp(d.soc - d.i_paket * d.h / d.arac.batarya.kapasite, 0.0, 1.0);
+    }
     d.anlik_doldur(gi, c);
     if (!anlik_sonlu(d.anlik)) {
         d.hatali = true;
@@ -927,6 +1265,54 @@ bool Dunya::itki_carpani_ver(std::uint64_t adim_no, const std::array<double, kIt
     return true;
 }
 
+bool Dunya::esc_sinyal_kaybi_ver(std::uint64_t adim_no, const std::array<bool, kIticiSayisi>& kayip)
+{
+    Ic& d = *ic_;
+    if (!d.kuruldu || adim_no < d.adim) {
+        return false;
+    }
+    auto it = std::lower_bound(d.bekleyen_esc_kayip.begin(), d.bekleyen_esc_kayip.end(), adim_no,
+                               [](const auto& e, std::uint64_t a) { return e.first < a; });
+    if (it != d.bekleyen_esc_kayip.end() && it->first == adim_no) {
+        it->second = kayip;
+    } else {
+        d.bekleyen_esc_kayip.insert(it, {adim_no, kayip});
+    }
+    return true;
+}
+
+bool Dunya::ic_direnc_carpani_ver(std::uint64_t adim_no, double carpan)
+{
+    Ic& d = *ic_;
+    if (!d.kuruldu || adim_no < d.adim || !std::isfinite(carpan) || !(carpan >= 1.0)) {
+        return false;
+    }
+    auto it = std::lower_bound(d.bekleyen_direnc.begin(), d.bekleyen_direnc.end(), adim_no,
+                               [](const auto& e, std::uint64_t a) { return e.first < a; });
+    if (it != d.bekleyen_direnc.end() && it->first == adim_no) {
+        it->second = carpan;
+    } else {
+        d.bekleyen_direnc.insert(it, {adim_no, carpan});
+    }
+    return true;
+}
+
+bool Dunya::bara_bagli_ver(std::uint64_t adim_no, bool bagli)
+{
+    Ic& d = *ic_;
+    if (!d.kuruldu || adim_no < d.adim) {
+        return false;
+    }
+    auto it = std::lower_bound(d.bekleyen_bara.begin(), d.bekleyen_bara.end(), adim_no,
+                               [](const auto& e, std::uint64_t a) { return e.first < a; });
+    if (it != d.bekleyen_bara.end() && it->first == adim_no) {
+        it->second = bagli;
+    } else {
+        d.bekleyen_bara.insert(it, {adim_no, bagli});
+    }
+    return true;
+}
+
 bool Dunya::kuruldu() const { return ic_->kuruldu; }
 std::int64_t Dunya::zaman_ns() const { return static_cast<std::int64_t>(ic_->adim) * ic_->sayisal.adim_ns; }
 std::uint64_t Dunya::adim_no() const { return ic_->adim; }
@@ -934,6 +1320,49 @@ std::int64_t Dunya::adim_ns() const { return ic_->sayisal.adim_ns; }
 const DurumAnlik& Dunya::durum() const { return ic_->anlik; }
 const TuretilmisBuyuklukler& Dunya::turetilmis() const { return ic_->tur; }
 std::uint64_t Dunya::kuaterniyon_sapma_sayaci() const { return ic_->q_sapma; }
+std::uint64_t Dunya::elektrik_yedek_sayaci() const { return ic_->elektrik_yedek; }
+const std::vector<DalgaBileseni>& Dunya::dalga_bilesenleri() const { return ic_->dalga.bilesenler(); }
+std::uint64_t Dunya::dalga_tohumu() const { return ic_->dalga.tohum(); }
+
+double Dunya::yuzey_yuksekligi(double x_n, double y_n, std::int64_t t_ns) const
+{
+    if (!ic_->dalga.etkin()) {
+        return 0.0;
+    }
+    return ic_->dalga.yuzey_yuksekligi(x_n, y_n, static_cast<double>(t_ns) * 1e-9);
+}
+
+Vek3 Dunya::su_hizi(const Vek3& p_n, std::int64_t t_ns) const
+{
+    V v = ic_->akinti_n;
+    if (ic_->dalga.etkin()) {
+        v += ic_->dalga.yorunge_hizi(vv(p_n), static_cast<double>(t_ns) * 1e-9);
+    }
+    return dz(v);
+}
+
+Vek3 Dunya::su_ivmesi_yerel(const Vek3& p_n, std::int64_t t_ns) const
+{
+    if (!ic_->dalga.etkin()) {
+        return {};
+    }
+    return dz(ic_->dalga.yerel_ivme(vv(p_n), static_cast<double>(t_ns) * 1e-9));
+}
+
+Mat3 Dunya::su_hiz_gradyani(const Vek3& p_n, std::int64_t t_ns) const
+{
+    Mat3 j{};
+    if (!ic_->dalga.etkin()) {
+        return j;
+    }
+    const ic::M g = ic_->dalga.hiz_gradyani(vv(p_n), static_cast<double>(t_ns) * 1e-9);
+    for (int r = 0; r < 3; ++r) {
+        for (int cc = 0; cc < 3; ++cc) {
+            j[static_cast<std::size_t>(r)][static_cast<std::size_t>(cc)] = g.m[r][cc];
+        }
+    }
+    return j;
+}
 
 double Dunya::mekanik_enerji() const
 {

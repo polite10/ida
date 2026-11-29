@@ -278,6 +278,7 @@ int main(int argc, char** argv)
                 return 1;
             }
             a.sil_hiz = x;
+            a.sil_hiz_verildi = true;
         } else if (s == "--a3-kok") {
             a.a3_kok = deger();
         } else if (s == "--a3-bekle") {
