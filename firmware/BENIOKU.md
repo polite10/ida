@@ -4,9 +4,9 @@ Kartta koşan C yazılımı (iskelet §7, bölüm 01). Yalnız firmware kökünd
 
 ## Dizinler
 
-- `bsp/` — kart destek katmanı: başlangıç kodu ve vektör tablosu (`baslangic.c`), kalıcı bölgenin bloklamayan flash sürücüsü (`flash.c`: sayfa silme, 16 B yazım, bölgedeki ECC çift hata NMI'sinin yutulması), bağlayıcı betiği (`stm32u5a9_ida.ld`: SRAM1 veri, SRAM2'de `.noinit` ve 16 KB ana yığın, Bank 2'nin son dört sayfası kalıcı belleğe ayrılmış), güç ve saat (160 MHz; geçişte geçici AHB ÷2), IWDG (açılışta 2 s, çalışmada 100 ms), DWT, duvar saati ve 200 Hz ızgara (TIM2, 1 MHz), sıfırlama nedeni ve `.noinit` hata kaydı (`acilis_kaydi.c`, `hata.c`), LED'ler, RNG, NVIC bekçisi.
+- `bsp/` — kart destek katmanı: başlangıç kodu ve vektör tablosu (`baslangic.c`), kalıcı bölgenin bloklamayan flash sürücüsü (`flash.c`: sayfa silme, 16 B yazım, bölgedeki ECC çift hata NMI'sinin yutulması), bağlayıcı betiği (`stm32u5a9_ida.ld`: SRAM1 veri, SRAM2'de `.noinit` ve 16 KB ana yığın, Bank 2'nin son dört sayfası kalıcı belleğe ayrılmış), güç ve saat (160 MHz; geçişte geçici AHB ÷2), IWDG (açılışta 2 s, çalışmada 100 ms), DWT, duvar saati ve 200 Hz ızgara (TIM2, 1 MHz), sıfırlama nedeni ve `.noinit` hata kaydı (`acilis_kaydi.c`, `hata.c`), LED'ler, RNG, NVIC bekçisi. `ekran.c` (yalnız `IDA_DISPLAY=ON`) MIPI DSI/LTDC panel sürücüsüdür: 480 × 480 RGB565 çerçeve tamponu SRAM3'ün başındadır, panel ana döngüden önce bir kerelik başlatılır (DWT tabanlı beklemeler, toplam ≈ 401 ms), kesme açmaz.
 - `link/` — A1 bağlantı sürücüsü: USART1 + GPDMA1 (ST-LINK sanal seri portu, 3 000 000 baud), 16 KB dairesel alım halkası, alım olayları (0xFD karakter eşleşmesi, hat boşluğu, DMA yarım/tam) ve damgaları, olay sınırlı blok teslimi (`alim.c`, donanımsız), DMA ile gönderim, hata sayaçları.
-- `app/` — ana döngü (`main.c`: `ida_link` üst katmanının platform tablosu, alım → take → çekirdek → put_out akışı, S_kart ölçümü), çekirdeğin çağırıcısı (`cagirici.c`: `ida_core_t`'nin statik sahibi, step/tick ayrı DWT süreleri, `prev_overrun`, arka plan dilimi), üç sınıflı gönderim yöneticisi (`gonderim.c`, donanımsız; A1-K110: kritik, zorunlu Q_ii = 64, kaybedilebilir R_iii = 500 B/periyot), kalıcı bellek (`kalici.c`, donanımsız: açılış sayacı, A/B parametre sayfaları, adım adım kayıt), süre istatistiği (`istatistik.c`), SWD ile okunan ölçüm bloğu (`olcum.h`). Dilim 1'in `tanilama.c`'si kaldırıldı (duyuru ve LINK_STATS artık üst katmanda).
+- `app/` — ana döngü (`main.c`: `ida_link` üst katmanının platform tablosu, alım → take → çekirdek → put_out akışı, S_kart ölçümü), çekirdeğin çağırıcısı (`cagirici.c`: `ida_core_t`'nin statik sahibi, step/tick ayrı DWT süreleri, `prev_overrun`, arka plan dilimi), üç sınıflı gönderim yöneticisi (`gonderim.c`, donanımsız; A1-K110: kritik, zorunlu Q_ii = 64, kaybedilebilir R_iii = 500 B/periyot), kalıcı bellek (`kalici.c`, donanımsız: açılış sayacı, A/B parametre sayfaları, adım adım kayıt), süre istatistiği (`istatistik.c`), SWD ile okunan ölçüm bloğu (`olcum.h`). `sonar_resim.c` (donanımsız; karta yalnız `IDA_DISPLAY=ON` iken bağlanır) Ping360 satırlarını kutupsal haritaya, menzil halkalarına, tarama çizgisine, TEMAS işaretine ve alt şeride çizer; çizim piksel bütçesiyle parçalara bölünür. Dilim 1'in `tanilama.c`'si kaldırıldı (duyuru ve LINK_STATS artık üst katmanda).
 - `araclar/` — yükleme (`yukle.sh`), araç yolları (`ortam.sh`, `arac.sh`), PC yanı duman aracı (`duman.py`), sahte sim (`sahte_sim.py`: `protocol/ida.xml`'den kodlayıcı, el sıkışma, 200 Hz parti, komutlar, oturum/T_bağ/parametre kaydı/yeniden bağlanma kipleri), ölçüm bloğu okuyucu (`olcum_oku.py`). Kullanım aşağıda.
 - `test/` — donanımsız modüllerin birim testleri (Unity; PC kökünde `tests/CMakeLists.txt` içerir).
 - `third_party/` — ST ve Arm kaynaklarının sabitlenmesi (`st.cmake`, CPM; ayrıntı `third_party/BENIOKU.md`).
@@ -19,11 +19,14 @@ Bağlamada bellek ayırma simgeleri `--wrap` ile tanımsız bırakılır; malloc
 
 ```
 cmake --preset fw-release && cmake --build --preset fw-release     # ARM_GCC_BIN ortamda ya da PATH'te
+cmake --preset fw-release -B build/fw-ekran -DIDA_DISPLAY=ON && cmake --build build/fw-ekran  # ekranlı imaj
 firmware/araclar/yukle.sh fw-release                               # sıfırlama altında bağlanır
 python3 -I firmware/araclar/duman.py izle --sure 5                 # BOARD_HELLO, LINK_STATS
 python3 -I firmware/araclar/duman.py yuk --sure 600 --bayt 900     # %60 yük, sayaç karşılaştırması
 python3 -I firmware/araclar/olcum_oku.py --onayar fw-release       # ölçüm bloğu (SWD)
+python3 -I firmware/araclar/olcum_oku.py --onayar fw-ekran         # ekran sayaçları dahil
 python3 -I firmware/araclar/olcum_oku.py --onayar fw-measure --sinama iwdg   # yalnız fw-measure
+python3 -I firmware/araclar/sahte_sim.py ekran --sure 600 --olcum fw-ekran   # kart ekranı: havuz + TEMAS
 python3 -I firmware/araclar/sahte_sim.py oturum --sure 600 --komut --olcum fw-release
 python3 -I firmware/araclar/sahte_sim.py tbag                       # T_bağ aşımında güvenli çıktı
 python3 -I firmware/araclar/sahte_sim.py param --deger 25 --olcum fw-release   # kayıt, REBOOT

@@ -32,9 +32,9 @@ SINAMA = {"iwdg": 0x49574447, "hata": 0x48415441, "kayit_iwdg": 0x4B495744, "tx_
           "temizle": 0}
 
 
-def duzen(olcum=False):
-    """Blok düzeni (sözcük adları). olcum=True: fw-measure (IDA_OLCUM) imajı; bloğun sonuna
-    IDA_FW_OLCUM_ALANLARI_OLCUM sözcükleri eklenir (sürüm imajında yoktur)."""
+def duzen(olcum=False, ekran=False):
+    """Blok düzeni (sözcük adları). olcum=True: fw-measure (IDA_OLCUM) imajı; ekran=True:
+    IDA_DISPLAY=ON imajı. Ek sözcükler bloğun sonuna, bu sırayla eklenir."""
     metin = open(OLCUM_H, encoding="utf-8").read()
     m = re.search(r"#define IDA_FW_OLCUM_ALANLARI\(X, XK\)(.*?)\n/\* clang-format on", metin, re.S)
     if not m:
@@ -45,6 +45,11 @@ def duzen(olcum=False):
         if not m2:
             raise SystemExit("olcum.h: ölçüm derlemesinin X-makrosu bulunamadı")
         govde += m2.group(1)
+    if ekran:
+        m3 = re.search(r"#define IDA_FW_OLCUM_ALANLARI_EKRAN\(X\)(.*?)\n/\* clang-format on", metin, re.S)
+        if not m3:
+            raise SystemExit("olcum.h: ekran derlemesinin X-makrosu bulunamadı")
+        govde += m3.group(1)
     adlar = []
     for tur, ad in re.findall(r"\b(XK|X)\((\w+)\)", govde):
         if tur == "XK":
@@ -57,6 +62,11 @@ def duzen(olcum=False):
 def olcum_imaji_mi(elf):
     """fw-measure imajı mı: ida_fw_sinama_komutu yalnız IDA_OLCUM derlemesinde vardır."""
     return simge(elf, "ida_fw_sinama_komutu") is not None
+
+
+def ekran_imaji_mi(elf):
+    """IDA_DISPLAY=ON imajı mı: ida_ekran_baslat yalnız ekran diliminde bağlanır."""
+    return simge(elf, "ida_ekran_baslat") is not None
 
 
 def derleme_denetle(d, olcum):
@@ -263,6 +273,17 @@ def ozet(d):
     o["nvic_yeniden"] = d["nvic_yeniden"]
     o["derleme_olcum"] = d["derleme_olcum"]
     o["fw_git"] = "0x%08X" % d["fw_git"]
+    # W5-kart-ekran: yalnız IDA_DISPLAY=ON imajında (bloğun sonunda).
+    if "ekran_baslatma" in d:
+        o["ekran"] = {
+            "baslatma": d["ekran_baslatma"],
+            "satir_alinan": d["ekran_satir_alinan"], "satir_atlanan": d["ekran_satir_atlanan"],
+            "satir_hz": d["ekran_satir_hz"], "cizim_sayisi": d["ekran_cizim_sayisi"],
+            "cizim_en_kotu_us": us(d["ekran_cizim_en_kotu_cevrim"]),
+            "butce_asimi": d["ekran_butce_asimi"],
+            "temas_kerteriz": d["ekran_temas_kerteriz"],
+            "temas_menzil_mm": d["ekran_temas_menzil_mm"],
+        }
     return o
 
 
@@ -284,7 +305,8 @@ def main(argv):
         print(cikti[-400:])
         return 0 if rc == 0 else 1
     olcum = olcum_imaji_mi(elf)
-    adlar = duzen(olcum)
+    ekran = ekran_imaji_mi(elf)
+    adlar = duzen(olcum, ekran)
     adres = simge(elf, "ida_fw_olcum")
     if adres is None:
         raise SystemExit("ida_fw_olcum simgesi yok: " + elf)
@@ -307,7 +329,8 @@ def ozet_oku(onayar="fw-release", elf=None):
     """Başka araçlar için (duman.py --olcum): tutarlı ölçüm bloğunu okur, ham sözlük döner."""
     elf = elf or os.path.join(KOK, "build", onayar, "firmware", "ida_fw.elf")
     olcum = olcum_imaji_mi(elf)
-    adlar = duzen(olcum)
+    ekran = ekran_imaji_mi(elf)
+    adlar = duzen(olcum, ekran)
     adres = simge(elf, "ida_fw_olcum")
     if adres is None:
         raise SystemExit("ida_fw_olcum simgesi yok: " + elf)
