@@ -302,6 +302,9 @@ export class KomutYoneticisi {
   /**
    * Senaryo yükleme (A3-K77): senkron uç; 200 yanıtı yüklemenin sonucudur. Doğrulamadan
    * geçmezse 422 `senaryo_gecersiz` ve A5 raporu `A3Hatasi.ayrinti.rapor`'dadır.
+   * 202 `kuyrukta` (A3 1.0.3 notu): sunucu sonucu henüz bilmiyor; nihai sonuç asenkron
+   * komutlardaki gibi `komut_sonucu` ya da `GET /komutlar` ile beklenir. Bu yolda `yanit`
+   * null'dır; sonucu `kayit.asama` söyler.
    */
   async senaryoYukle(girdi: { ad: string } | { icerik: string }): Promise<{ kayit: KomutKaydi; yanit: YanitSenaryoYukle | null; hata: A3Hatasi | null }> {
     if (this.kapali) throw new Error('komut yöneticisi kapatıldı');
@@ -317,6 +320,13 @@ export class KomutYoneticisi {
       const y = await this.baglanti.http.senaryoYukle(girdi, beklenen);
       k.komut_no = y.komut_no;
       this.komutNoyaGore.set(y.komut_no, k);
+      if (y.sonuc === 'kuyrukta') {
+        k.asama = 'kuyrukta';
+        k.ileti = 'sunucu yüklemeyi kuyrukta tutuyor; uygulandığı henüz bildirilmedi';
+        this.bildir(k);
+        await this.sonucuBekle(k, this.ayar.sureMs);
+        return { kayit: k, yanit: null, hata: null };
+      }
       this.bitir(k, 'uygulandi', null, `senaryo yüklendi (${y.senaryo_ozeti.slice(0, 15)}…)`, null);
       return { kayit: k, yanit: y, hata: null };
     } catch (h) {

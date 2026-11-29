@@ -219,15 +219,20 @@ panelBaslat(
       const ad = secili;
       mesaj(eylemIleti, 'yükleniyor…');
       void komutlar.senaryoYukle({ ad }).then(({ kayit, yanit, hata }) => {
-        if (kayit.asama === 'uygulandi' && yanit !== null) {
+        if (kayit.asama === 'uygulandi') {
           mesaj(eylemIleti, `${ad} yüklendi.`, 'iyi');
-          raporCiz(yanit.rapor, ad);
+          // 202 yolunda (kuyrukta → uygulandı) yanıtta A5 raporu yoktur.
+          if (yanit !== null) raporCiz(yanit.rapor, ad);
           void yukluYenile();
           void onDenetimYenile();
-        } else {
+        } else if (kayit.asama === 'reddedildi') {
           mesaj(eylemIleti, `Yüklenmedi: ${kayit.ileti}`, 'kotu');
           const rapor = hata?.ayrinti?.rapor as A5Raporu | undefined;
           if (rapor !== undefined && Array.isArray(rapor.bulgular)) raporCiz(rapor, ad);
+        } else {
+          // Sonuç bilinmiyor: sunucu yüklemiş olabilir; "yüklenmedi" denmez.
+          mesaj(eylemIleti, `Yükleme sonucu bilinmiyor: ${kayit.ileti}`, 'uyari');
+          void yukluYenile();
         }
       });
     });

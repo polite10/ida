@@ -182,13 +182,14 @@ export class A3Http {
   }
   /**
    * Senaryo yükleme (A3-K77): senkron uç, 200 ile sonuçlanır; çalıştırma kontrolü
-   * revizyonlarını taşır (A3-K123, K124).
+   * revizyonlarını taşır (A3-K123, K124). Sunucu yükleme sonucunu bekleme süresi içinde
+   * alamazsa 202 `kuyrukta` döner (A3 1.0.3 notu); bu "yüklendi" demek değildir.
    */
   senaryoYukle(
     girdi: { ad: string } | { icerik: string },
     beklenen: { run_id: string | null; durum_rev: number },
-  ): Promise<YanitSenaryoYukle> {
-    return this.komut<YanitSenaryoYukle>('/senaryo/yukle', {
+  ): Promise<YanitSenaryoYukle | YanitKuyrukta> {
+    return this.komut<YanitSenaryoYukle | YanitKuyrukta>('/senaryo/yukle', {
       beklenen_run_id: beklenen.run_id,
       beklenen_durum_rev: beklenen.durum_rev,
       ...girdi,
