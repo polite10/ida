@@ -299,6 +299,8 @@ M5 ölçüm derlemesinde (`fw-measure`) adım süreleri ve `S_kart` ham akış o
 
 ### 2.12 Ekran
 
+**K34 notu (2026-11-28):** kullanıcı kart ekranı istedi. İlk dilim sonar haritası sayfasıdır (Ping360 kutupsal çizimi, yalnız gösterim amaçlı "temas" işareti; görev `docs/gorevler/W5-kart-ekran.md`; mimar önerisi, kullanıcı 2026-11-28'de onayladı). Aşağıdaki durum gösterimi ve dokunmatik sonraki dilimlere kalır. Ekrandan komut verilmemesi kuralı sürer.
+
 Karttaki 2,47" yuvarlak 480 × 480 dokunmatik ekran (MIPI DSI; dokunmatik I2C5; R01 §2.1) yalnız durum göstergesidir; önceliği düşüktür (D01 N8). Gösterilenler: bağlantı yolu ve oturum durumu, kip ve arm, adım hızı, en kötü adım süresi ve `S_kart`, kaçırılan adım, sıfırlama nedeni, hata kaydı özeti, platform durumu. Dokunmatik yalnız sayfa değiştirir; arm, kip ya da atış ekrandan verilmez.
 
 Çizim B dilimidir (≤ 200 µs; tahmin), 2–5 Hz'te güncellenir (500–200 ms; tahmin); doldurma ve kopyalama DMA2D ile. Panel başlatma (DSI saat hattının yazılımla ters çevrilmesi; R01 §2.3) durum makinesiyle ilerler. DSI video kipinde LTDC tamponu sürekli okur: 460.800 B × 60 Hz ≈ 27,6 MB/s (hesap; tazeleme hızı varsayım); bu bellek yolu yükü adım süresini etkileyebilir, M5 ekran açık ve kapalı ölçülür. Komut kipi ve GFXMMU **(doğrulanmadı)**. Grafik kütüphanesi kullanılmaz: sabit bit eşlemli yazı tipi ve DMA2D ile küçük bir çizim modülü; ST'nin DK BSP'si ve DSI örneği panel başlatma referansıdır. LVGL'in bu panel için portu yoktur (R08 §2.8), TouchGFX Designer macOS'ta yerel değildir (D01 #10, K4); bu tasarımda ikisi de yoktur. Derleme seçeneği `IDA_DISPLAY=0` DSI/LTDC/DMA2D kodunu ve kesmelerini çıkarır; ekran kapalıyken durum LED'lerle (PE0 yeşil, PE1 kırmızı) ve A1 üzerinden verilir.
