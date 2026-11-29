@@ -6,6 +6,13 @@ Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bi
 
 ## Şu an
 
+- **2026-11-29 (akşama doğru) kaydı (K37; günceldir; aşağıdaki öğleden sonra kaydının HIL ile ilgili eskiyen satırları işaretlendi):** olgular mimarın bildirdiğidir; derleme dışında doğrulama yok.
+  - **Dal:** yerel `is/w5-hil` = `is/w5-kart-ekran` + `is/sim-gemini` + `is/cekirdek-sol`; üzerine HIL adım bariyeri kipi (`6d79420`) ve bağlantı emülatörünün ilk dilimi (`d94d327`; görev ve emniyet kararları `docs/gorevler/W5-hil-emulator.md`). `is/viz-astra` bu dalda değil. Hiçbir şey gönderilmedi.
+  - **Derleme (bu dalın kod ucu `d94d327`):** macOS tam PC derlemesi 0 hata, 0 derleyici uyarısı; kart `fw-release` 0 uyarı. Windows doğrulanmadı. Kart yazılımında bariyer ve emülatör için değişiklik gerekmedi. Karta yeni yazılım yüklenmedi.
+  - **Sınama ve sınır:** hiçbir test koşulmadı; bariyer kipi ve L1/L2 profilleri hiç çalıştırılmadı. İkisi de emniyet zincirine dokunur; `main`'e birleştirilmez.
+  - **Açık:** AB-264 (HIL kaydında hazırlık olayları), AB-265 (bariyerde bekleme sırasında gelen panel isteği bir sonraki sınırda), AB-266 (`hil/bariyer` kayıt kanalı), AB-267 (emülatörün yazılmayan parçaları).
+  - **Kullanıcıya soruldu, henüz yanıt yok:** bariyer kipinin kartta ölçülmesine izin (ölçüm, K35'te durdurulan sınamalardan sayılıyor).
+  - **Sol incelemesi borcu:** web ve kart ekranı düzeltmeleri, bariyer, emülatör. Mimara göre Sol'un şu an kullanım hakkı yok (kullanıcının bildirdiği).
 - **2026-11-29 (öğleden sonra) kaydı (K37; günceldir; aşağıdaki iki 2026-11-29 kaydının eskiyen satırları işaretlendi):** olgular mimarın bildirdiğidir; derleme ve aşağıda adı geçen tip, Godot ve model üretimi denetimleri dışında doğrulama yok; hiçbir test koşulmadı; hiçbir şey gönderilmedi.
   - **Ortak çekirdek** (Codex sol; `is/cekirdek-sol` `8c03769`): W5-K71, görev zamanlaması, kestirim düzeltmeleri, tarama görevleri, MANUAL. Kart ve macOS tam PC derlemesi 0 derleyici uyarısı. Açık küçük bulgu S3 (`docs/gorevler/inceleme/W5-cekirdek-sol-inceleme.md`). Karar bekleyen: W5-K71 ile A1-K79.
   - **Simülatör** (Gemini 4 Neon; `is/sim-gemini`: `fa6962f` ve düzeltme commit'i `020a1eb`): görevin 8 maddesi. İnceleme (`ida-inceleyici`) K21 sınıfında bulgu bulmadı, 12 bulgu; düzeltme turu ve mimarın dar denetimi tamam; AB-261…AB-264 açık. Ayrıntı: `docs/gorevler/inceleme/W5-sim-gemini-inceleme.md`.
@@ -13,8 +20,8 @@ Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bi
   - **Web** (`is/w5-kart-ekran`): acil durdurma bulguları (`3b84a7c`) ve `senaryo/yukle` 202 düzeltmesi (`f16a68a`); yalnız tip denetimi.
   - **Kart sonar ekranı:** son düzeltmeler commit'li (`af2c063`) ama karta yüklenmedi; kartta ekranlı eski sürüm yüklü.
   - **Sözleşme:** A3 1.0.3: `senaryo/yukle` için 202 `kuyrukta` (A3-K14'ten bilinçli sapma; mimar kararı).
-  - **Sürecek iş (K37):** HIL adım bariyeri kipi ve bağlantı emülatörü, yerel dal `is/w5-hil`; mimar oturumu yazacak. Henüz kod yazılmadı.
-  - **Sol incelemesi borcu:** web ve kart ekranı düzeltmeleri, yazılacak HIL kodu.
+  - *(eski)* **Sürecek iş (K37):** HIL adım bariyeri kipi ve bağlantı emülatörü, yerel dal `is/w5-hil`; mimar oturumu yazacak. Henüz kod yazılmadı.
+  - **Sol incelemesi borcu:** web ve kart ekranı düzeltmeleri, yazılacak HIL kodu. *(Kısmen eski: bariyer kipi ve emülatörün ilk dilimi yazıldı; güncel borç üstteki kayıtta.)*
   - **Sınırlar:** testler durdu (K35): emniyet zincirine dokunan hiçbir dal `main`'e birleştirilmez. PC derlemesi bu Mac'te yapıldı; Windows doğrulanmadı.
 - **2026-11-29 ek kaydı (K35, K36; "eski" diye işaretli satırlar için bkz. üstteki kayıt):**
   - K35/K36 dağılımı yürütülüyor; testler duruyor.
