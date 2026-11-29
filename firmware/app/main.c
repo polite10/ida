@@ -129,9 +129,10 @@ static uint64_t kal_kayit_bas_us;
 
 #if defined(IDA_DISPLAY)
 /* Ekran (W5-kart-ekran; 01 §2.12): çizim B dilimindedir ve küçük parçalara bölünür.
-   Bütçe 600 piksel; parça süresi DWT ile ölçülür ve 200 µs üstü sayılır (hedef, kartta
-   ölçülecek). Ekran hiçbir modüle çıktı vermez; satırlar çekirdek çağrısı dönünce kopyalanır. */
-#define EKRAN_BUTCE_PIKSEL 600u
+   Bütçe 250 piksel (tahmin: 600 pikselde kartta en uzun parça 462 µs ölçüldü; 250 pikselin
+   200 µs altında kalacağı kartta henüz ölçülmedi). Parça süresi DWT ile ölçülür ve 200 µs üstü
+   sayılır. Ekran hiçbir modüle çıktı vermez; satırlar çekirdek çağrısı dönünce kopyalanır. */
+#define EKRAN_BUTCE_PIKSEL 250u
 #define EKRAN_BUTCE_CEVRIM (200u * (IDA_BSP_SYSCLK_HZ / 1000000u))
 static ida_ekran_resim_t ekran_resim;
 static uint32_t ekran_baslatma;

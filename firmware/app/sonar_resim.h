@@ -65,6 +65,8 @@ typedef struct {
 #define IDA_EKRAN_KUYRUK 4u
 #define IDA_EKRAN_TEMAS_AZAMI 4u
 #define IDA_EKRAN_KAPLAMA_ADIM 20u
+#define IDA_EKRAN_CIZGI_YEDEK 160u
+#define IDA_EKRAN_TAM_ARALIK_US 250000u /* tam kaplama en çok ≈ 4 Hz (01 §2.12: 2–5 Hz) */
 
 typedef enum {
     IDA_KAP_BOS = 0,
@@ -96,10 +98,23 @@ typedef struct {
     uint32_t gecersiz;
     uint32_t harcanan_piksel; /* çizime harcanan bütçelenmiş piksel (ölçüm)    */
 
-    /* Tarama çizgisi: ekranda çizili olan satır ve son çizilen satır. */
+    /* Son çizilen satır; tarama çizgisi onun açısındadır. */
     ida_ekran_satir_t son_satir;
-    ida_ekran_satir_t cizgi_satir;
+    uint16_t cizgi_aci;
     bool cizgi_var;
+
+    /* Tarama çizgisinin ALTINDAKİ pikseller: silme, çizilen piksellerin aynısını geri koyar.
+       Çizgi en uzun yarıçap + 1 pikseldir. */
+    uint32_t cizgi_yer[IDA_EKRAN_CIZGI_YEDEK];
+    uint16_t cizgi_renk[IDA_EKRAN_CIZGI_YEDEK];
+    uint16_t cizgi_yedek_adet;
+
+    /* Tam kaplama (halkalar, etiketler, yazılar) seyrek yenilenir; her satırdan sonra yalnız
+       tarama çizgisi ve temas işareti çizilir. */
+    bool     tam_yapildi;
+    uint64_t son_tam_us;
+    bool     temas_yazili;
+    bool     veri_yok_yazili;
 
     /* Satır dilimi çizimi (artımlı). Çizilen satır `son_satir` kopyasından okunur; kuyruk
        yuvası çizim başlarken boşalır (dolu halkada satır eklemek onu ezemez). */

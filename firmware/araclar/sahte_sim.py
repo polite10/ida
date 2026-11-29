@@ -400,6 +400,7 @@ class EkranParti(Parti):
 
         self._g("IDA_TIME_FRAME", t_sim_ns=t, batch_seq=self.n, sess=self.sess,
                 n_members=uye, tf_flags=1, run_mode=2)
+        s.yaz()  # her parti hemen gönderilir (Parti.gonder gibi); yoksa kartta oturum düşer
         self.pencere_en_buyuk = max(self.pencere_en_buyuk, self.pencere_bayt)
         simdi = time.monotonic()
         self.tf_zaman[self.n] = simdi

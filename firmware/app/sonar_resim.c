@@ -588,6 +588,19 @@ static bool daire_adim(ida_ekran_resim_t *r, uint16_t yaricap, uint32_t *butce)
     return true;
 }
 
+static void cizgi_pikseli(ida_ekran_resim_t *r, int32_t x, int32_t y)
+{
+    if (x < 0 || y < 0 || x >= (int32_t)EKRAN_W || y >= (int32_t)EKRAN_H ||
+        r->cizgi_yedek_adet >= IDA_EKRAN_CIZGI_YEDEK) {
+        return;
+    }
+    const uint32_t yer = (uint32_t)y * EKRAN_W + (uint32_t)x;
+    r->cizgi_yer[r->cizgi_yedek_adet] = yer;
+    r->cizgi_renk[r->cizgi_yedek_adet] = r->tampon[yer];
+    r->cizgi_yedek_adet++;
+    r->tampon[yer] = RENK_YAZI;
+}
+
 static bool cizgi_adim(ida_ekran_resim_t *r, uint32_t *butce)
 {
     /* Tam Bresenham: `cizgi_dx`/`cizgi_dy` mutlak, yön `cizgi_sx`/`cizgi_sy`. Dört çeyrekte de
@@ -598,7 +611,7 @@ static bool cizgi_adim(ida_ekran_resim_t *r, uint32_t *butce)
         if (*butce == 0u) {
             return false;
         }
-        piksel(r, (int32_t)MERKEZ_X + r->sekil_x, (int32_t)MERKEZ_Y - r->sekil_y, RENK_YAZI);
+        cizgi_pikseli(r, (int32_t)MERKEZ_X + r->sekil_x, (int32_t)MERKEZ_Y - r->sekil_y);
         (*butce)--;
         if (r->sekil_x == (int16_t)((int32_t)r->cizgi_dx * r->cizgi_sx) &&
             r->sekil_y == (int16_t)((int32_t)r->cizgi_dy * r->cizgi_sy)) {
@@ -640,25 +653,12 @@ static bool isaret_adim(ida_ekran_resim_t *r, uint32_t *butce)
 
 /* ---- tarama çizgisi ve temas işareti yedeği --------------------------------------------- */
 
-static void cizgi_sil(ida_ekran_resim_t *r)
+/* Çizgiyi, çizilirken saklanan renkleri geri koyarak siler (aynı piksel kümesi; artık kalmaz). */
+static void cizgi_geri(ida_ekran_resim_t *r)
 {
-    const ida_ekran_satir_t *s = &r->cizgi_satir;
-    if (s->n_samples == 0u) {
-        return;
-    }
-    const uint32_t bas = (uint32_t)s->angle_grad << 16;
-    for (uint32_t p = 0u; p < HARITA_R; p++) {
-        const uint32_t i = ((2u * p + 1u) * s->n_samples) / (2u * HARITA_R);
-        if (i >= s->n_samples) {
-            continue;
-        }
-        /* İlk satır tarama çizgisinin altındaki harita rengiyle boyanır. */
-        const uint32_t t = bas;
-        const int32_t sx = sin_q15(t);
-        const int32_t cx = cos_q15(t);
-        const int32_t x = (int32_t)MERKEZ_X + dikey_bilesen((int32_t)p, sx);
-        const int32_t y = (int32_t)MERKEZ_Y - dikey_bilesen((int32_t)p, cx);
-        piksel(r, x, y, r->palet[s->data[i]]);
+    while (r->cizgi_yedek_adet > 0u) {
+        r->cizgi_yedek_adet--;
+        r->tampon[r->cizgi_yer[r->cizgi_yedek_adet]] = r->cizgi_renk[r->cizgi_yedek_adet];
     }
 }
 
@@ -716,74 +716,118 @@ static void kap_ekle(ida_ekran_resim_t *r, ida_kap_tur_t tur, uint16_t a, uint16
     s->metin = metin;
 }
 
+/* Metni iki yandan boslukla sabit genislige getirir: satir her yenilemede ayni alani boyar. */
+static void sabit_genislik(char *s, uint32_t genislik)
+{
+    const uint32_t n = metin_uzunluk(s);
+    if (n >= genislik) {
+        return;
+    }
+    const uint32_t sol = (genislik - n) / 2u;
+    memmove(s + sol, s, n);
+    memset(s, ' ', sol);
+    memset(s + sol + n, ' ', genislik - sol - n);
+    s[genislik] = '\0';
+}
+
+#define ALT_GENISLIK   17u
+#define TEMAS_GENISLIK 15u
+#define ETIKET_GENISLIK 7u
+
 static void alt_serit_kur(ida_ekran_resim_t *r)
 {
     const ida_ekran_durum_t *d = &r->durum;
     char *p;
-    p = yaz_str(r->alt[0], d->baglanti == 2u ? "LINK:RUN  " : (d->baglanti == 1u
-                                                                    ? "LINK:IDLE "
-                                                                    : "LINK:YOK  "));
-    (void)p;
+    (void)yaz_str(r->alt[0], d->baglanti == 2u ? "LINK:RUN" : (d->baglanti == 1u ? "LINK:IDLE"
+                                                                                : "LINK:YOK"));
     p = yaz_str(r->alt[1], "SATIR:");
-    p = yaz_u32(p, d->satir_hz);
-    (void)yaz_str(p, "    ");
+    (void)yaz_u32(p, d->satir_hz);
     p = yaz_str(r->alt[2], "ATLANAN:");
-    p = yaz_u32(p, r->atlanan + d->atlanan);
-    (void)yaz_str(p, "    ");
+    (void)yaz_u32(p, r->atlanan + d->atlanan);
     if (d->ping1d_var) {
         p = yaz_str(r->alt[3], "DIP:");
         p = yaz_metre(p, (uint32_t)d->ping1d_cm * 10u);
-        (void)yaz_str(p, "M    ");
+        (void)yaz_str(p, "M");
     } else {
-        (void)yaz_str(r->alt[3], "DIP:--     ");
+        (void)yaz_str(r->alt[3], "DIP:--");
+    }
+    for (uint32_t i = 0u; i < 4u; i++) {
+        sabit_genislik(r->alt[i], ALT_GENISLIK);
     }
 }
 
 static void temas_yazi_kur(ida_ekran_resim_t *r, const ida_ekran_temas_t *t)
 {
     char *p;
-    p = yaz_str(r->temas_yazi[0], "TEMAS      ");
-    (void)p;
+    (void)yaz_str(r->temas_yazi[0], "TEMAS");
     p = yaz_str(r->temas_yazi[1], "KERTERIZ:");
-    if (t->kerteriz_derece < 100u) {
-        *p++ = ' ';
-    }
-    if (t->kerteriz_derece < 10u) {
-        *p++ = ' ';
-    }
-    p = yaz_u32(p, t->kerteriz_derece);
-    (void)yaz_str(p, "    ");
+    (void)yaz_u32(p, t->kerteriz_derece);
     p = yaz_str(r->temas_yazi[2], "MENZIL:");
     p = yaz_metre(p, t->menzil_mm);
-    (void)yaz_str(p, "M    ");
+    (void)yaz_str(p, "M");
+    sabit_genislik(r->temas_yazi[0], 5u);
+    sabit_genislik(r->temas_yazi[1], TEMAS_GENISLIK);
+    sabit_genislik(r->temas_yazi[2], TEMAS_GENISLIK);
 }
 
-static void kaplama_kur(ida_ekran_resim_t *r)
+static void temas_yazi_ekle(ida_ekran_resim_t *r)
+{
+    kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->temas_yazi[0], 2u), 30u, 2u, r->temas_yazi[0]);
+    kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->temas_yazi[1], 1u), 54u, 1u, r->temas_yazi[1]);
+    kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->temas_yazi[2], 1u), 66u, 1u, r->temas_yazi[2]);
+}
+
+/* Temas kalmadiysa onceki TEMAS satirlari bosluklarla silinir (eski temas gosterilmez). */
+static void temas_yazi_sil(ida_ekran_resim_t *r)
+{
+    if (!r->temas_yazili) {
+        return;
+    }
+    r->temas_yazi[0][0] = '\0';
+    r->temas_yazi[1][0] = '\0';
+    r->temas_yazi[2][0] = '\0';
+    sabit_genislik(r->temas_yazi[0], 5u);
+    sabit_genislik(r->temas_yazi[1], TEMAS_GENISLIK);
+    sabit_genislik(r->temas_yazi[2], TEMAS_GENISLIK);
+    temas_yazi_ekle(r);
+    r->temas_yazili = false;
+}
+
+/* `tam`: halkalar, etiketler ve yazılar da yenilenir; değilse yalnız çizgi ve temas işareti. */
+static void kaplama_kur(ida_ekran_resim_t *r, bool tam)
 {
     r->kaplama_sayi = 0u;
     r->kaplama_indis = 0u;
     r->adim_basladi = false;
 
-    if (r->kaplama_gerek && r->cizgi_gerek && r->cizgi_var) {
-        cizgi_sil(r);
-    }
+    /* Çizim sırasının tersiyle geri al: önce işaret, sonra çizgi. */
+    isaret_yedek_geri(r);
+    cizgi_geri(r);
     if (r->cizgi_gerek) {
-        r->cizgi_satir = r->son_satir;
+        r->cizgi_aci = r->son_satir.angle_grad;
         r->cizgi_var = r->son_satir.n_samples != 0u;
         r->cizgi_gerek = false;
     }
 
-    /* Header. */
-    {
+    if (tam) {
         const char *h = "C=1500 M/S";
         kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(h, 1u), 14u, 1u, h);
     }
 
     if (r->veri_yok) {
-        const char *h = "VERI YOK";
-        kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(h, 3u), 150u, 3u, h);
+        if (tam) {
+            const char *h = "VERI YOK";
+            kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(h, 3u), 150u, 3u, h);
+            r->veri_yok_yazili = true;
+            temas_yazi_sil(r);
+        }
     } else {
-        if (r->harita_dolu) {
+        if (tam && r->veri_yok_yazili) {
+            const char *h = "        ";
+            kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(h, 3u), 150u, 3u, h);
+            r->veri_yok_yazili = false;
+        }
+        if (tam && r->harita_dolu) {
             static const uint16_t oran[4] = {1u, 2u, 3u, 4u};
             for (uint32_t i = 0u; i < 4u; i++) {
                 const uint16_t yaricap = (uint16_t)((HARITA_R * oran[i]) / 4u);
@@ -795,15 +839,15 @@ static void kaplama_kur(ida_ekran_resim_t *r)
                     char *p = yaz_metre(r->etiket[i], mm);
                     *p++ = 'M';
                     *p = '\0';
+                    sabit_genislik(r->etiket[i], ETIKET_GENISLIK);
                     const uint16_t yaricap = (uint16_t)((HARITA_R * oran[i]) / 4u);
-                    kap_ekle(r, IDA_KAP_YAZI,
-                             (uint16_t)(MERKEZ_X + yaricap + 3u),
+                    kap_ekle(r, IDA_KAP_YAZI, (uint16_t)(MERKEZ_X + yaricap + 3u),
                              (uint16_t)(MERKEZ_Y - 4), 1u, r->etiket[i]);
                 }
             }
         }
         if (r->cizgi_var && r->harita_dolu) {
-            const uint32_t aci = (uint32_t)r->cizgi_satir.angle_grad << 16;
+            const uint32_t aci = (uint32_t)r->cizgi_aci << 16;
             const int32_t sx = sin_q15(aci);
             const int32_t cc = cos_q15(aci);
             const int16_t dx = (int16_t)dikey_bilesen((int32_t)HARITA_R, sx);
@@ -823,31 +867,25 @@ static void kaplama_kur(ida_ekran_resim_t *r)
                                          (r->son_satir_menzil_mm != 0u
                                               ? (uint64_t)r->son_satir_menzil_mm
                                               : 1u));
-            int16_t mx = (int16_t)((int32_t)MERKEZ_X + dikey_bilesen(rp, sx));
-            int16_t my = (int16_t)((int32_t)MERKEZ_Y - dikey_bilesen(rp, cc));
-            if (r->isaret_var && (r->isaret_x != mx || r->isaret_y != my)) {
-                isaret_yedek_geri(r);
-            }
-            if (!r->isaret_var) {
-                isaret_yedek_al(r, mx, my);
-            }
-            temas_yazi_kur(r, t);
+            const int16_t mx = (int16_t)((int32_t)MERKEZ_X + dikey_bilesen(rp, sx));
+            const int16_t my = (int16_t)((int32_t)MERKEZ_Y - dikey_bilesen(rp, cc));
             kap_ekle(r, IDA_KAP_ISARET, (uint16_t)mx, (uint16_t)my, 0u, NULL);
-            kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->temas_yazi[0], 2u), 30u, 2u,
-                     r->temas_yazi[0]);
-            kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->temas_yazi[1], 1u), 54u, 1u,
-                     r->temas_yazi[1]);
-            kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->temas_yazi[2], 1u), 66u, 1u,
-                     r->temas_yazi[2]);
-        } else if (r->isaret_var) {
-            isaret_yedek_geri(r);
+            if (tam) {
+                temas_yazi_kur(r, t);
+                temas_yazi_ekle(r);
+                r->temas_yazili = true;
+            }
+        } else if (tam) {
+            temas_yazi_sil(r);
         }
     }
 
-    alt_serit_kur(r);
-    for (uint32_t i = 0u; i < 4u; i++) {
-        kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->alt[i], 1u),
-                 (uint16_t)(396u + 10u * i), 1u, r->alt[i]);
+    if (tam) {
+        alt_serit_kur(r);
+        for (uint32_t i = 0u; i < 4u; i++) {
+            kap_ekle(r, IDA_KAP_YAZI, metin_orta_x(r->alt[i], 1u),
+                     (uint16_t)(396u + 10u * i), 1u, r->alt[i]);
+        }
     }
     r->kaplama_aktif = true;
 }
@@ -882,6 +920,7 @@ static bool kaplama_adim(ida_ekran_resim_t *r, uint32_t *butce)
                 break;
             }
             case IDA_KAP_ISARET:
+                isaret_yedek_al(r, (int16_t)a->a, (int16_t)a->b);
                 r->isaret_i = 0u;
                 break;
             default:
@@ -955,6 +994,11 @@ static void satir_basla(ida_ekran_resim_t *r)
     r->sat_alt = 0u;
     r->satir_aktif = true;
 
+    /* Dilim, işaret ve çizgi altındaki pikselleri değiştirebilir: önce ikisi geri alınır;
+       yoksa sonraki silme eski (bayat) pikselleri geri koyardı. */
+    isaret_yedek_geri(r);
+    cizgi_geri(r);
+
     temas_satir_isle(r, s);
 }
 
@@ -975,12 +1019,26 @@ static bool satir_adim(ida_ekran_resim_t *r, uint32_t *butce)
             r->sat_dc = cos_q15(delta);
             r->sat_s = sin_q15(r->sat_bas_q16);
             r->sat_c = cos_q15(r->sat_bas_q16);
-            uint32_t i = ((2u * (uint32_t)r->sat_p + 1u) * r->sat_n) / (2u * HARITA_R);
+            /* Bu yarıçap pikseline düşen BÜTÜN örneklerin en büyüğü: tek örnek seçmek dar
+               yankıları atlıyor, duvarı kesik gösteriyordu. */
+            uint32_t i = (uint32_t)r->sat_p * r->sat_n / HARITA_R;
             if (i >= r->sat_n) {
                 i = (uint32_t)r->sat_n - 1u;
             }
+            uint32_t uc = ((uint32_t)r->sat_p + 1u) * r->sat_n / HARITA_R;
+            if (uc > r->sat_n) {
+                uc = r->sat_n;
+            }
+            uint8_t tepe = r->son_satir.data[i];
+            for (uint32_t k = i + 1u; k < uc; k++) {
+                if (r->son_satir.data[k] > tepe) {
+                    tepe = r->son_satir.data[k];
+                }
+            }
             r->sat_i = (uint16_t)i;
-            r->sat_renk = r->palet[r->son_satir.data[i]];
+            const bool halka = r->sat_p == HARITA_R / 4u || r->sat_p == HARITA_R / 2u ||
+                               r->sat_p == (3u * HARITA_R) / 4u;
+            r->sat_renk = halka ? RENK_HALKA : r->palet[tepe];
             r->sat_a = 0u;
         }
         while (r->sat_a <= r->sat_alt) {
@@ -1016,9 +1074,12 @@ static void satir_bitir(ida_ekran_resim_t *r)
     /* Kuyruk satır başında boşaltıldı; burada ikinci bir satır düşmez. */
     r->satir_aktif = false;
     r->cizilen++;
-    r->harita_dolu = true;
+    if (!r->harita_dolu) {
+        r->harita_dolu = true;
+        r->kaplama_gerek = true;
+        r->tam_yapildi = false; /* ilk harita: halkalar ve etiketler hemen */
+    }
     r->cizgi_gerek = true;
-    r->kaplama_gerek = true;
 }
 
 static bool temizle_adim(ida_ekran_resim_t *r, uint32_t *butce)
@@ -1083,6 +1144,7 @@ bool ida_ekran_resim_satir_ekle(ida_ekran_resim_t *r, const ida_ping360_t *satir
         r->harita_dolu = false;
         r->cizgi_var = false;
         r->kaplama_gerek = true;
+        r->tam_yapildi = false;
     }
     return true;
 }
@@ -1113,9 +1175,9 @@ uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint6
             r->temiz_x = 0u;
             r->temiz_y = 0u;
         }
-        if (r->isaret_var) {
-            isaret_yedek_geri(r);
-        }
+        isaret_yedek_geri(r);
+        cizgi_geri(r);
+        r->tam_yapildi = false; /* VERI YOK hemen yazılır */
     }
 
     uint32_t butce = butce_piksel;
@@ -1145,8 +1207,7 @@ uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint6
         }
         if (r->kaplama_aktif) {
             if (kaplama_adim(r, &butce)) {
-                r->kaplama_aktif = false;
-                r->kaplama_gerek = false;
+                r->kaplama_aktif = false; /* istek bayrağı kurulurken temizlendi */
             }
             if (butce == 0u) {
                 sonuc = 1u;
@@ -1154,8 +1215,16 @@ uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint6
             }
             continue;
         }
-        if (r->kaplama_gerek) {
-            kaplama_kur(r);
+        /* Tam kaplama aralığı dolduysa ya da zorlandıysa tam; değilse satır sonrası hafif. */
+        const bool tam_zamani =
+            !r->tam_yapildi || simdi_us - r->son_tam_us >= IDA_EKRAN_TAM_ARALIK_US;
+        if ((r->kaplama_gerek && tam_zamani) || r->cizgi_gerek) {
+            if (tam_zamani) {
+                r->kaplama_gerek = false;
+                r->tam_yapildi = true;
+                r->son_tam_us = simdi_us;
+            }
+            kaplama_kur(r, tam_zamani);
             continue;
         }
         if (r->kuyruk_adet > 0u) {
