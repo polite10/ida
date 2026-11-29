@@ -26,10 +26,46 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ida::sunucu {
+
+// Yalnız bellekte dondurulmuş dosya kaynağı (W5-a3-senaryo sol #1, #2; A3-K67):
+// senaryo dosyası, araç dosyası, A7 manifesti ve okunan varlıklar değişmez bellek kopyası olarak
+// tutulur; `oku` ve `icinde_mi` hiçbir zaman diske gitmez.
+class DondurulmusKaynak final : public senaryo::DosyaKaynagi {
+public:
+    DondurulmusKaynak(std::map<std::string, std::string> dosyalar,
+                      std::map<std::pair<std::string, std::string>, bool> icinde)
+        : dosyalar_(std::move(dosyalar)), icinde_(std::move(icinde))
+    {
+    }
+    std::optional<std::string> oku(const std::string& yol) const override;
+    bool icinde_mi(const std::string& taban_dizin, const std::string& yol) const override;
+
+private:
+    std::map<std::string, std::string> dosyalar_;
+    std::map<std::pair<std::string, std::string>, bool> icinde_;
+};
+
+// Tek geçişli kaydeden kaynak: ilk okumada alt kaynaktan alır ve önbelleğe koyar; aynı yol ikinci
+// kez istenirse önbellekteki aynı baytları verir (tek kurulum içi TOCTOU yok). `dondur()` diske
+// hiç gitmeyen değişmez bir `DondurulmusKaynak` üretir.
+class KaydedenKaynak final : public senaryo::DosyaKaynagi {
+public:
+    explicit KaydedenKaynak(std::shared_ptr<const senaryo::DosyaKaynagi> alt) : alt_(std::move(alt)) {}
+    std::optional<std::string> oku(const std::string& yol) const override;
+    bool icinde_mi(const std::string& taban_dizin, const std::string& yol) const override;
+    std::shared_ptr<const DondurulmusKaynak> dondur() const;
+
+private:
+    std::shared_ptr<const senaryo::DosyaKaynagi> alt_;
+    mutable std::map<std::string, std::optional<std::string>> onbellek_;
+    mutable std::map<std::pair<std::string, std::string>, bool> icinde_;
+};
 
 // Senaryo dizinindeki ya da panelden gelen metindeki dosyaların üstüne bindirilmiş kaynak: bindirilen yollar
 // bellekten, ötekiler (araç dosyası, A7 manifesti) diskten okunur.
@@ -65,6 +101,11 @@ public:
         std::string depo_koku = ".";
         std::string dizin = "scenarios";    // depo köküne göre göreli, `/` ayırıcılı
         double sil_hiz = 0.0;               // plan denemesi için (yalnız uyarı metnini etkiler)
+        bool sonar_acik = false;            // W5-a3-senaryo sol #2: sonar varlıkları da adayla dondurulur
+        bool kayit_acik = false;            // AB-256: kayıt girdisi de hazırlıkta denenir
+        bool karsi_verildi = false;         // AB-256: kip/karşı taraf uyumu hazırlıkta denetlenir
+        Karsi karsi = Karsi::ic;
+        std::string seri;
     };
     explicit SenaryoHizmeti(Ayar ayar);
 
@@ -98,9 +139,9 @@ public:
 
 private:
     struct Cozum;
-    // `girdi` → dosya durumu, kaynak, yol ve A5 çözümü. Dosya sistemine yalnız ad kalıba uyuyorsa gidilir.
+    // `girdi` → dosya durumu, kaydedici kaynak, yol ve A5 çözümü. Dosya sistemine yalnız ad kalıba uyuyorsa gidilir.
     a3::DosyaDurumu girdiyi_coz_(const a3::SenaryoGirdisi& g, std::string& ileti, std::string& yol, std::string& ad,
-                                 std::shared_ptr<const senaryo::DosyaKaynagi>& kaynak, senaryo::CozumSonucu& cs);
+                                 std::shared_ptr<KaydedenKaynak>& kaydedici, senaryo::CozumSonucu& cs);
     // Düzgün (simgesel bağ olmayan) bir dosyayı sınırlı boyda okur.
     a3::DosyaDurumu dosya_oku_(const std::string& ad, std::string& icerik, std::string& ileti) const;
 

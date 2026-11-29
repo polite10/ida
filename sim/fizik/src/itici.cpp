@@ -231,6 +231,8 @@ std::string IticiModeliIc::kur(const IticiModeli& m, const Esc& esc)
     V_ = m.gerilim_noktalari;
     Fi_ = m.azami_itki_ileri;
     Fg_ = m.azami_itki_geri;
+    Im_ = m.tam_gaz_akimi;
+    akim_ussu_ = m.akim_ussu;
     hr_ = m.havalanma_h_bolu_r;
     beta_ = m.havalanma_beta;
     R_ = m.pervane_yaricapi;
@@ -345,6 +347,37 @@ double IticiModeliIc::azami_itki(double v_bara, bool ileri) const
     // Parça başına kuvvet yasası F = F_i (V/V_i)^p (04 §2.7.2; D04 Y12).
     const double p = std::log(F[i + 1] / F[i]) / std::log(V_[i + 1] / V_[i]);
     return F[i] * std::pow(v_bara / V_[i], p);
+}
+
+double IticiModeliIc::tam_gaz_akimi(double v_bara) const
+{
+    if (!(v_bara >= 7.0)) {
+        return 0.0;   // ESC çalışma alanı dışı (04 §2.7.4)
+    }
+    const std::size_t n = V_.size();
+    if (v_bara >= V_[n - 1]) {
+        return Im_[n - 1];   // 20–26 V: 20 V değerleri (04 §2.7.4)
+    }
+    std::size_t i = 0;
+    while (i + 2 < n && v_bara > V_[i + 1]) {
+        ++i;
+    }
+    // Doğrusal ara/dışdeğerleme (04 §2.7.4: 17/24/32 A arasında doğrusal).
+    const double t = (v_bara - V_[i]) / (V_[i + 1] - V_[i]);
+    return std::max(0.0, Im_[i] + t * (Im_[i + 1] - Im_[i]));
+}
+
+double IticiModeliIc::akim(double v_bara, double itki_n) const
+{
+    if (!(v_bara >= 7.0) || itki_n == 0.0) {
+        return 0.0;
+    }
+    const double f_maks = azami_itki(v_bara, itki_n > 0.0);
+    if (!(f_maks > 0.0)) {
+        return 0.0;
+    }
+    const double oran = std::min(1.0, std::abs(itki_n) / f_maks);
+    return tam_gaz_akimi(v_bara) * std::pow(oran, akim_ussu_);
 }
 
 double IticiModeliIc::durgun_itki(double pwm_us, double v_bara) const

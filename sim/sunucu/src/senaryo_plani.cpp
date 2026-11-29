@@ -145,11 +145,15 @@ bool olay_cevir(const Deger& e, PlanOlayi& o, std::string& hata)
     }
     if (const Deger* k = e.bul("kosul"); k != nullptr) {
         const std::string b = dizgi(k->bul("buyukluk"));
-        if (b != "derinlik") {
-            hata = on + "kosul.buyukluk = " + b + " bu dilimde yürütülemez (kartın etkin görev öğesi izlenmiyor)";
+        Kosul c;
+        if (b == "derinlik") {
+            c.buyukluk = KosulBuyuklugu::derinlik;
+        } else if (b == "gorev_ogesi") {
+            c.buyukluk = KosulBuyuklugu::gorev_ogesi;
+        } else {
+            hata = on + "kosul.buyukluk = " + b + " bu dilimde yürütülemez";
             return false;
         }
-        Kosul c;
         const std::string kr = dizgi(k->bul("karsilastirma"));
         c.k = kr == ">"    ? Karsilastirma::buyuk
               : kr == ">=" ? Karsilastirma::buyuk_esit
@@ -234,11 +238,14 @@ bool olay_cevir(const Deger& e, PlanOlayi& o, std::string& hata)
         return true;
     }
     if (sinif == "aktuator") {
-        if (tur != "itki_carpani") {
+        if (tur == "itki_carpani") {
+            o.tur = PlanOlayTuru::itici;
+        } else if (tur == "esc_sinyal_kaybi") {
+            o.tur = PlanOlayTuru::esc_kayip;
+        } else {
             hata = on + "aktüatör arıza türü " + tur + " bu dilimde yürütülemez";
             return false;
         }
-        o.tur = PlanOlayTuru::itici;
         const std::string h = dizgi(e.bul("hedef"));
         if (h == "tumu") {
             o.kanal_maskesi = 0xFFu;
@@ -248,10 +255,32 @@ bool olay_cevir(const Deger& e, PlanOlayi& o, std::string& hata)
             hata = on + "aktüatör hedefi t1…t8 ya da tumu olmalı";
             return false;
         }
-        if (const Deger* s = e.bul("siddet"); s != nullptr) {
-            o.carpan = sayi(s->bul("carpan"), 1.0);
+        if (o.tur == PlanOlayTuru::itici) {
+            if (const Deger* s = e.bul("siddet"); s != nullptr) {
+                o.carpan = sayi(s->bul("carpan"), 1.0);
+            }
         }
         return true;
+    }
+    if (sinif == "guc") {
+        if (tur == "ic_direnc_artisi") {
+            o.tur = PlanOlayTuru::guc_direnc;
+            o.carpan = 1.0;
+            if (const Deger* s = e.bul("siddet"); s != nullptr) {
+                o.carpan = sayi(s->bul("carpan"), 1.0);
+            }
+            if (!(o.carpan >= 1.0) || !std::isfinite(o.carpan)) {
+                hata = on + "guc/ic_direnc_artisi carpan ≥ 1 olmalı";
+                return false;
+            }
+            return true;
+        }
+        if (tur == "bara_kopmasi") {
+            o.tur = PlanOlayTuru::guc_bara;
+            return true;
+        }
+        hata = on + "güç arıza türü " + tur + " bu dilimde yürütülemez";
+        return false;
     }
     hata = on + "sınıf " + sinif + (tur.empty() ? "" : "/" + tur) + " bu dilimde yürütülemez";
     return false;
@@ -304,17 +333,17 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
     const std::string kip = dizgi(k.yol_bul("calistirma.kip"));
     if (kip == "sil") {
         p.kip = Kip::sil;
-        if (!mantik(k.yol_bul("calistirma.sil_azami_hiz")) || sayi(k.yol_bul("calistirma.sil_hiz_carpani"), 1.0) != 1.0) {
-            if (komut_sil_hizi > 0.0) {
-                // W5-K38: --sil-hiz komut satırı geçersiz kılmasıdır; senaryo alanları yine de uygulanmaz.
-                char hiz[32];
-                std::snprintf(hiz, sizeof hiz, "%g", komut_sil_hizi);
-                p.uyarilar.push_back("calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: hız komut satırındaki "
-                                     "--sil-hiz ile belirlenir (" + std::string(hiz) + "x; sonuçları değiştirmez)");
-            } else {
-                p.uyarilar.push_back("calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: SIL olabildiğince hızlı koşar "
-                                     "(sonuçları değiştirmez)");
-            }
+        p.sil_azami_hiz = mantik(k.yol_bul("calistirma.sil_azami_hiz"));
+        p.sil_hiz_carpani = sayi(k.yol_bul("calistirma.sil_hiz_carpani"), 1.0);
+        if (!(std::isfinite(p.sil_hiz_carpani) && p.sil_hiz_carpani > 0.0)) {
+            p.sil_hiz_carpani = 1.0;
+        }
+        if (komut_sil_hizi > 0.0 && (p.sil_azami_hiz || p.sil_hiz_carpani != komut_sil_hizi)) {
+            // W5-K38: --sil-hiz komut satırı geçersiz kılmasıdır (senaryonun hız alanlarından önceliklidir).
+            char hiz[32];
+            std::snprintf(hiz, sizeof hiz, "%g", komut_sil_hizi);
+            p.uyarilar.push_back("calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: hız komut satırındaki "
+                                 "--sil-hiz ile belirlenir (" + std::string(hiz) + "x; sonuçları değiştirmez)");
         }
     } else if (kip == "hil_1x") {
         p.kip = Kip::hil;

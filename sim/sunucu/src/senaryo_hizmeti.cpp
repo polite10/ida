@@ -1,6 +1,8 @@
 // Senaryo ve ön denetim uçlarının sim tarafı veri kaynağı (senaryo_hizmeti.hpp).
 #include "senaryo_hizmeti.hpp"
 
+#include "ida/senaryo/sonar_yukleyici.hpp"
+#include "kayit_baglanti.hpp"
 #include "senaryo_plani.hpp"
 
 #include <algorithm>
@@ -69,6 +71,58 @@ std::string kirp_sonu(std::string s)
 }
 
 }  // namespace
+
+std::optional<std::string> DondurulmusKaynak::oku(const std::string& yol) const
+{
+    const auto it = dosyalar_.find(yol);
+    if (it != dosyalar_.end()) {
+        return it->second;
+    }
+    return std::nullopt;
+}
+
+bool DondurulmusKaynak::icinde_mi(const std::string& taban_dizin, const std::string& yol) const
+{
+    const auto it = icinde_.find({taban_dizin, yol});
+    if (it != icinde_.end()) {
+        return it->second;
+    }
+    return false;
+}
+
+std::optional<std::string> KaydedenKaynak::oku(const std::string& yol) const
+{
+    const auto it = onbellek_.find(yol);
+    if (it != onbellek_.end()) {
+        return it->second;
+    }
+    std::optional<std::string> v = alt_ ? alt_->oku(yol) : std::nullopt;
+    onbellek_.emplace(yol, v);
+    return v;
+}
+
+bool KaydedenKaynak::icinde_mi(const std::string& taban_dizin, const std::string& yol) const
+{
+    const std::pair<std::string, std::string> anahtar{taban_dizin, yol};
+    const auto it = icinde_.find(anahtar);
+    if (it != icinde_.end()) {
+        return it->second;
+    }
+    const bool r = alt_ ? alt_->icinde_mi(taban_dizin, yol) : false;
+    icinde_.emplace(anahtar, r);
+    return r;
+}
+
+std::shared_ptr<const DondurulmusKaynak> KaydedenKaynak::dondur() const
+{
+    std::map<std::string, std::string> dosyalar;
+    for (const auto& [yol, icerik] : onbellek_) {
+        if (icerik.has_value()) {
+            dosyalar.emplace(yol, *icerik);
+        }
+    }
+    return std::make_shared<DondurulmusKaynak>(std::move(dosyalar), icinde_);
+}
 
 std::optional<std::string> KatmanliKaynak::oku(const std::string& yol) const
 {
@@ -187,11 +241,17 @@ a3::DosyaDurumu SenaryoHizmeti::dosya_oku_(const std::string& ad, std::string& i
         ileti = "senaryo dosyası açılamadı";
         return a3::DosyaDurumu::gecersiz;
     }
-    icerik.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (f.bad() || icerik.size() > senaryo::kAzamiDosyaBoyu) {
-        ileti = "senaryo dosyası okunamadı";
+    icerik.resize(senaryo::kAzamiDosyaBoyu + 1u);
+    f.read(icerik.data(), static_cast<std::streamsize>(icerik.size()));
+    const std::streamsize okunan = f.gcount();
+    if (f.bad() || okunan < 0 || static_cast<std::size_t>(okunan) > senaryo::kAzamiDosyaBoyu) {
+        ileti = okunan > static_cast<std::streamsize>(senaryo::kAzamiDosyaBoyu)
+                    ? "senaryo dosyası 4 MiB'den büyük (A5-K01)"
+                    : "senaryo dosyası okunamadı";
+        icerik.clear();
         return a3::DosyaDurumu::gecersiz;
     }
+    icerik.resize(static_cast<std::size_t>(okunan));
     return a3::DosyaDurumu::tamam;
 }
 
@@ -201,7 +261,7 @@ a3::DosyaDurumu SenaryoHizmeti::oku(std::string_view ad, std::string& icerik, st
 }
 
 a3::DosyaDurumu SenaryoHizmeti::girdiyi_coz_(const a3::SenaryoGirdisi& g, std::string& ileti, std::string& yol,
-                                             std::string& ad, std::shared_ptr<const senaryo::DosyaKaynagi>& kaynak,
+                                             std::string& ad, std::shared_ptr<KaydedenKaynak>& kaydedici,
                                              senaryo::CozumSonucu& cs)
 {
     std::string icerik;
@@ -221,9 +281,10 @@ a3::DosyaDurumu SenaryoHizmeti::girdiyi_coz_(const a3::SenaryoGirdisi& g, std::s
         ad.clear();
         yol = ayar_.dizin + "/yuklenen.toml";
     }
-    kaynak = std::make_shared<KatmanliKaynak>(std::filesystem::path(ayar_.depo_koku.empty() ? "." : ayar_.depo_koku),
-                                              std::map<std::string, std::string>{{yol, std::move(icerik)}});
-    cs = senaryo::senaryo_coz(*kaynak, yol);
+    auto katman = std::make_shared<KatmanliKaynak>(std::filesystem::path(ayar_.depo_koku.empty() ? "." : ayar_.depo_koku),
+                                                   std::map<std::string, std::string>{{yol, std::move(icerik)}});
+    kaydedici = std::make_shared<KaydedenKaynak>(std::move(katman));
+    cs = senaryo::senaryo_coz(*kaydedici, yol);
     return a3::DosyaDurumu::tamam;
 }
 
@@ -231,9 +292,9 @@ a3::SenaryoDogrulama SenaryoHizmeti::dogrula(const a3::SenaryoGirdisi& g)
 {
     a3::SenaryoDogrulama d;
     std::string yol, ad;
-    std::shared_ptr<const senaryo::DosyaKaynagi> kaynak;
+    std::shared_ptr<KaydedenKaynak> kaydedici;
     senaryo::CozumSonucu cs;
-    d.dosya = girdiyi_coz_(g, d.ileti, yol, ad, kaynak, cs);
+    d.dosya = girdiyi_coz_(g, d.ileti, yol, ad, kaydedici, cs);
     if (d.dosya != a3::DosyaDurumu::tamam) {
         return d;
     }
@@ -250,9 +311,9 @@ a3::SenaryoAdayi SenaryoHizmeti::hazirla(const a3::SenaryoGirdisi& g)
     const Saat::time_point t0 = Saat::now();
     a3::SenaryoAdayi a;
     std::string yol, ad;
-    std::shared_ptr<const senaryo::DosyaKaynagi> kaynak;
+    std::shared_ptr<KaydedenKaynak> kaydedici;
     senaryo::CozumSonucu cs;
-    const a3::DosyaDurumu d = girdiyi_coz_(g, a.ileti, yol, ad, kaynak, cs);
+    const a3::DosyaDurumu d = girdiyi_coz_(g, a.ileti, yol, ad, kaydedici, cs);
     if (d == a3::DosyaDurumu::yok) {
         a.sonuc = a3::SenaryoAdayi::Sonuc::dosya_yok;
         return a;
@@ -276,11 +337,53 @@ a3::SenaryoAdayi SenaryoHizmeti::hazirla(const a3::SenaryoGirdisi& g)
         a.ileti = "senaryo bu sim'de yürütülemez: " + hata;
         return a;
     }
+    // AB-256 (A3-K77): kip ve karşı taraf / seri aygıt uyumu dünya yıkılmadan önce denetlenir;
+    // yürütülemeyen senaryo (ör. SIL süreçte HIL senaryosu) reddedilir, durum ve durum_rev değişmez.
+    {
+        const Karsi etkin_karsi = ayar_.karsi_verildi
+                                      ? ayar_.karsi
+                                      : (plan.kip == Kip::sil ? Karsi::ic : Karsi::seri);
+        if (plan.kip == Kip::hil && (etkin_karsi == Karsi::ic || etkin_karsi == Karsi::tcp)) {
+            a.sonuc = a3::SenaryoAdayi::Sonuc::yurutulemez;
+            a.ileti = "hil kipinde karşı taraf pty ya da seri olmalı";
+            return a;
+        }
+        if (plan.kip == Kip::sil && (etkin_karsi == Karsi::pty || etkin_karsi == Karsi::seri)) {
+            a.sonuc = a3::SenaryoAdayi::Sonuc::yurutulemez;
+            a.ileti = "sil kipinde karşı taraf ic ya da tcp olmalı";
+            return a;
+        }
+        if (etkin_karsi == Karsi::seri && ayar_.seri.empty()) {
+            a.sonuc = a3::SenaryoAdayi::Sonuc::yurutulemez;
+            a.ileti = "hil kipi --seri <aygıt> ya da --karsi pty ister";
+            return a;
+        }
+    }
+    if (ayar_.sonar_acik) {
+        // W5-a3-senaryo sol #2: sonar açıksa A7 sahne ağları (.glb) da burada okunur, doğrulanır ve
+        // dondurulur (dünya kurulurken diskten yeniden okunmaz).
+        if (!senaryo::sonar_kur(*cs.cozumlenmis, *kaydedici, cs.rapor, &hata)) {
+            a.sonuc = a3::SenaryoAdayi::Sonuc::yurutulemez;
+            a.ileti = "senaryo bu dilimde yürütülemez: sonar: " + hata;
+            return a;
+        }
+    }
+    if (ayar_.kayit_acik) {
+        KayitGirdisi kg;
+        std::string kh;
+        if (!kayit_girdisi_kur(*cs.cozumlenmis, cs.rapor, *kaydedici, kg, kh)) {
+            a.sonuc = a3::SenaryoAdayi::Sonuc::yurutulemez;
+            a.ileti = "kayıt girdisi kurulamadı: " + kh;
+            return a;
+        }
+    }
     auto goruntu = std::make_shared<SenaryoGoruntusu>();
     goruntu->ad = ad;
     goruntu->yol = yol;
     goruntu->ozet = a.ozet;
-    goruntu->kaynak = kaynak;
+    // W5-a3-senaryo sol #2: doğrulamada okunan bütün bağımlılıklar (ana TOML, araç dosyası, A7 manifesti
+    // ve sonar varlıkları) diske hiç gitmeyen değişmez bir DondurulmusKaynak içinde dondurulur.
+    goruntu->kaynak = kaydedici->dondur();
     {
         std::lock_guard<std::mutex> kl(m_);
         goruntu->id = sonraki_aday_++;

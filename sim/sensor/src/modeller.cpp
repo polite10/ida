@@ -372,7 +372,8 @@ public:
         const double sic = p_.sicaklik_kats * (sicaklik(b) - kSicaklikReferansi);
         v = topla(v, {sic, sic, sic});
         for (std::size_t i = 0; i < static_cast<std::size_t>(fizik::kIticiSayisi); ++i) {
-            const double akim = itici_akimi(guc_, guc_.v_sabit, d.itki_istegi[i]);
+            const double akim = d.guc_modeli_etkin ? d.itici_akimi[i]
+                                                   : itici_akimi(guc_, guc_.v_sabit, d.itki_istegi[i]);
             v = topla(v, olcekle(k_[i], akim));
         }
         TemelKayit r = yeni_kayit(b.t_ns, 0, b.t_ns, b.t_ns + p_.teslim_gecikmesi_ns);
@@ -1035,6 +1036,9 @@ public:
         const bool tamam = aralik_ortalamasi<2>(
             *b.halka, adim_ns_, b.t_ns - pencere_, b.t_ns,
             [this](const AdimKaydi& k, std::uint64_t) {
+                if (k.d.guc_modeli_etkin) {
+                    return std::array<double, 2>{k.d.bara_gerilimi_v, k.d.paket_akimi_a};
+                }
                 return std::array<double, 2>{guc_.v_sabit, paket_akimi(guc_, k.d)};
             },
             vi);

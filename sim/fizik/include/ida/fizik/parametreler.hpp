@@ -204,6 +204,7 @@ struct BaslangicDurumu {           // baslangic
     Kuaterniyon yonelim{1.0, 0.0, 0.0, 0.0};        // gövdeden NED'e
     Vek6 hiz{};                                     // ν, gövde, O_b
     std::vector<std::string> yuklu_tupler{"f1", "f2"};
+    double batarya_soc = 1.0;                       // [0, 1] (04 §2.7.6)
 };
 
 // ---------------------------------------------------------------- A5'te olmayan ayarlar
@@ -214,6 +215,10 @@ struct SayisalAyarlar {
     // Otter yüzey sönümünün tam batıkta sıfıra C¹ geçişi (04 §2.4 "arada C¹ geçiş"; değeri
     // bu işin seçimidir): gövdenin en üst noktası bu derinliğe inince ağırlık 0 olur.
     double yuzey_sonumu_gecis_derinligi = 0.02;  // m
+    // Minimal güç modeli (04 §2.7.4, §2.7.6–§2.7.8): false iken sabit v_sabit (dilim 1 ile bit eşit).
+    bool guc_modeli_etkin = false;
+    // Dalga spektrumu ve fizik rastgelelik akışları için A5 ana tohumu (A5-K82, Ek D).
+    std::uint64_t ana_tohum = 0;
 };
 
 // İDA-0 varsayılanları: scenarios/ida0.toml (A5 araç dosyası) ile aynı değerler.

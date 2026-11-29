@@ -3,6 +3,7 @@
 
 #include "a2_baglanti.hpp"
 #include "a3_baglanti.hpp"
+#include "gorev_izleyici.hpp"
 #include "kayit_baglanti.hpp"
 #include "senaryo_hizmeti.hpp"
 #include "ida/a3/kaynak.hpp"
@@ -114,6 +115,7 @@ struct A3Kalici {
     // yayınlanan revizyon da budur. Süreç başında 1 (yalnız sınama: Ayar::sinama_ilk_emniyet_rev).
     std::uint32_t emniyet_rev = 1;
     bool emniyet_rev_doydu = false;
+    bool emniyet_rev_doydu_bildirildi = false;   // AB-259 (A3-K117): emniyet_rev_doydu olayı süreçte tek kez
     bool surekli = false;                     // Ayar::a3_surekli
     std::uint64_t dunya_no = 0;               // kurulan dünya sayısı
     // Yeni dünya isteği. `yukle`: senaryo/yukle (sonucu yeni dünya `yuklendi` olunca verilir); `sifirla`
@@ -127,6 +129,7 @@ struct A3Kalici {
         Saat::time_point kabul{};               // isteğin dünya tarafından kabul edildiği an (ölçüm)
         bool basarisiz = false;                 // yeni dünya kurulamadı; önceki senaryo geri kuruldu
         std::string hata_kodu, ileti;
+        std::string beklenen_ozet;              // W5-a3-senaryo sol #2: adayın davranış özeti ("sha256:…")
     };
     std::optional<Istek> istek;                 // biten dünyanın bıraktığı
     std::optional<Istek> tamamlanacak;          // yeni dünyanın kurulunca sonuçlandıracağı
@@ -181,6 +184,8 @@ public:
 
     // `a3_baslat` dünyayı A3'e bağladı ve `yuklendi` durumunu yayınladı (sürücü: dünya kurulamadı mı?).
     bool a3_kuruldu() const noexcept { return a3_kuruldu_; }
+    // Yüklü senaryonun değişmez bellek görüntüsü (W5-a3-senaryo sol #1; A3-K67).
+    const std::shared_ptr<const senaryo::DosyaKaynagi>& donuk_senaryo_kaynagi() const noexcept { return donuk_kaynak_; }
 
 private:
     Sonuc kos_ic();
@@ -493,6 +498,10 @@ private:
                 } else {
                     bu_tur += n;
                     k_->al(alim_.data(), n, duvar());
+                    if (gorev_izle_) {
+                        gorev_izleyici_.besle(alim_.data(), n, false,
+                                              k_->durum() == kopru::OturumDurumu::kosuyor, k_->sess());
+                    }
                 }
                 continue;
             }
@@ -525,6 +534,10 @@ private:
             const std::size_t parca = static_cast<std::size_t>(
                 std::min<std::uint64_t>(sil_gelen_.size() - sil_gelen_k_, azami - verilen));
             const std::size_t n = k_->al(sil_gelen_.data() + sil_gelen_k_, parca, duvar(), dur);
+            if (gorev_izle_ && n > 0u) {
+                gorev_izleyici_.besle(sil_gelen_.data() + sil_gelen_k_, n, true,
+                                      k_->durum() == kopru::OturumDurumu::kosuyor, k_->sess());
+            }
             sil_gelen_k_ += n;
             sil_beslenen_ += n;
             verilen += n;
@@ -549,6 +562,7 @@ private:
         sil_gelen_k_ = 0;
         sil_akis_bitti_ = false;
         sil_yazma_bitti_ = false;
+        gorev_izleyici_.sifirla_akis();
     }
 
     // HIL: hedef duvar anına kadar okuyup bekler. Okuma engelsizdir; arada mutlak son tarihe
@@ -714,6 +728,20 @@ private:
         std::int64_t baslangic_ns = 0;
     };
     std::vector<IticiAriza> itici_;
+    struct EscKayipAriza {
+        std::uint8_t maske = 0;      // bit k: kanal k
+        std::int64_t bitis_ns = 0;
+    };
+    struct GucDirencAriza {
+        double carpan = 1.0;
+        std::int64_t bitis_ns = 0;
+    };
+    struct GucBaraAriza {
+        std::int64_t bitis_ns = 0;
+    };
+    std::vector<EscKayipAriza> esc_kayip_;
+    std::vector<GucDirencAriza> guc_direnc_;
+    std::vector<GucBaraAriza> guc_bara_;
     std::vector<std::int64_t> hb_;   // yer istasyonu canlılığı (A1-K70) anları
     std::size_t hb_i_ = 0;
     std::vector<std::size_t> sinir_emniyet_;   // bu sınırın emniyet atamaları (plan indisi)
@@ -721,6 +749,9 @@ private:
     std::uint32_t gorev_son_id_ = 0;
     bool gorev_bitti_ = false;
     std::array<double, 8> fizik_carpan_{1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};   // fiziğe verilmiş son itki çarpanı
+    std::array<bool, 8> fizik_esc_kayip_{};
+    double fizik_direnc_carpan_ = 1.0;
+    bool fizik_bara_bagli_ = true;
     fizik::AracParametreleri arac_;
     fizik::Dunya dn_;
     sensor::SensorKumesi kume_;
@@ -753,6 +784,8 @@ private:
     bool pty_cikarildi_ = false;
     bool pty_takildi_ = false;
     std::vector<std::uint8_t> alim_;
+    GorevDurumIzleyici gorev_izleyici_;     // A5 §3.10 kosul.buyukluk = gorev_ogesi (IDA_STATUS)
+    bool gorev_izle_ = false;               // yalnız senaryoda gorev_ogesi koşulu varken true
     std::vector<std::uint8_t> sil_gelen_;   // SIL: alınmış, köprüye henüz verilmemiş baytlar
     std::size_t sil_gelen_k_ = 0;           // sil_gelen_'de verilmiş önek
     bool sil_akis_bitti_ = false;           // SIL: karşı uç kapattı (kuyruktan sonra işlenir)
@@ -813,6 +846,7 @@ private:
     // ---- A6 kayıt (W5-bagla-kayit) ----
     std::unique_ptr<KayitBaglanti> kb_;
     std::optional<KayitGirdisi> kayit_girdi_;     // senaryodan (dosya_plani); yalnız kayıt açıkken
+    std::optional<OnDenetimRaporu> kayit_on_denetim_kaldi_;   // `kayit_disk_alani` kaldığında (A3-K62)
     std::uint64_t yayin_b_ = 0;                   // yayın noktasının sınırı (A3 kapalıyken a3_b_ ilerlemez)
     a3::yuk_sayac_gercek_zaman kayit_son_sayac_;  // kapanış kaydının `sayaclar` alanı
     sensor::EmniyetDurumu kayit_emn_;             // emniyet girdisi değişim denetimi (A3 kapalıyken)
@@ -853,6 +887,7 @@ private:
     bool a3_sessiz_ = false;
     std::string a3_ret_ileti_;                   // senaryo/yukle ret nedeni (hizmete iletilir)
     std::string kanonik_;                        // çözümlenmiş senaryonun kanonik baytları (A3-K80; yalnız A3 açıkken)
+    std::shared_ptr<const senaryo::DosyaKaynagi> donuk_kaynak_;   // W5-a3-senaryo sol #1: dondurulmuş kaynak görüntüsü
     struct A3Durum {                              // dünyanın yetkili çalıştırma durumu (A3 Tablo 4.7a)
         a3::CalistirmaDurumu durum = a3::CalistirmaDurumu::yuklendi;
         bool run_var = false;
@@ -1006,6 +1041,7 @@ void Calistirici::baglanti_bakim()
     ++s_.yeniden_baglanti;
     gunluk(1, "port yeniden açıldı: " + tas_->ad() + "; yeni el sıkışma");
     tas_->giris_bosalt();   // A1-K12
+    gorev_izleyici_.sifirla_akis();
     k_->el_sikisma_baslat(duvar());
 }
 
@@ -1381,9 +1417,16 @@ bool Calistirici::dosya_plani()
             return false;
         }
     }
-    std::shared_ptr<const senaryo::DosyaKaynagi> kaynak = a_.senaryo_kaynagi;
-    if (!kaynak) {
-        kaynak = std::make_shared<senaryo::DiskKaynagi>(a_.depo_koku);
+    std::shared_ptr<const senaryo::DosyaKaynagi> taban_kaynak = a_.senaryo_kaynagi;
+    if (!taban_kaynak) {
+        taban_kaynak = std::make_shared<senaryo::DiskKaynagi>(a_.depo_koku);
+    }
+    const bool zaten_donuk = dynamic_cast<const DondurulmusKaynak*>(taban_kaynak.get()) != nullptr;
+    std::optional<KaydedenKaynak> kaydedici;
+    const senaryo::DosyaKaynagi* kaynak = taban_kaynak.get();
+    if (!zaten_donuk) {
+        kaydedici.emplace(taban_kaynak);
+        kaynak = &*kaydedici;
     }
     const senaryo::CozumSonucu cs = senaryo::senaryo_coz(*kaynak, a_.senaryo_dosyasi);
     s_.davranis_ozeti = cs.rapor.davranis_ozeti.value_or("");
@@ -1399,6 +1442,19 @@ bool Calistirici::dosya_plani()
         s_.hata = "senaryo geçersiz: " + std::to_string(cs.rapor.hata_sayisi()) + " hata (doğrulama raporu)";
         s_.hata_turu = HataTuru::senaryo_gecersiz;
         return false;
+    }
+    if (kalici_ != nullptr && kalici_->tamamlanacak &&
+        kalici_->tamamlanacak->tur == A3Kalici::Istek::Tur::yukle && !kalici_->tamamlanacak->basarisiz &&
+        !kalici_->tamamlanacak->beklenen_ozet.empty()) {
+        // W5-a3-senaryo sol #2: kurulan dünyanın davranış özeti, yükleme adayının özetiyle bire bir
+        // eşleşmelidir (bağımlılıklar dondurulduğu için sapmamalı; saparsa başarı bildirilmez).
+        const std::string kurulan = s_.davranis_ozeti.empty() ? std::string() : "sha256:" + s_.davranis_ozeti;
+        if (kurulan != kalici_->tamamlanacak->beklenen_ozet) {
+            s_.hata = "kurulan dünyanın davranış özeti yükleme adayıyla uyuşmuyor (" + kurulan + " != " +
+                      kalici_->tamamlanacak->beklenen_ozet + ")";
+            s_.hata_turu = HataTuru::calisma;
+            return false;
+        }
     }
     std::string hata;
     if (!plan_kur(*cs.cozumlenmis, cs.rapor, plan_, hata, a_.sil_hiz)) {
@@ -1492,6 +1548,7 @@ bool Calistirici::dosya_plani()
     if (a_.a3_acik) {
         kanonik_ = cs.cozumlenmis->kanonik();   // GET /senaryo/cozumlenmis (A3-K80)
     }
+    donuk_kaynak_ = zaten_donuk ? taban_kaynak : kaydedici->dondur();
     return true;
 }
 
@@ -1501,6 +1558,22 @@ bool Calistirici::dosya_plani()
 bool Calistirici::plan_hazirla(const sensor::SensorKumesiAyari& sa)
 {
     pd_.assign(plan_.olaylar.size(), PlanDurumu{});
+    gorev_izle_ = false;
+    gorev_izleyici_.sifirla_akis();
+    for (const PlanOlayi& o : plan_.olaylar) {
+        if (o.kosul && o.kosul->buyukluk == KosulBuyuklugu::gorev_ogesi) {
+            gorev_izle_ = true;
+            break;
+        }
+    }
+    itici_.clear();
+    esc_kayip_.clear();
+    guc_direnc_.clear();
+    guc_bara_.clear();
+    itici_.reserve(plan_.olaylar.size());
+    esc_kayip_.reserve(plan_.olaylar.size());
+    guc_direnc_.reserve(plan_.olaylar.size());
+    guc_bara_.reserve(plan_.olaylar.size());
     hb_.clear();
     hb_i_ = 0;
     // A1-K70: yer istasyonu canlılığı 1 Hz. Yerleşikte yalnız z1; dosyada her zaman (sim'in yer
@@ -1623,9 +1696,18 @@ void Calistirici::plan_sinir(std::uint64_t b)
         ++hb_i_;
     }
     gorev_hizmet(t);
-    // Bitişler (yalnız itici arızası burada; sensör arızalarının bitişini küme yürütür).
+    // Bitişler (A5-K62: önce bitişler, sonra başlangıçlar; sensör arızalarının bitişini küme yürütür).
     itici_.erase(std::remove_if(itici_.begin(), itici_.end(), [t](const IticiAriza& a) { return t >= a.bitis_ns; }),
                  itici_.end());
+    esc_kayip_.erase(
+        std::remove_if(esc_kayip_.begin(), esc_kayip_.end(), [t](const EscKayipAriza& a) { return t >= a.bitis_ns; }),
+        esc_kayip_.end());
+    guc_direnc_.erase(
+        std::remove_if(guc_direnc_.begin(), guc_direnc_.end(), [t](const GucDirencAriza& a) { return t >= a.bitis_ns; }),
+        guc_direnc_.end());
+    guc_bara_.erase(
+        std::remove_if(guc_bara_.begin(), guc_bara_.end(), [t](const GucBaraAriza& a) { return t >= a.bitis_ns; }),
+        guc_bara_.end());
     // Başlangıçlar.
     sinir_emniyet_.clear();
     for (std::size_t i = 0; i < plan_.olaylar.size(); ++i) {
@@ -1683,6 +1765,28 @@ void Calistirici::plan_sinir(std::uint64_t b)
         case PlanOlayTuru::itici:
             itici_.push_back({o.kanal_maskesi, o.carpan,
                               o.sure_ns > 0 ? t + o.sure_ns : std::numeric_limits<std::int64_t>::max(), o.kimlik, t});
+            olay_sonucu(i, "uygulandi", t);
+            break;
+        case PlanOlayTuru::esc_kayip: {
+            std::uint8_t km = 0;
+            for (std::size_t j = 0; j < 8u; ++j) {
+                if ((o.kanal_maskesi & (1u << j)) != 0u) {
+                    const int ch = arac_.iticiler[j].kanal;
+                    if (ch >= 0 && ch < 8) {
+                        km = static_cast<std::uint8_t>(km | (1u << static_cast<unsigned>(ch)));
+                    }
+                }
+            }
+            esc_kayip_.push_back({km, o.sure_ns > 0 ? t + o.sure_ns : std::numeric_limits<std::int64_t>::max()});
+            olay_sonucu(i, "uygulandi", t);
+            break;
+        }
+        case PlanOlayTuru::guc_direnc:
+            guc_direnc_.push_back({o.carpan, o.sure_ns > 0 ? t + o.sure_ns : std::numeric_limits<std::int64_t>::max()});
+            olay_sonucu(i, "uygulandi", t);
+            break;
+        case PlanOlayTuru::guc_bara:
+            guc_bara_.push_back({o.sure_ns > 0 ? t + o.sure_ns : std::numeric_limits<std::int64_t>::max()});
             olay_sonucu(i, "uygulandi", t);
             break;
         }
@@ -1805,6 +1909,40 @@ bool Calistirici::sinir_on(std::uint64_t b, bool duran)
             return false;
         }
         fizik_carpan_ = carpanlar;
+    }
+    std::array<bool, 8> esc_kayip{};
+    for (const EscKayipAriza& a : esc_kayip_) {
+        for (std::size_t c = 0; c < 8u; ++c) {
+            if ((a.maske & (1u << c)) != 0u) {
+                esc_kayip[c] = true;
+            }
+        }
+    }
+    if (esc_kayip != fizik_esc_kayip_) {
+        if (!dn_.esc_sinyal_kaybi_ver(b, esc_kayip)) {
+            s_.hata = "ESC sinyal kaybı fiziğe verilemedi";
+            return false;
+        }
+        fizik_esc_kayip_ = esc_kayip;
+    }
+    double direnc_carpan = 1.0;
+    for (const GucDirencAriza& a : guc_direnc_) {
+        direnc_carpan *= a.carpan;
+    }
+    if (direnc_carpan != fizik_direnc_carpan_) {
+        if (!dn_.ic_direnc_carpani_ver(b, direnc_carpan)) {
+            s_.hata = "iç direnç çarpanı fiziğe verilemedi";
+            return false;
+        }
+        fizik_direnc_carpan_ = direnc_carpan;
+    }
+    const bool bara_bagli = guc_bara_.empty();
+    if (bara_bagli != fizik_bara_bagli_) {
+        if (!dn_.bara_bagli_ver(b, bara_bagli)) {
+            s_.hata = "bara durumu fiziğe verilemedi";
+            return false;
+        }
+        fizik_bara_bagli_ = bara_bagli;
     }
     (void)dn_.itici_komutu_ver(b, pwm);
     // Gözlem fizik adımından hemen önce bildirilir (SIL'de W4-K26 (1) komutu değiştirebilir).
@@ -2111,11 +2249,24 @@ void Calistirici::sonar_csv_ekle(const sonar::SonarOlcumu& o)
 void Calistirici::adim_sonrasi(std::uint64_t b)
 {
     const fizik::DurumAnlik& d = dn_.durum();
+    const std::optional<std::uint16_t> etkin_gorev =
+        (gorev_izle_ && k_ && k_->durum() == kopru::OturumDurumu::kosuyor)
+            ? gorev_izleyici_.etkin_oge(k_->sess())
+            : std::nullopt;
     // A5-K63: koşul her fizik adımı sonunda değerlendirilir; ilk sağlandığı adımı izleyen
     // sınırda (b + 1) olay bir kez başlar.
     for (std::size_t i = 0; i < plan_.olaylar.size(); ++i) {
         const PlanOlayi& o = plan_.olaylar[i];
-        if (o.kosul && !pd_[i].basladi && pd_[i].tetik_b < 0 && o.kosul->sagliyor(d.konum_n[2])) {
+        if (!o.kosul || pd_[i].basladi || pd_[i].tetik_b >= 0) {
+            continue;
+        }
+        bool saglandi = false;
+        if (o.kosul->buyukluk == KosulBuyuklugu::derinlik) {
+            saglandi = o.kosul->sagliyor(d.konum_n[2]);
+        } else if (etkin_gorev) {
+            saglandi = o.kosul->sagliyor(static_cast<double>(*etkin_gorev));
+        }
+        if (saglandi) {
             pd_[i].tetik_b = static_cast<std::int64_t>(b + 1u);
         }
     }
@@ -2793,14 +2944,19 @@ bool Calistirici::a3_baslat()
         const PlanOlayi& o = plan_.olaylar[i];
         if (o.tur == PlanOlayTuru::sensor) {
             a3_arizalar_.push_back({i, o.ariza.hedef, ariza_turu_adi(o.ariza.tur), 0u, false});
-        } else if (o.tur == PlanOlayTuru::itici) {
+        } else if (o.tur == PlanOlayTuru::itici || o.tur == PlanOlayTuru::esc_kayip) {
             std::string h;
             for (int c = 0; c < 8; ++c) {
                 if ((o.kanal_maskesi & (1u << c)) != 0u) {
                     h += (h.empty() ? "t" : ",t") + std::to_string(c + 1);
                 }
             }
-            a3_arizalar_.push_back({i, h, "itki_carpani", 1u, false});
+            a3_arizalar_.push_back(
+                {i, h, o.tur == PlanOlayTuru::itici ? "itki_carpani" : "esc_sinyal_kaybi", 1u, false});
+        } else if (o.tur == PlanOlayTuru::guc_direnc) {
+            a3_arizalar_.push_back({i, "batarya", "ic_direnc_artisi", 2u, false});
+        } else if (o.tur == PlanOlayTuru::guc_bara) {
+            a3_arizalar_.push_back({i, "bara", "bara_kopmasi", 2u, false});
         }
     }
     a3_ariza_yuk_.reserve(a3_arizalar_.size());
@@ -2865,12 +3021,19 @@ void Calistirici::a3_yukleme_sonucu()
         a3_sonuc(ist.giris, false, 0, ist.hata_kodu.c_str());
         return;
     }
+    const std::string kurulan_ozet =
+        s_.davranis_ozeti.empty() ? std::string() : "sha256:" + s_.davranis_ozeti;
+    if (!ist.beklenen_ozet.empty() && kurulan_ozet != ist.beklenen_ozet) {
+        a3_ret_ileti_ = "kurulan dünyanın davranış özeti yükleme adayıyla uyuşmuyor";
+        a3_sonuc(ist.giris, false, 0, "sunucu_hatasi");
+        return;
+    }
     a3b::JsonYaz j;
     const auto g = kalici_->hizmet ? kalici_->hizmet->aday_al(ist.aday) : nullptr;
     if (g && !g->ad.empty()) {
         j.metin("ad", g->ad);
     }
-    j.metin("senaryo_ozeti", s_.davranis_ozeti.empty() ? std::string("sha256:") + std::string(64, '0') : "sha256:" + s_.davranis_ozeti);
+    j.metin("senaryo_ozeti", kurulan_ozet.empty() ? std::string("sha256:") + std::string(64, '0') : kurulan_ozet);
     a3_olay(13, 0, 0, ist.giris.k.komut_no, ist.giris.k.istemci_id, j.bitir());   // senaryo_yuklendi
     a3_sonuc(ist.giris, true, 0, nullptr);
 }
@@ -3315,10 +3478,13 @@ void Calistirici::a3_emniyet_ver(std::uint64_t b)
 // (uygulama_adimi o anki adım; genişletici revizyon ve sıra denetimiyle) ve köprüye verilir; köprü
 // onu tele duraklatma kalkınca yazar (A1-K41: toplu üye yalnız TF'den sonra; W4-K27 (1), (3): komut
 // birikir, sürdürmedeki ilk sınırda/pencerede işlenir; gönderimde revizyon değiştiyse A1-K129 ile
-// atılır). Bekleyen bellek sınırlıdır: bir duraklatmada köprüye en çok kDuranYiAzami komut verilir;
-// fazlası a3_genel_'de (en çok kGenelAzami), sonra genel halkada bekler; o da doluysa kitaplık
-// `mesgul` döner. Kısıtlayanlar (daraltıcı) sınırsız beklemez: a3_emniyet_ver'de her turda köprüye
-// verilir (revizyon hemen; tür başına birleşir, düşmez).
+// atılır). Bekleyen bellek sınırlıdır (W4-K30, W4-duraklat sol #1): köprüde gerçekten bekleyen
+// toplam komut sayısı (`k_->bekleyen_komut()`) kDuranYiAzami'ye ulaşınca (hem duran hem ilerleyen
+// kipte, ardışık duraklatma/adımlama çevrimleri boyunca) yeni emniyet dışı komut köprüye verilmez;
+// ayrıca tek bir duraklatmada köprüye girmeyen (ör. desteklenmiyor) komutlar da kDuranYiAzami ile
+// sınırlıdır. Fazlası a3_genel_'de (en çok kGenelAzami), sonra genel halkada bekler; o da doluysa
+// kitaplık `mesgul` döner. Kısıtlayanlar (daraltıcı) sınırsız beklemez: a3_emniyet_ver'de her turda
+// köprüye verilir (revizyon hemen; tür başına birleşir, düşmez).
 void Calistirici::a3_sinir_sonrasi(std::uint64_t b, const kopru::SinirSonucu& ss, bool duran)
 {
     A3Hizmet h(a3_sinir_ns_);
@@ -3333,6 +3499,9 @@ void Calistirici::a3_sinir_sonrasi(std::uint64_t b, const kopru::SinirSonucu& ss
     }
     std::size_t i = 0;
     for (; i < a3_genel_.size(); ++i) {
+        if (k_->bekleyen_komut() >= kDuranYiAzami) {
+            break;   // W4-K30 (sol #1): köprüdeki toplam bekleyenler boşalmadan yenisi verilmez
+        }
         if (duran) {
             if (duran_yi_verilen_ >= kDuranYiAzami) {
                 break;   // sıra korunur: kalanlar a3_genel_'de bekler
@@ -3536,8 +3705,9 @@ void Calistirici::a3_emniyet_olaylari(std::uint64_t b, const sensor::EmniyetDuru
         a3_durum_kirli_ = true;
         a3_anlik_kirli_ = true;
     }
-    if (k_->emniyet_rev_doydu() && !a3_doydu_bildirildi_) {
-        a3_doydu_bildirildi_ = true;
+    bool& doydu_bildirildi = kalici_ != nullptr ? kalici_->emniyet_rev_doydu_bildirildi : a3_doydu_bildirildi_;
+    if (k_->emniyet_rev_doydu() && !doydu_bildirildi) {
+        doydu_bildirildi = true;
         a3_olay(30, 3, 0, 0, 0, a3b::JsonYaz().sayi_u("emniyet_rev", simdi.emniyet_revizyonu).bitir());
     }
     // Senaryonun gevşetme retleri (A3 §3.5 tür 26) ve atama çelişkileri (tür 25; A3-K125 parçaları).
@@ -4045,15 +4215,17 @@ void Calistirici::fizik_yayinla(std::uint64_t b)
                                    : (p - notr) / std::max(1.0, notr - static_cast<double>(arac_.esc.pwm_min_us));
         itici[i].u = static_cast<float>(std::clamp(u, -1.0, 1.0));
         itici[i].itki_n = static_cast<float>(d.itki[i]);
-        itici[i].akim_a = std::numeric_limits<float>::quiet_NaN();   // fizikte güç modeli yok
+        itici[i].akim_a = d.guc_modeli_etkin ? static_cast<float>(d.itici_akimi[i])
+                                             : std::numeric_limits<float>::quiet_NaN();
     }
     a3::yuk_fizik_durum f;
     f.adim_no = b;
     f.govdeler = govde;
     f.iticiler = itici;
-    f.bara_gerilimi_v = static_cast<float>(arac_.batarya.v_sabit);   // ideal kaynak (A5 arac.batarya)
-    f.paket_akimi_a = std::numeric_limits<float>::quiet_NaN();
-    f.soc = std::numeric_limits<float>::quiet_NaN();
+    f.bara_gerilimi_v = static_cast<float>(d.guc_modeli_etkin ? d.bara_gerilimi_v : arac_.batarya.v_sabit);
+    f.paket_akimi_a = d.guc_modeli_etkin ? static_cast<float>(d.paket_akimi_a)
+                                         : std::numeric_limits<float>::quiet_NaN();
+    f.soc = d.guc_modeli_etkin ? static_cast<float>(d.batarya_soc) : std::numeric_limits<float>::quiet_NaN();
     if (a3_sira) {
         a3_olc([&] { (void)yay_->yayinla<a3::Kanal::fizik_durum>(t, f); });
     }
@@ -4384,22 +4556,28 @@ bool Calistirici::a3_bosta_bekle()
     }
 }
 
-// Ön denetim raporu (A3 §3.8): çalıştırma başlarken bir kez. Kayıt açıksa dosyanın eki olan belge (aynı
-// üretici; W5-K49), değilse aynı üreticiyle kayıtsız biçim. `GET /on_denetim` bunu verir.
+// Ön denetim raporu (A3 §3.8, A3-K62): çalıştırma başlarken bir kez. Kayıt açıksa dosyanın eki olan
+// belge (aynı üretici; W5-K49), değilse aynı üreticiyle kayıtsız biçim. `GET /on_denetim` bunu verir
+// ve `on_denetim_sonucu` (tür 14) olayı aynı rapor kimliğiyle yayınlanır (W5-a3-senaryo sol #3, #4).
 void Calistirici::a3_on_denetim_kaydet()
 {
     if (kalici_ == nullptr || !kalici_->hizmet) {
         return;
     }
+    const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
+    const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
     if (kb_) {
         kalici_->hizmet->on_denetim_ekle(kb_->on_denetim_kimligi(), kb_->on_denetim_json());
+        a3_olay(14, 0, 0, kno, ist, kb_->on_denetim_olay_ozeti());
         return;
     }
     OnDenetimGirdisi g;
     g.run_id = a3_run_id_;
     g.kip = a_.kip == Kip::hil ? "hil_1x" : "sil";
+    g.senaryo_dogrulandi = plan_.dosyadan;   // W5-a3-senaryo sol #4: yerleşik senaryoda A5 doğrulaması yapılmadı
     const OnDenetimRaporu r = on_denetim_kur(g);
     kalici_->hizmet->on_denetim_ekle(r.kimlik, r.json);
+    a3_olay(14, static_cast<std::uint8_t>(r.kaldi ? 2u : 0u), 0, kno, ist, r.olay_ozeti_json);
 }
 
 // Her çıkışın tek kapanış yolu: dünya döngüsü ve A1 kapanışı bitti. A2 ve kayıt kapanır (yeni dünya ya da
@@ -4766,7 +4944,10 @@ void Calistirici::kayit_oge(std::size_t i, const char* sonuc, std::int64_t t, co
     y.olay_kimligi = o.kimlik;
     // A6 öğe türü: sensör ve itici arızası 0 (ariza), emniyet girdisi 1. A6'da `gcs_komutu` (ARM, DISARM,
     // SET_MODE) ve `guided` için açık karşılık yok (`gorev` = görev yüklemesi, `ortam` = ortam olayı), `diger`.
-    y.tur = o.tur == PlanOlayTuru::emniyet ? 1u : (o.tur == PlanOlayTuru::sensor || o.tur == PlanOlayTuru::itici) ? 0u : 4u;
+    const bool ariza_olayi = o.tur == PlanOlayTuru::sensor || o.tur == PlanOlayTuru::itici ||
+                             o.tur == PlanOlayTuru::esc_kayip || o.tur == PlanOlayTuru::guc_direnc ||
+                             o.tur == PlanOlayTuru::guc_bara;
+    y.tur = o.tur == PlanOlayTuru::emniyet ? 1u : (ariza_olayi ? 0u : 4u);
     const std::string_view sn(sonuc);
     const std::uint64_t adim = static_cast<std::uint64_t>(t / kH);
     y.sonuc = sn == "uygulandi" ? 0u : sn == "reddedildi" ? 1u : 2u;
@@ -4804,8 +4985,12 @@ bool Calistirici::kayit_baslat()
     ba.disk_siniri_bayt = a_.kayit_disk_siniri_bayt;
     ba.girdi = *kayit_girdi_;
     std::string hata;
-    kb_ = KayitBaglanti::ac(ba, hata);
+    OnDenetimRaporu basarisiz;
+    kb_ = KayitBaglanti::ac(ba, hata, &basarisiz);
     if (!kb_) {
+        if (basarisiz.kaldi) {
+            kayit_on_denetim_kaldi_ = std::move(basarisiz);
+        }
         s_.kayit.hata = hata;
         s_.hata = "kayıt açılamadı: " + hata;
         return false;
@@ -4965,7 +5150,18 @@ Sonuc Calistirici::kos_ic()
         s_.hata_turu = HataTuru::kullanim;
         return s_;
     }
-    hiz_ = a_.sil_hiz;   // SIL hız çarpanının başlangıcı (0: olabildiğince hızlı; A3-K66 ile aynı düzenek)
+    if (a_.kip == Kip::sil) {
+        if (a_.sil_hiz > 0.0) {
+            hiz_ = a_.sil_hiz;   // W5-K38: komut satırı --sil-hiz senaryo alanlarından önceliklidir
+        } else if (plan_.dosyadan) {
+            // A5 §3.8: sil_azami_hiz = true → 0 (olabildiğince hızlı); false → sil_hiz_carpani.
+            hiz_ = plan_.sil_azami_hiz ? 0.0 : plan_.sil_hiz_carpani;
+        } else {
+            hiz_ = 0.0;
+        }
+    } else {
+        hiz_ = 0.0;
+    }
 
     // ---- Fizik: dosyadan (fizik_kur) ya da yerleşik İDA-0, örnek havuz, düz suda yüzer denge ----
     fizik::OrtamParametreleri ortam;
@@ -4975,7 +5171,18 @@ Sonuc Calistirici::kos_ic()
         arac_ = plan_.fizik->arac;
         ortam = plan_.fizik->ortam;
         bas = plan_.fizik->baslangic;
-        kr = dn_.kur(arac_, ortam, bas);
+        fizik::SayisalAyarlar sayisal;
+        sayisal.ana_tohum = plan_.tohum;
+        if (bas.batarya_soc < 1.0) {
+            sayisal.guc_modeli_etkin = true;
+        }
+        for (const PlanOlayi& o : plan_.olaylar) {
+            if (o.tur == PlanOlayTuru::guc_direnc || o.tur == PlanOlayTuru::guc_bara) {
+                sayisal.guc_modeli_etkin = true;
+                break;
+            }
+        }
+        kr = dn_.kur(arac_, ortam, bas, sayisal);
     } else {
         arac_ = fizik::ida0_arac();
         ortam = fizik::havuz_ortami();
@@ -5085,6 +5292,24 @@ Sonuc Calistirici::kos_ic()
     // ---- A6 kayıt dosyası (W5-bagla-kayit; W5-K40): yalnız --kayit-dizini verildiyse. Dünya ve köprü
     // kuruldu; A1 oturumu ve ilk fizik adımı henüz yok. Aynı adlı dosya varsa çalıştırma başlamaz (A6-K01).
     if (a_.kayit_acik && !kayit_baslat()) {
+        if (yay_ != nullptr && kayit_on_denetim_kaldi_.has_value()) {
+            // A3-K62 (W5-a3-senaryo sol #3): başarısız ön denetim raporu saklanır ve `on_denetim_sonucu`
+            // olayı yayınlanır; `baslat` `on_denetim_kaldi` ile reddedilir.
+            const OnDenetimRaporu& od = *kayit_on_denetim_kaldi_;
+            if (kalici_ != nullptr && kalici_->hizmet) {
+                kalici_->hizmet->on_denetim_ekle(od.kimlik, od.json);
+            }
+            const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
+            const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
+            a3_olay(14, 2, 0, kno, ist, od.olay_ozeti_json);
+            a3_on_denetim_kaldi_ = true;
+            s_.calistirma_sonu = "yuklendi";
+            if (a3_baslat_komutu_) {
+                a3_sonuc(*a3_baslat_komutu_, false, 0, "on_denetim_kaldi");
+                a3_baslat_komutu_.reset();
+            }
+            a3_bitir();
+        }
         return s_;
     }
     if (yay_ != nullptr) {
@@ -5224,7 +5449,21 @@ Sonuc Calistirici::kos_ic()
             return s_;
         }
         if (yay_ != nullptr) {
-            // A3-K62: ön denetim kaldı → yuklendi; `baslat` reddedildi (on_denetim_kaldi).
+            // A3-K62 (W5-a3-senaryo sol #3): ön denetim kaldı → başarısız rapor saklanır ve
+            // `on_denetim_sonucu` olayı yayınlanır; durum `yuklendi`'ye döner, `baslat` reddedilir.
+            if (!s_.sinyal_kesti && kalici_ != nullptr && kalici_->hizmet) {
+                OnDenetimGirdisi g;
+                g.run_id = a3_run_id_;
+                g.kip = a_.kip == Kip::hil ? "hil_1x" : "sil";
+                g.senaryo_dogrulandi = plan_.dosyadan;
+                g.a1_kaldi = true;
+                g.a1_hata = s_.hata;
+                const OnDenetimRaporu r = on_denetim_kur(g);
+                kalici_->hizmet->on_denetim_ekle(r.kimlik, r.json);
+                const std::uint32_t kno = a3_baslat_komutu_ ? a3_baslat_komutu_->k.komut_no : 0u;
+                const std::uint32_t ist = a3_baslat_komutu_ ? a3_baslat_komutu_->k.istemci_id : 0u;
+                a3_olay(14, 2, 0, kno, ist, r.olay_ozeti_json);
+            }
             a3_gecis(a3::CalistirmaDurumu::yuklendi, "on_denetim_kaldi", true);
             a3_on_denetim_kaldi_ = true;   // kayıt kapanışı: `on_denetim_kaldi` (A6-K45); `durduruldu` değil
             s_.calistirma_sonu = "yuklendi";   // W4-K27 (4): sonradan kendiliğinden başlamaz
@@ -5268,7 +5507,8 @@ Sonuc Calistirici::kos_ic()
         // W5-bagla-a2 (A2-K80 (1), K96): yeni çalıştırma; dünya kuruldu, A1 oturumu hazır, ilk fizik
         // adımından önce. Tanım sınır 0'ın durumunu taşır; ilk `adim_siniri` sınır 1'dedir. Dünya
         // A2 bağlantısını beklemez (A2-K47): çağrı engellemez.
-        (void)a2_->calistirma_basladi(a_.kip, ortam, dn_.durum(), plan_.dolu);
+        (void)a2_->calistirma_basladi(a_.kip, ortam, dn_.durum(), plan_.dolu, &dn_.dalga_bilesenleri(),
+                                      dn_.dalga_tohumu());
     }
     // W4-bagla-sonar: sınır 0'ın sonar adımı (sonrakiler bir önceki fizik adımından hemen sonra).
     const bool sonar_bas = !sonar_ || sonar_onceden(0);
@@ -5507,6 +5747,11 @@ Sonuc kos_a3(const Ayar& ayar)
     ha.depo_koku = ayar.depo_koku;
     ha.dizin = ayar.senaryo_dizini;
     ha.sil_hiz = ayar.sil_hiz;
+    ha.sonar_acik = ayar.sonar_acik;
+    ha.kayit_acik = ayar.kayit_acik;
+    ha.karsi_verildi = ayar.karsi_verildi;
+    ha.karsi = ayar.karsi;
+    ha.seri = ayar.seri;
     kalici.hizmet = std::make_unique<SenaryoHizmeti>(ha);
 
     Ayar bu = ayar;       // kurulacak dünyanın ayarı
@@ -5518,12 +5763,21 @@ Sonuc kos_a3(const Ayar& ayar)
             bu.dunya_kancasi(n);
         }
         bool kuruldu = false;
+        std::shared_ptr<const senaryo::DosyaKaynagi> donuk_kaynak;
         {
             Calistirici c(bu, &kalici);
             son = c.kos();
             kuruldu = c.a3_kuruldu();
+            donuk_kaynak = c.donuk_senaryo_kaynagi();
         }   // dünya burada yıkılır; A3 hizmeti kalır
         if (kuruldu) {
+            if (donuk_kaynak) {
+                // W5-a3-senaryo sol #1 (EMNİYET, K21; A3-K67): yüklü senaryonun bütün bağımlılıkları
+                // (senaryo TOML, araç dosyası, A7 manifesti ve kullanılan varlıklar) değişmez bellek
+                // görüntüsünde saklanır; sonraki `sifirla` ve geri kurmalar diske gitmez. Diskteki
+                // değişiklik yalnız açık `senaryo/yukle` ile alınır.
+                bu.senaryo_kaynagi = std::move(donuk_kaynak);
+            }
             son_iyi = bu;
         }
         if (kapanis_istendi()) {
@@ -5537,6 +5791,13 @@ Sonuc kos_a3(const Ayar& ayar)
             A3Kalici::Istek ist = std::move(*kalici.tamamlanacak);
             kalici.tamamlanacak.reset();
             if (ist.tur != A3Kalici::Istek::Tur::yukle || ist.basarisiz) {
+                if (ist.tur == A3Kalici::Istek::Tur::yukle && kalici.hizmet) {
+                    // AB-256: geri kurma da başarısız olursa bekleyen istemci `sunucu kapanıyor` yerine
+                    // gerçek hatayı alsın.
+                    const std::string kod = ist.hata_kodu.empty() ? "sunucu_hatasi" : ist.hata_kodu;
+                    const std::string ileti = ist.ileti.empty() ? son.hata : ist.ileti;
+                    kalici.hizmet->yukleme_reddedildi(ist.aday, kod, ileti);
+                }
                 break;
             }
             ist.basarisiz = true;
@@ -5556,6 +5817,7 @@ Sonuc kos_a3(const Ayar& ayar)
         if (ist.tur == A3Kalici::Istek::Tur::yukle) {
             const auto g = kalici.hizmet->aday_al(ist.aday);
             if (g) {
+                ist.beklenen_ozet = g->ozet;
                 sonraki = ayar_yukle(ayar, *g);
             } else {
                 ist.basarisiz = true;   // aday kayboldu (olmamalı): aynı senaryoyla yeniden kur ve isteği reddet
