@@ -135,7 +135,8 @@ export class KomutYoneticisi {
     return { run_id: c.yuk.run_id === '' ? null : c.yuk.run_id, durum_rev: Number(c.yuk.durum_rev) };
   }
 
-  private yeni(komut: KomutAdi): KomutKaydi {
+  /** `ozet` ilk bildirimden ÖNCE kayda yazılır: şeritler kaydı özetine göre süzer. */
+  private yeni(komut: KomutAdi, ozet = ''): KomutKaydi {
     const k: KomutKaydi = {
       yerel: ++this.yerelNo,
       komut,
@@ -148,7 +149,7 @@ export class KomutYoneticisi {
       gonderildi: Date.now(),
       sonuc_zamani: null,
       gonderildi_mi: true,
-      ozet: '',
+      ozet,
     };
     this.kayitlar_.unshift(k);
     while (this.kayitlar_.length > this.ayar.enCokKayit) {
@@ -174,8 +175,8 @@ export class KomutYoneticisi {
     return this.kayitlar_.some((k) => k.komut === komut && k.asama === 'gonderiliyor');
   }
 
-  private engel(komut: KomutAdi, kod: string, ileti: string): KomutKaydi {
-    const k = this.yeni(komut);
+  private engel(komut: KomutAdi, kod: string, ileti: string, ozet = ''): KomutKaydi {
+    const k = this.yeni(komut, ozet);
     k.asama = 'reddedildi';
     k.hata_kodu = kod;
     k.ileti = ileti;
@@ -231,10 +232,9 @@ export class KomutYoneticisi {
   ): Promise<KomutKaydi> {
     if (this.kapali) throw new Error('komut yöneticisi kapatıldı');
     if (secenek.cifteEngel === true && this.gonderilirken(komut)) {
-      return this.engel(komut, 'gonderiliyor', 'Aynı komut zaten gönderiliyor; yanıt bekleniyor.');
+      return this.engel(komut, 'gonderiliyor', 'Aynı komut zaten gönderiliyor; yanıt bekleniyor.', secenek.ozet ?? '');
     }
-    const k = this.yeni(komut);
-    k.ozet = secenek.ozet ?? '';
+    const k = this.yeni(komut, secenek.ozet ?? '');
     const sureMs = secenek.istekSureMs ?? 10_000;
     let zamanlayici: ReturnType<typeof setTimeout> | undefined;
     const sureAsimi = new Promise<'zaman_asimi'>((coz) => {
@@ -253,6 +253,11 @@ export class KomutYoneticisi {
     clearTimeout(zamanlayici);
     if (yanit === 'zaman_asimi') {
       this.bitir(k, 'bilinmiyor', 'zaman_asimi', hataIletisi('zaman_asimi'), null);
+      // İlk isteğin geç yanıtı izlenmeye devam eder; istek YENİDEN GÖNDERİLMEZ (W5-K52).
+      void istek.then(
+        (y) => this.gecYanit(k, y.komut_no),
+        (h: unknown) => this.gecHata(k, h),
+      );
       return k;
     }
     k.komut_no = yanit.komut_no;
@@ -263,12 +268,35 @@ export class KomutYoneticisi {
     return this.sonucuBekle(k, this.ayar.sureMs);
   }
 
+  /**
+   * Süre aşımından sonra gelen 202: komut numarası aynı kayda bağlanır; sonuç arabellekten ya da
+   * salt okuma sorgusundan tamamlanır, sonradan gelen `komut_sonucu` olayı da kaydı bulur.
+   */
+  private gecYanit(k: KomutKaydi, komutNo: number): void {
+    if (this.kapali || k.asama !== 'bilinmiyor' || !this.kayitlar_.includes(k)) return;
+    k.komut_no = komutNo;
+    this.komutNoyaGore.set(komutNo, k);
+    const ara = this.sonucArabellegi.get(komutNo);
+    if (ara !== undefined && this.arabellektenUygula(k, ara)) return;
+    k.ileti = 'geç yanıt: sunucu kabul etti; uygulandığı henüz bildirilmedi';
+    this.bildir(k);
+    void this.baglanti.http.komutDurumu(komutNo).then(
+      (y) => {
+        if (!this.kapali && k.asama === 'bilinmiyor') this.sorguUygula(k, y);
+      },
+      () => undefined,
+    );
+  }
+
+  /** Süre aşımından sonra gelen KESİN ret kaydı düzeltir; ağ hatasında sonuç bilinmez kalır. */
+  private gecHata(k: KomutKaydi, h: unknown): void {
+    if (this.kapali || k.asama !== 'bilinmiyor' || !this.kayitlar_.includes(k)) return;
+    if (h instanceof A3Hatasi && h.kod !== 'ag_hatasi' && h.kod !== 'yanit_cozulemedi') this.gonderimHatasi(k, h);
+  }
+
   /** Hiç istek göndermeden "uygulanmadı" kaydı bırakır (yerel engel; ekranda UYGULANMADI). */
   engelle(komut: KomutAdi, kod: string, ileti: string, ozet = ''): KomutKaydi {
-    const k = this.engel(komut, kod, ileti);
-    k.ozet = ozet;
-    this.bildir(k);
-    return k;
+    return this.engel(komut, kod, ileti, ozet);
   }
 
   /**

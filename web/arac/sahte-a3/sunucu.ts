@@ -1030,8 +1030,32 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
   const islemOzeti = (yol: string, b: Record<string, unknown>): string =>
     yol.startsWith('/emniyet') ? `emniyet|${String(b.girdi)}|${String(b.tup ?? '')}|${String(b.hedef_durum)}` : `yer|${String(b.komut)}|${kanonik(b.parametreler)}`;
 
+  /** Biçimden emniyeti artıran (ya da daraltıcı) istek: onay jetonu yok sayılır (A3-K92, K104). */
+  const kisitlayanBicim = (yol: string, b: Record<string, unknown>): boolean =>
+    yol.startsWith('/emniyet')
+      ? ['acil_durdurma', 'silahlandirma_fisi', 'emniyet_pimi'].includes(String(b.girdi)) && emniyetArtiranMi(b)
+      : yerKatalogu.komutlar.find((k) => k.ad === b.komut)?.sinif === 'daraltici';
+
+  /**
+   * A3-K94, W4-K23 (4); gerçek sunucudaki `jeton_sunumu` ile aynı kural: istemci kimliği
+   * doğrulandıktan sonra, öteki bütün retlerden ÖNCE sunulan jeton tüketilir (kabul ya da ret
+   * fark etmez). Gövde JSON nesnesi olarak okunamazsa o istemcinin bekleyen jetonları düşer.
+   */
+  function jetonSunumu(yol: string, g: unknown, istemci: number): JetonKaydi | undefined {
+    if (g === null || typeof g !== 'object' || Array.isArray(g)) {
+      for (const [kod, j] of jetonlar) if (j.istemci === istemci) jetonlar.delete(kod);
+      return undefined;
+    }
+    const b = g as Record<string, unknown>;
+    if (kisitlayanBicim(yol, b) || typeof b.onay_jetonu !== 'string') return undefined;
+    const j = jetonlar.get(b.onay_jetonu);
+    if (j === undefined || j.istemci !== istemci) return undefined;
+    jetonlar.delete(b.onay_jetonu);
+    return j;
+  }
+
   /** Kimlik, gövde ve şema denetimleri (A3-K50, K51); hata varsa yanıtı yazar ve null döner. */
-  async function onHazirlik(req: IncomingMessage, res: ServerResponse, yol: string, semaAdi: string) {
+  async function onHazirlik(req: IncomingMessage, res: ServerResponse, yol: string, semaAdi: string, jetonTuket = false) {
     const kayit = { yontem: 'POST', yol: '/api/v1' + yol, istemci: (req.headers['ida-istemci'] as string | undefined) ?? null, govde: null as unknown, http: 0, yanit: null as unknown };
     const yanitla = (http: number, nesne: unknown): void => {
       kayit.http = http;
@@ -1048,6 +1072,7 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
       return null;
     }
     const g = await jsonGovde(req, res, 1 << 20);
+    const sunulanJeton = jetonTuket ? jetonSunumu(yol, g, istemciId) : undefined;
     if (g === null) return null;
     kayit.govde = g;
     const hata = semaDogrula(sema, sema.$defs[semaAdi]!, g);
@@ -1055,7 +1080,7 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
       reddet(400, 'gecersiz_istek', hata.join('; '));
       return null;
     }
-    return { kayit, yanitla, reddet, istemciId, b: g as Record<string, unknown> };
+    return { kayit, yanitla, reddet, istemciId, sunulanJeton, b: g as Record<string, unknown> };
   }
 
   function komutParametreHatasi(b: Record<string, unknown>): { http: number; kod: string; ileti: string } | null {
@@ -1088,7 +1113,7 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
   /** `POST /emniyet/degistir` ve `POST /yer_istasyonu/komut` (A3-K91…K95, K100…K104, K118, K119). */
   async function emniyetKomutIsle(req: IncomingMessage, res: ServerResponse, yol: string): Promise<void> {
     const emn = yol.startsWith('/emniyet');
-    const c = await onHazirlik(req, res, yol, emn ? 'istek_emniyet_degistir' : 'istek_yer_istasyonu_komut');
+    const c = await onHazirlik(req, res, yol, emn ? 'istek_emniyet_degistir' : 'istek_yer_istasyonu_komut', true);
     if (c === null) return;
     const b = c.b;
     // Yineleme (A3-K53)
@@ -1124,8 +1149,7 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
       const jetonKodu = typeof b.onay_jetonu === 'string' ? b.onay_jetonu : null;
       if (b.onay !== true || jetonKodu === null) return red(409, 'onay_gerekli', 'gevşetme onay ve onay jetonu ister (A3-K93)');
       if (typeof b.beklenen_emniyet_rev !== 'number') return red(400, 'gecersiz_istek', 'beklenen_emniyet_rev zorunlu (A3-K118)');
-      const j = jetonlar.get(jetonKodu);
-      jetonlar.delete(jetonKodu); // tek kullanım: kabul ya da ret (A3-K94)
+      const j = c.sunulanJeton; // onHazirlik'te erken retlerden önce tüketildi (A3-K94)
       if (b.beklenen_emniyet_rev !== oz.emniyet_rev) return red(409, 'emniyet_rev_uyusmuyor', 'beklenen_emniyet_rev güncel değil', { guncel_emniyet_rev: oz.emniyet_rev });
       if (j === undefined || j.istemci !== c.istemciId || Date.now() - j.alindi >= jetonOmru || j.rev !== oz.emniyet_rev || j.run_id !== oz.run_id || j.islem !== islemOzeti(yol, b)) {
         return red(409, 'onay_jetonu_gecersiz', 'onay jetonu geçersiz ya da süresi geçmiş');

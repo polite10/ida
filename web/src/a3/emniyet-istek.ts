@@ -190,11 +190,14 @@ export class EmniyetIstekleri {
   }
 
   private jetonuDusur(neden: string): void {
+    // Nesil her zaman artar: yolda bekleyen jeton yanıtı geri gelemez (W5-K52).
     this.jetonNesli++;
-    const vardi = this.jeton_ !== null;
+    // Neden yalnız gerçekten tutulan bir jeton düştüyse yazılır; ilk bağlantı kurulurken
+    // ya da ilk jeton istenirken "jeton düştü" iletisi gösterilmez.
+    if (this.jeton_ === null) return;
     this.jeton_ = null;
     this.jetonNedeni_ = neden;
-    if (vardi) this.bildir();
+    this.bildir();
   }
 
   /** Elde tutulan onay jetonu; süresi dolduysa düşürülür ve null döner. */
