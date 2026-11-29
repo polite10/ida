@@ -6,13 +6,19 @@ Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bi
 
 ## Şu an
 
+- **2026-11-29 (ilk canlı uçtan uca deneme) kaydı (günceldir):** olgular mimarın bildirdiğidir; ayrıntı ve sayılar `docs/olcumler/W5-canli-uctan-uca.md`'de. Elle denemedir; sınama geçişi ya da bağımsız kabul testi değildir (K35).
+  - Kart (ekranlı yazılım), gerçek `ida_sim` sonarı, web paneli ve 3B görünüm ilk kez birlikte elle denendi. İki koşu yapıldı; 3B yalnız 2. koşuda açıldı (`is/viz-astra` görünümünün geçici kopyası).
+  - Kart ekranı sim'in sonarını çizdi (1. koşu, yaklaşık 110. saniye; ekran belleği ST-LINK üzerinden okundu, panelin fotoğrafı değildir).
+  - 1. koşuda (346,7 s) 69334 partide kaçırılan 0; ancak koşu ilk 1,25 saniyede geçersiz oldu (`0x424`; neden ayrıştırılmadı). 2. koşu 7. saniyede geçerliydi, 260. saniyede aynı üç nedenle geçersizdi.
+  - **Emniyet, kullanıcı kararı yok:** sanal acil durdurma aralığında fiziğe nötr dışı itici komutu gitmedi; acil durdurma bırakılınca itki yeniden silahlandırma istemeden geri geliyor (ilk nötr dışı komut +40 ms; silah ve kip değişmedi). Kod `core/TASARIM.md` ve A4 1.0.2 notuyla çelişmiyor.
+  - Rapor §5'teki bu bulgu ve öteki bulgular düzeltilmedi. Kullanıcının görünüm üzerine sözleri karar günlüğünde (Bölüm 2.1) kesin karar değil, niyet olarak duruyor; bu iki iş için henüz görev verilmedi.
 - **2026-11-29 (kart ekranı, ikinci deneme) kaydı (K38; günceldir):** olgular mimarın bildirdiğidir; ayrıntı `docs/gorevler/inceleme/W5-kart-ekran-inceleme.md`'de. Test koşulmadı.
   - Kartta artık `is/w5-hil` kodundan `IDA_DISPLAY=ON` imajı var (`fw_git` `0x7F9712F7`).
   - Yapay sonarla 40 s'de 412 satırın 412'si alındı, ızgara kaçırması 0. B7 kapandı; B6 ve B9 görüntüde görülmedi; B8 iyileşti ama açık; yeni görsel bulgular B10 ve B11.
   - **Bekleyen:** fiziksel panele kullanıcının bakması (panel görüntüsü doğrulanmadı).
 - **2026-11-29 (ölçüm) kaydı (K37; günceldir; aşağıdaki kayıtların bu ölçümle eskiyen ifadeleri işaretlendi):** olgular mimarın bildirdiğidir; ayrıntı ve sayılar `docs/olcumler/W5-hil-bariyer.md`'de.
   - Kullanıcı bariyerin kartta ölçülmesine izin verdi ("Evet, kartta ölç"). Karta `is/w5-hil` `7f9712f`'den ekransız `fw-release` yüklendi (önceki ekranlı deneme imajının yerine). *(Eski: kartta artık ekransız imaj yok; bkz. üstteki kart ekranı kaydı.)*
-  - **Bariyer:** olağan 90 s koşuda iki kipte de kaçırılan parti 0, geçersizlik `0x0`. Sanal acil durdurmada iki kipte de acil boyunca fiziğe nötr dışı itici komutu giden satır 0, kaçırılan parti 0 (`hil` koşusunda geçersizlik `0x4`). Sim süreci 0,9–1,1 s arayla 25 ms donduruldu (iki tekrar): `hil` 12 ve 13 parti kaçırdı, `hil_bariyer` 0; dondurmalı koşular iki kipte de geçersiz işaretli. Beklemeler en çok 0,093 ms: kartı milisaniye ölçeğinde bekleme ve `T_bekle` aşımı görülmedi; aradaki fark tümüyle kartı beklemeye bağlanamaz (AB-268).
+  - **Bariyer:** olağan 90 s koşuda iki kipte de kaçırılan parti 0, geçersizlik `0x0`. Sanal acil durdurmada iki kipte de acil boyunca fiziğe nötr dışı itici komutu giden satır 0, kaçırılan parti 0 (`hil` koşusunda geçersizlik `0x4`). Sim süreci 0,9–1,1 s arayla 25 ms donduruldu (düzeltme, 2026-11-29: 25 ms betiğin istediği beklemedir, gerçek duraklama daha uzundu; ayrıntı `docs/olcumler/W5-hil-bariyer.md` §1) (iki tekrar): `hil` 12 ve 13 parti kaçırdı, `hil_bariyer` 0; dondurmalı koşular iki kipte de geçersiz işaretli. Beklemeler en çok 0,093 ms: kartı milisaniye ölçeğinde bekleme ve `T_bekle` aşımı görülmedi; aradaki fark tümüyle kartı beklemeye bağlanamaz (AB-268).
   - **Yeni ortak çekirdek kartta ilk kez koştu:** `step` en kötü 1,25–1,27 ms, bütçe aşımı 0 (sonar yükü yok).
   - **Sınır ve açık:** bu bir kabul testi değildir; test koşulmadı. L1/L2 emülatör profilleri hâlâ hiç çalıştırılmadı. Emniyet zincirine dokunan dallar `main`'e birleştirilmez. Yeni açık bulgu AB-268.
 - **2026-11-29 (akşama doğru) kaydı (K37; günceldir; aşağıdaki öğleden sonra kaydının HIL ile ilgili eskiyen satırları işaretlendi):** olgular mimarın bildirdiğidir; derleme dışında doğrulama yok.

@@ -69,6 +69,18 @@ Derleme tarihi: 2026-11-11. Kaynak: `01-*.md … 13-*.md` raporları ve `dogrula
 
 **Önerilen / mimar uygulaması (K27'nin devamı; kullanıcı kararı DEĞİL):** Opus yeniden çalışana kadar sonraki işlerde de aynı ayrım uygulanır (eşzamanlılık ve sunucu çekirdeği gibi ağır işler Fable, küçük işler Sonnet); `ida-test-yazari` (Opus) denenmedi. Olgu (kullanıcı kararı değil): `ida-uygulayici` (Opus) 2026-11-25'te beş denemenin beşinde ilk iletide güvenlik filtresine takıldı (bağlam açıklaması eklenmesi sonucu değiştirmedi); `ida-inceleyici` (Opus) altı incelemenin beşini yaptı (#48, #51, #50, #52 ve bir deneme; #49'da takıldı).
 
+**Niyet — KESİN KARAR DEĞİL (kullanıcının 2026-11-29 canlı denemesinde söyledikleri; mimarın aktardığı).** Karar numarası verilmedi; yukarıdaki kesin kararlar tablosunun parçası değildir. Deneme raporu: `docs/olcumler/W5-canli-uctan-uca.md`.
+
+| Konu | Kullanıcının söylediği (niyet) | Durum |
+|---|---|---|
+| 3B görünüm | Denizaltı havuzda görünüyor ama çok kaliteli durmuyor; havuz yerine gerçek deniz görünümleri istiyordu. Bunları "sanırım" Fable gelince yaptıracak. | Görev verilmedi. |
+| Karttaki sonar görünümü | DeepSeek yeterince iyi yapamamış; onu Opus'a yaptırmayı düşünüyor. | Görev verilmedi. |
+| Genel | "Şimdilik bu kadar yeterli gibi." | — |
+
+**Kayıt notu (kullanıcı sözü değil):** bu sözler karar olmadığı için K34 ve K35'teki iş dağılımı bu kayıtla değişmedi.
+
+**Mimar notu (olgu; kullanıcı sözü değil):** denemede görülen havuz, sonar duvar görsün diye mimar oturumunun deneme senaryosu seçimiydi. Depoda açık deniz görev senaryosu `scenarios/gorev-acik-su-3b.toml` var; bu denemede gösterilmedi ve görünüm kalitesi doğrulanmadı.
+
 ### 2.2 Önerilen yığın (mimarın önerisi; kullanıcı tarafından henüz açıkça onaylanmadı)
 
 Aşağıdaki hiçbir satır karar değildir. "Doğrulamanın kayda geçirdiği" sütunu önerinin dayanağını ve açık bıraktığı noktayı gösterir.

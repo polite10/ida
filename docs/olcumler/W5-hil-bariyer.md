@@ -20,7 +20,9 @@ ida_sim --kip <hil|hil_bariyer> --seri <aygıt> --sure 45   (+ dondurma)        
 python3 -I firmware/araclar/olcum_oku.py --onayar fw-release --json <dosya>        # her koşudan sonra
 ```
 
-**Dondurma (2.3):** koşunun 8. saniyesinden sonra `ida_sim` süreci 0,9–1,1 s arayla `SIGSTOP`, 25 ms sonra `SIGCONT` aldı (koşu başına 34–35 kez). Koda ve karta dokunmaz; yalnız sim'in geç kalmasını taklit eder. Betik depoya eklenmedi.
+**Dondurma (2.3):** koşunun 8. saniyesinden sonra `ida_sim` süreci 0,9–1,1 s arayla `SIGSTOP` ve ardından `SIGCONT` aldı (koşu başına 34–35 kez). Koda ve karta dokunmaz; yalnız sim'in geç kalmasını taklit eder. Betik depoya eklenmedi.
+
+**Düzeltme (2026-11-29):** bu raporun ilk hâli duraklamayı 25 ms diye yazdı. 25 ms betiğin istediği beklemedir; gerçek duraklama daha uzundu, çünkü her bekleme ayrı bir `perl` süreci başlatıyor. Aynı bekleme komutu ölçümden sonra, süreç dondurmadan 40 kez zamanlandığında 30,5–38,5 ms (ortanca 36,3 ms) sürdü. Dört koşunun günlüklerinde TF geç yazımının en büyüğü 40,8–43,2 ms'dir. Duraklamaların tek tek gerçek süresi kaydedilmedi.
 
 ## 2. Sonuçlar
 
@@ -44,12 +46,14 @@ python3 -I firmware/araclar/olcum_oku.py --onayar fw-release --json <dosya>     
 
 ### 2.3 Dondurmalı koşular, 45 s
 
-| Koşu | Kip | Kaçırılan parti | Geç yanıt (reddedilen) | Son tarih kaçırma | Sim gecikmesi | Geçersizlik | Bariyer beklemesi (sayı; toplam / en büyük ms) |
-|---|---|---|---|---|---|---|---|
-| 1 | `hil` | 12 | 12 | 423 | 495 | `0x467` | — |
-| 1 | `hil_bariyer` | **0** | 0 | 403 | 457 | `0x42e` | 16; 0,558 / 0,088 |
-| 2 | `hil` | 13 | 13 | 423 | 498 | `0x467` | — |
-| 2 | `hil_bariyer` | **0** | 0 | 396 | 455 | `0x42e` | 8; 0,240 / 0,093 |
+| Koşu | Kip | Kaçırılan parti | Geç yanıt (reddedilen) | Son tarih kaçırma | Sim gecikmesi | Geçersizlik | Bariyer beklemesi (sayı; toplam / en büyük ms) | Yanıt p50 / p99 / en çok (ms) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `hil` | 12 | 12 | 423 | 495 | `0x467` | — | 1,698 / 2,315 / 39,816 |
+| 1 | `hil_bariyer` | **0** | 0 | 403 | 457 | `0x42e` | 16; 0,558 / 0,088 | 1,695 / 2,314 / 43,726 |
+| 2 | `hil` | 13 | 13 | 423 | 498 | `0x467` | — | 1,698 / 2,316 / 39,935 |
+| 2 | `hil_bariyer` | **0** | 0 | 396 | 455 | `0x42e` | 8; 0,240 / 0,093 | 1,703 / 2,316 / 42,897 |
+
+Yanıt süresi sütunu koşu günlüğündeki "yanıt süresi (TF yazımı → yanıt alımı)" satırından alınmıştır. Süre TF yazımından yanıtın alınmasına kadar sayıldığı için, "en çok" değerleri bariyer beklemesinin süresi değildir; bariyer beklemesi ayrı sütundadır.
 
 Bariyer kipi her iki tekrarda bütün yuvaları kurtardı ve koşuyu zamanlama bakımından geçersiz işaretledi (`kGecBariyer` biti dahil). Dondurmalar sırasında kart iki kipte de eşzamansız güvenli (nötr) çıktı üretti (37).
 
