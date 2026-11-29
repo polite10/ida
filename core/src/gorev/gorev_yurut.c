@@ -15,8 +15,8 @@
  * kendi koşuluysa (konum, HOLD, ölü hesap, acil durdurma) ve o koşul kalktıysa olur;
  * silahsızlanma operatör duraklaması gibidir (operator_durdu): yalnız RESUME ya da SET_MODE(AUTO)
  * kaldırır, ARM tek başına sürdürmez (düzeltme turu bulgu 2). RUNNING'e her geçiş açık yüklemeyi
- * kapatır. Acil durdurma duraklamasında toplam görev süresi (duvar saati) ve ölü hesap beklemesi
- * öteki duraklamalardaki gibi sayılmayı sürdürür (kısıtlayan yön).
+ * kapatır. Acil dönemi aşan öğe ve davranış aralıkları sayılmaz. Toplam görev süresi ve
+ * ölü hesap beklemesi acil durdurmada da duvar saatiyle ilerler (W5-K27).
  *
  * Saatler (02 §2.6, iskelet §4): öğe zaman aşımları ve toplam görev süresi duvar saatinde
  * (öğe süresi yalnız RUNNING iken sayılır); davranış süreleri (DIVE_TO bandı, HOLD süresi)
@@ -31,7 +31,8 @@
  *             p0 + KAT·(uzaklık/LIM_V + D(|Δd|, w)) + PAY
  *   WAIT_GNSS yükselme: yüzeyde / KAT·D(d, v_asc) + PAY; bekleme: GNSS konumu taze ve istenen fix
  *             doğrulanabilir / p0
- *   SCAN_*    bu dilimde yürütülmez: başlangıcında görev ABORTED + iptal mandalı (SURFACE)
+ *   SCAN_*    paralel hatlar + yarım daire dönüşler; noktada konum tutma + tam yön turu
+ *             (gorev_tarama.c; sonar girdisi yok); tahmini yol/hız süresiyle zaman aşımı
  * Zaman aşımında görev ABORTED olur ve iptal mandalı (IDA_GOR_K_GOREV_IPTAL) SURFACE ister.
  */
 #include <string.h>
@@ -143,6 +144,7 @@ static void hedef_tut(ida_gor_gorev_t *v, const float ne[2], float yon)
     v->hedef.bas_ne[0] = ne[0];
     v->hedef.bas_ne[1] = ne[1];
     v->hedef.yon = yon;
+    v->hedef.hiz = 0.0f; /* TUT için ek hız sınırı yok */
 }
 
 static void hedef_dikey(ida_gor_gorev_t *v, float d, float w, float yuzey_d)
@@ -167,6 +169,7 @@ static void oge_baslat(ida_gor_t *g, const ida_gor_girdi_t *gi)
     v->hold_birikim_ns = 0;
     v->bant_say = false;
     v->asama = 0u;
+    (void)memset(&v->tarama, 0, sizeof(v->tarama));
     v->hedef.kusak++;
     v->oge_ne[0] = g->nav_ne[0];
     v->oge_ne[1] = g->nav_ne[1];
@@ -207,9 +210,12 @@ static void oge_baslat(ida_gor_t *g, const ida_gor_girdi_t *gi)
     case IDA_MI_WAIT_GNSS:
         sure = kat * dikey_sure(v->oge_d, ida_prm_f32(p, IDA_PRM_gor_yukselme_hizi), a_ref) + pay;
         break;
+    case IDA_MI_SCAN_LINES:
+    case IDA_MI_SCAN_POINT:
+        sure = kat * (ida_gor_tarama_sure(o, yatay) + dikey_sure(dd, ref, a_ref)) + pay;
+        break;
     default:
-        /* SCAN_LINES, SCAN_POINT: tarama deseni sonar işleme dilimiyle gelir; bu dilimde
-           yürütülmez (W5-gorev-yurutucu md. 4). Tanımsız tür depoya giremez (savunma). */
+        /* Tanımsız tür depoya giremez (savunma). */
         iptal(g, IDA_FSR_GEOFENCE);
         return;
     }
@@ -302,6 +308,11 @@ static bool oge_yurut(ida_gor_t *g, const ida_gor_girdi_t *gi)
         bitti = icinde && (v->hold_birikim_ns >= sn_ns(o->p[0]));
         break;
     }
+    case IDA_MI_SCAN_LINES:
+    case IDA_MI_SCAN_POINT:
+        hedef_dikey(v, o->derinlik, ref, yuzey_d);
+        bitti = ida_gor_tarama_yurut(g, gi);
+        break;
     case IDA_MI_WAIT_GNSS:
         hedef_tut(v, v->oge_ne, v->oge_yon);
         hedef_dikey(v, 0.0f, ida_prm_f32(p, IDA_PRM_gor_yukselme_hizi), yuzey_d);
@@ -358,6 +369,13 @@ void ida_gor_gorev_durak_yakala(ida_gor_t *g)
     v->durak_yon = g->nav_yon;
 }
 
+void ida_gor_acil_izle(ida_gor_t *g, const ida_emn_t *yetki)
+{
+    if (ida_kon_acil_kisitli(yetki)) {
+        g->gv.acil_izi = true;
+    }
+}
+
 void ida_gor_gorev_adim(ida_gor_t *g, const ida_emn_t *yetki, const ida_gor_girdi_t *gi)
 {
     ida_gor_gorev_t *v = &g->gv;
@@ -365,6 +383,17 @@ void ida_gor_gorev_adim(ida_gor_t *g, const ida_emn_t *yetki, const ida_gor_gird
     const int64_t dt = v->son_now_var ? (now - v->son_now_ns) : 0;
     v->son_now_ns = now;
     v->son_now_var = true;
+    const bool acil_engel = ida_kon_acil_kisitli(yetki);
+    /* Ret/out NULL çağrısının izi, bu çağrıda gevşeme olsa da öğe ve ölçüm aralığını keser. */
+    const bool acil_aralik = v->acil_izi || acil_engel;
+    if (acil_aralik || v->acil_olcum_bekle) {
+        v->kosuyordu = false;
+        v->bant_say = false;
+    }
+    v->acil_olcum_bekle = (acil_aralik || v->acil_olcum_bekle) &&
+                          (acil_engel || (gi->t_olcum_ns <= v->son_olcum_ns));
+    v->son_olcum_ns = gi->t_olcum_ns;
+    v->acil_izi = acil_engel;
     dr_guncelle(g, gi);
     const uint8_t ms0 = g->mission_state;
     if ((ms0 != (uint8_t)IDA_MS_RUNNING) && (ms0 != (uint8_t)IDA_MS_PAUSED)) {
@@ -417,7 +446,6 @@ void ida_gor_gorev_adim(ida_gor_t *g, const ida_emn_t *yetki, const ida_gor_gird
        ve bitiş ölçütleri ilerlemez, hedef yoktur; değer gevşeyince kendiliğinden sürer (engel
        sırasında MISSION_CTL PAUSE geldiyse sürmez: operator_durdu, gorev_yukle.c). Değer bu
        noktada çağrı için kesindir ((b) ve kabul edilen örnekler bu adımdan önce işlenir). */
-    const bool acil_engel = ida_kon_acil_kisitli(yetki);
     if (kip_engel || ariza_engel || konum_engel || acil_engel || v->operator_durdu ||
         v->dr_bekliyor) {
         if (ms0 == (uint8_t)IDA_MS_RUNNING) {

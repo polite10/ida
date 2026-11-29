@@ -70,7 +70,11 @@ static int32_t ustune_yazilacak_bozuk(const ida_core_t *c)
                          (((uint32_t)c->emn.inst0_tube[1] & ~tup_tanimli) == 0u) &&
                          (c->emn.kusak_tumleyen == (0xFFFFFFFFu ^ c->emn.kusak)) &&
                          (((uint32_t)c->emn.hedef_iptal & ~(uint32_t)IDA_EMN_IPTAL_TUMU) == 0u) &&
-                         ida_fc_tutarli(&c->fc);
+                         ida_fc_tutarli(&c->fc) &&
+                         /* Yeni çağrı başı kancaları bu alanları da yazabilir. */
+                         bool_bayti_gecerli(&c->gor.gv.acil_izi) &&
+                         bool_bayti_gecerli(&c->gor.gv.acil_olcum_bekle) &&
+                         ida_kon_tutarli(&c->kon);
     return gecerli ? 0 : 3;
 }
 
@@ -461,6 +465,7 @@ static void olagan(ida_core_t *c, const ida_in_t *in, ida_out_t *out, ida_cagri_
         ida_kes_tick(&c->kes, c);
     }
     ida_gor_adim(&c->gor, &c->emn, c);
+    ida_kon_manual_izle(&c->kon, &c->emn, ida_gor_fs_duzey(&c->gor), ida_gor_gcs_kayip(&c->gor));
 
     /* Komutlar (tablo 3.17): engel maskesi bu noktadaki değerdir. */
     const ida_fc_baglam_t fb = {
@@ -509,6 +514,10 @@ static void olagan(ida_core_t *c, const ida_in_t *in, ida_out_t *out, ida_cagri_
     fb2.bekleyen_tupler = ida_olay_bekleyen_tupler(&c->olay);
     fb2.gcs_son_ns = c->gor.gcs_son_ns;
     ida_fc_adim(&c->fc, &c->emn, &fb2, &c->olay, step_ok, &fo);
+    /* (e)'de bayatlıkla başlayan acil dönem de görev için işaretlenir.
+       Bu, tick/IMU_REJECTED'da kontrol adımı koşmasa da geçerlidir. */
+    ida_kon_acil_izle(&c->kon, &c->emn);
+    ida_gor_acil_izle(&c->gor, &c->emn);
     if (step_ok) {
         ida_kon_adim(&c->kon, c);
         ida_son_adim(&c->son, c, out);
@@ -601,6 +610,9 @@ ida_rc_t ida_cer_cagri(ida_core_t *c, const ida_in_t *in, ida_out_t *out, uint8_
        değerini her çağrıda görür (reddedilen ve out NULL çağrıda da). Yalnız kontrolün kendi
        durumuna yazar. */
     ida_kon_acil_izle(&c->kon, &c->emn);
+    ida_gor_acil_izle(&c->gor, &c->emn);
+    /* GCS_1 kabul edilen çağrının arıza değerlendirmesinde ölçülür. */
+    ida_kon_manual_izle(&c->kon, &c->emn, ida_gor_fs_duzey(&c->gor), false);
 
     /* (b2): (b) ve (b3) uygulanmış kalır; olay ve günlük bekletilir; now_w izi ve
        wall_backstep yukarıda güncellendi; bg_slices sayımı karşılaştırılmadan sıfırlanır;

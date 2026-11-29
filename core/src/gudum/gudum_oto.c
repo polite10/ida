@@ -125,6 +125,13 @@ void ida_gud_oto_yatay(const ida_gor_hedef_t *h, const float p[2], float yon, fl
     } else if (h->yatay == (uint8_t)IDA_GOR_HY_TUT) {
         hiz_ne[0] = kp * (h->hedef_ne[0] - p[0]);
         hiz_ne[1] = kp * (h->hedef_ne[1] - p[1]);
+        /* Tarama istasyon tutmasında da desenin yatay hız sınırı geçerlidir.
+           Sıfır: önceki TUT davranışı (yalnız kontrolün genel LIM_V sınırı). */
+        const float v = ida_karekok(hiz_ne[0] * hiz_ne[0] + hiz_ne[1] * hiz_ne[1]);
+        if ((h->hiz > 0.0f) && (v > h->hiz)) {
+            hiz_ne[0] *= h->hiz / v;
+            hiz_ne[1] *= h->hiz / v;
+        }
         *yon_ist = h->yon;
     } else {
         /* hedef yok */

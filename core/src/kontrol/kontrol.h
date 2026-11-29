@@ -23,7 +23,8 @@
  * (basılı, bayat ya da init'ten beri hiç gevşememiş; A4-K116, W5-K4; ida_kon_acil_kisitli):
  *  1. Çıktı nötrdür: ida_kon_cikti sekiz komutu tam 0.0f verir (kip, silah durumu ve görevden
  *     bağımsız; değerin kısıtlayana döndüğü çağrı dahil). Bu kapı kontrolcünün iç durumuna
- *     bakmaz; is_safe ve thr_valid değişmez (A4-K55'in koşulları kapalı listedir).
+ *     bakmaz. W5-K71: kalkış step'ine kadar kabul edilen tick ve IMU_REJECTED çağrılarında
+ *     thr_valid = is_safe = 1 olur; OK step'in is_safe sınıfı değişmez (W5-K27(d)).
  *  2. Birikimli durum sıfırdır ve birikmez: integraller, derinlik ve yön referansları, itki
  *     değişim hızı belleği (f[]) ve tahsisin doyma belleği her çağrıda (ida_kon_acil_izle;
  *     reddedilen ve out NULL çağrıda da) ve her etkin adımda (ida_kon_hesapla) sıfırlanır.
@@ -46,7 +47,9 @@
  * Silah durumu, kip ve saklı hedefler bu kuralla değişmez. Kuşkuda kısıtlayan: etkin değerin
  * tanımsız biti varsa ya da mandal (acil_mandal) tutarsızsa çıktı nötrdür.
  *
- * MANUAL komutu (A4-K49) bu sürümde uygulanmaz: UNSUPPORTED / NONE (A4-K124).
+ * MANUAL (A4-K49): MANUAL'da altı kuvvet/moment, STABILIZE'da üç kuvvet/üç hız,
+ * DEPTH_HOLD'da X/Y kuvvet, Z dikey hız, N yön hızı. Ölçekler MAN_TAU_*, MAN_OMEGA_*,
+ * MAN_W_MAX parametreleridir; bütün mevcut kontrol kapıları ve sınırları korunur.
  */
 #ifndef IDA_CORE_KONTROL_H
 #define IDA_CORE_KONTROL_H
@@ -172,6 +175,9 @@ typedef struct {
     uint8_t cokme;                 /* 1: son adımda sayısal çökme                          */
 
     uint8_t t_var;
+    uint8_t manual_var;
+    uint8_t manual_mode;
+    float manual_axes[6];     /* A4-K49; yalnız son kabul edilen komut */
     /* Acil durdurma (W5-kontrol-acil; EMNİYET). acil_mandal: 1 = etkin acil durdurma kısıtlayan
        görüldü ve o günden beri rampa başlatılmadı (0 dışındaki her değer kurulu sayılır);
        çıktı nötrdür. rampa_var: 1 = kalkış rampası sürüyor, rampa_t0_ns rampanın sayıldığı
@@ -187,9 +193,15 @@ void ida_kon_kur(ida_kon_t *k);
 /* SESSION_START: döngü durumu sıfırlanır (önbellek korunur); süren kalkış rampası baştan
    başlar (acil durdurma mandalı ve rampa başka türlü değişmez). */
 void ida_kon_oturum_basi(ida_kon_t *k);
-/* MANUAL (tablo 3.17; A4-K49): bu sürümde UNSUPPORTED. */
-void ida_kon_komut(ida_kon_t *k, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
+/* MANUAL biçim denetimi sonra canlı kip; yalnız saklı eksenleri değiştirir. */
+void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
                    ida_cmd_result_t *r);
+/* Her çağrıda daraltmadan sonra, kabulde ayrıca görev adımı sonrası komutlardan önce.
+   Silahsızlanma, kip daraltma/değişimi ve HOLD üstünde eski manuel istek bırakılır.
+   Acil durdurma saklı eksenleri değiştirmez (W5-K27). */
+void ida_kon_manual_izle(ida_kon_t *k, const ida_emn_t *e, uint8_t fs, bool gcs_kayip);
+/* MANUAL isteğini mevcut görev isteğine ekler (güdümün en az irtifa kapısından önce). */
+void ida_kon_manual_istek(const ida_core_t *c, ida_kon_istek_t *i);
 /* Bir adımın girdilerini çekirdekten toplar (istek, nav, armed, kısıt, kestirim düzeyi). */
 void ida_kon_girdi_topla(const ida_core_t *c, ida_kon_girdi_t *g);
 /* Yalnız step OK'ta: ida_kon_girdi_topla + ida_kon_hesapla; ardından kontrolün iptal biti
