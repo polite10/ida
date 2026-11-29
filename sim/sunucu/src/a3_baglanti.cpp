@@ -90,16 +90,17 @@ using a3b::canli;
 using a3b::durum_adi;
 using a3b::gecis_gecerli;
 
-A3Alici::A3Alici(bool hil) : hil_(hil), halka_(kGenelKuyruk + 1u)
+A3Alici::A3Alici(bool hil, bool bariyer) : hil_(hil), halka_(kGenelKuyruk + 1u)
 {
     AnlikPod p;
-    p.kip = static_cast<std::uint8_t>(hil ? a3::ZamanKipi::hil_1x : a3::ZamanKipi::sil);
+    p.kip = static_cast<std::uint8_t>(!hil ? a3::ZamanKipi::sil
+                                           : (bariyer ? a3::ZamanKipi::hil_bariyer : a3::ZamanKipi::hil_1x));
     tampon_.fill(p);
 }
 
 A3Alici::~A3Alici() = default;
 
-void A3Alici::kip_ayarla(bool hil)
+void A3Alici::kip_ayarla(bool hil, bool /*bariyer: ilk görüntüden sonrasını dünya yazar*/)
 {
     // Yeni dünya başka kipte olabilir (senaryo/yukle). Okuma `al` içinde aynı kilit altındadır.
     std::lock_guard<std::mutex> kl(uretici_m_);

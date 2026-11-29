@@ -37,8 +37,13 @@ void Kopru::Ic::yuva_tamamlandi_mi(std::uint32_t seq)
     Yuva& y = it->second;
     if (y.tamam_duvar < 0 && yuva_tamam(y)) {
         y.tamam_duvar = duvar;
-        // A1-K108: yuvayı tamamlayan son çerçeve D_n'den sonra alındıysa.
-        if (y.son_tarih >= 0 && duvar > y.son_tarih) {
+        // A1-K108: yuvayı tamamlayan son çerçeve D_n'den sonra alındıysa. Bariyer beklemesi
+        // sürerken tamamlanan sonraki yuvaların D_n'i o ana kadarki bekleme kadar kaymıştır.
+        std::int64_t son = y.son_tarih;
+        if (son >= 0 && bariyer_bas >= 0 && seq != bariyer_seq) {
+            son += std::max<std::int64_t>(0, duvar - bariyer_bas);
+        }
+        if (son >= 0 && duvar > son) {
             ++say.son_tarih_kacirildi;
             say.calistirma_gecersiz |= kGecSonTarih;
         }

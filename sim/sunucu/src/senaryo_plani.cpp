@@ -357,10 +357,11 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
                                      "--sil-hiz ile belirlenir (" + hiz_metin + "; sonuçları değiştirmez)");
             }
         }
-    } else if (kip == "hil_1x") {
+    } else if (kip == "hil_1x" || kip == "hil_bariyer") {
         p.kip = Kip::hil;
+        p.bariyer = kip == "hil_bariyer";
     } else {
-        hata = "calistirma.kip = " + kip + " bu dilimde yürütülemez (bariyer kipi yok)";
+        hata = "calistirma.kip = " + kip + " yürütülemez";
         return false;
     }
     p.sure_ns = tam(k.yol_bul("calistirma.sure_ns"));

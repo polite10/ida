@@ -17,7 +17,7 @@ void kullanim()
 {
     std::printf(
         "kullanım: ida_sim [seçenekler]\n"
-        "  --kip sil|hil            zaman yöneticisi kipi (varsayılan sil)\n"
+        "  --kip sil|hil|hil_bariyer  zaman yöneticisi kipi (varsayılan sil)\n"
         "  --karsi ic|tcp|pty|seri  karşı taraf (sil: ic, tcp; hil: pty, seri; varsayılan ic / seri)\n"
         "  --a1-port <port>         tcp: dinlenecek port (0: boş port)\n"
         "  --sil <yol>              tcp: başlatılacak ida_sil programı\n"
@@ -129,8 +129,10 @@ int main(int argc, char** argv)
             a.kip_verildi = true;
             if (v == "sil") {
                 a.kip = ida::sunucu::Kip::sil;
-            } else if (v == "hil") {
+                a.bariyer = false;
+            } else if (v == "hil" || v == "hil_bariyer") {
                 a.kip = ida::sunucu::Kip::hil;
+                a.bariyer = v == "hil_bariyer";
             } else {
                 std::fprintf(stderr, "ida_sim: bilinmeyen kip %s\n", v.c_str());
                 return 1;
@@ -560,6 +562,12 @@ int main(int argc, char** argv)
                          static_cast<unsigned long long>(s.zaman.sim_gecikmesi),
                          static_cast<unsigned long long>(c.son_tarih_kacirildi),
                          static_cast<unsigned long long>(s.zaman.gercek_zaman_kacirma));
+            if (c.bariyer_bekleme != 0u) {
+                std::fprintf(stderr, "ida_sim: hil: bariyer beklemesi %llu, saat kayması toplam/en büyük %.3f/%.3f ms\n",
+                             static_cast<unsigned long long>(c.bariyer_bekleme),
+                             1e-6 * static_cast<double>(s.zaman.bariyer_kayma_ns),
+                             1e-6 * static_cast<double>(s.zaman.bariyer_kayma_en_buyuk_ns));
+            }
             std::fprintf(stderr,
                          "ida_sim: hil: yanıt süresi (TF yazımı → yanıt alımı) %llu yanıt, p50/p99/en çok %.3f/%.3f/%.3f ms; "
                          "çalıştırma oturumunda karttan gelen: CRC %llu, atlanan bayt %llu, sıra boşluğu %llu "

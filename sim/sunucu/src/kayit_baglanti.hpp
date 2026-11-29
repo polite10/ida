@@ -49,7 +49,7 @@ bool kayit_girdisi_kur(const senaryo::DogrulanmisSenaryo& cozumlenmis, const sen
 // `GET /on_denetim` aynı işlevden gelir (W5-K49: iki ayrı üretici yazılmaz).
 struct OnDenetimGirdisi {
     std::string run_id;            // rapor kimliği = SHA-256(run_id)'nin ilk 16 onaltılık karakteri
-    std::string kip;               // sil | hil_1x
+    std::string kip;               // sil | hil_1x | hil_bariyer
     bool senaryo_dogrulandi = true;  // W5-a3-senaryo sol #4: yerleşik senaryoda A5 doğrulaması yapılmadı → atlandi
     bool kayit_istendi = false;    // true: `kayit_dizini`nde boş alan ölçülür
     std::filesystem::path kayit_dizini;
@@ -71,7 +71,7 @@ struct KayitBaglantiAyari {
     std::filesystem::path dizin;
     std::string run_id;       // A3-K63 metin kimliği (dosya adı)
     std::string a1_run_id;    // onluk u32 (k_->run_id())
-    std::string kip;          // sil | hil_1x
+    std::string kip;          // sil | hil_1x | hil_bariyer
     std::string tohum;        // onluk
     std::string sil_n_bg;     // SIL'de zorunlu (onluk)
     std::string depo_koku;    // protocol/komutlar.json ve protocol/ida.xml için

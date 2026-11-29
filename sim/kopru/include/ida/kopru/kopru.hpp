@@ -160,7 +160,7 @@ struct Sayaclar {
     std::uint64_t oturum_reddi = 0;
     std::uint64_t cagri_cakismasi = 0;
     std::uint64_t cagri_izi = 0;
-    std::uint64_t bariyer_bekleme = 0;           // bu dilimde bariyer kipi yok: 0
+    std::uint64_t bariyer_bekleme = 0;           // beklenen yuva sayısı (A1-K75; yalnız hil_bariyer)
     std::uint64_t son_tarih_kacirildi = 0;
     std::uint64_t sim_gecikmesi = 0;
     std::uint64_t batch_incomplete = 0;          // BATCH_INCOMPLETE bayraklı yanıt (H4)
@@ -449,6 +449,18 @@ public:
     std::optional<std::uint32_t> parti_kapat(std::int64_t t_n, std::int64_t duvar_ns, std::int64_t w_tn = -1);
     // Yuva n tamamlandı mı (A1-K73).
     bool yuva_tamam(std::uint32_t seq) const;
+    // ---- Adım bariyeri (A1-K75, K108; yalnız hil_bariyer, bekleme çağıranındır) ----
+    // a_n = adim_no sınırında uygulanacak, henüz işlenmemiş ve tam olmayan yuva. Oturum
+    // koşmuyorsa ya da beklenecek yuva yoksa std::nullopt. sinir_isle(adim_no)'dan ÖNCE sorulur.
+    std::optional<std::uint32_t> bariyer_yuvasi(std::uint64_t adim_no) const;
+    // `seq` yuvası beklenmeye başlıyor. Bekleme sürerken tamamlanan SONRAKİ yuvaların son tarihi
+    // o ana kadar geçen süre kadar kaymış sayılır: W(t) bekleme kadar kayar.
+    void bariyer_basla(std::uint32_t seq, std::int64_t duvar_ns);
+    // Bekleme bitti (yuva tamamlandı, T_bekle doldu ya da oturum bitti). Süre > 0 ise sayılır,
+    // çalıştırma zamanlama bakımından geçersiz işaretlenir (A1-K79) ve henüz tamamlanmamış
+    // sonraki yuvaların D_n'i bu süre kadar ötelenir. Dönüş: bekleme süresi (ns). Beklenen
+    // yuvanın kendi D_n'i ötelenmez: bariyerde kurtarılan yuva son tarih kaçırması sayılır.
+    std::int64_t bariyer_bitir(std::int64_t duvar_ns);
     // Partinin doğrulamadan geçmiş olağan yanıtı (son 64 parti).
     std::optional<YanitBilgisi> yanit(std::uint32_t seq) const;
     // Bütün olağan yanıtların TF yazımından alımına süreleri (duvar, ns; ölçüm).

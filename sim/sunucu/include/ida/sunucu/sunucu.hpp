@@ -68,6 +68,10 @@ struct Z1 {
 
 struct Ayar {
     Kip kip = Kip::sil;
+    // HIL adım bariyeri (`calistirma.kip = hil_bariyer`, `--kip hil_bariyer`; A1-K75). Yalnız
+    // kip == hil iken anlamlıdır: HIL kurallarının tamamı geçerli kalır; tek fark, a_n'de eksik
+    // yuvanın sim zamanı ilerlemeden en çok T_bekle beklenmesidir.
+    bool bariyer = false;
     Karsi karsi = Karsi::ic;
     std::uint16_t a1_port = 0;      // tcp: 0 → işletim sistemi seçer
     std::string sil_yolu;           // tcp: ida_sil programı (boşsa dışarıdan bağlanılması beklenir)
@@ -296,6 +300,8 @@ struct ZamanOlcumu {
     std::int64_t gec_yazim_en_cok_ns = 0;     // TF yazım başlangıcı − W(t_n)
     std::uint64_t sim_gecikmesi = 0;          // kontrol sınırı (a_n) W(a_n)'den sonra hesaplandı (A1-K108)
     std::uint64_t gercek_zaman_kacirma = 0;   // sim gecikmesi + kaçırılan parti + son tarih
+    std::int64_t bariyer_kayma_ns = 0;        // hil_bariyer: beklemelerin W(t)'yi kaydırdığı toplam (A1-K75, K108)
+    std::int64_t bariyer_kayma_en_buyuk_ns = 0;
     // Uçtan uca yanıt süresi: TF(n) yazımından yanıt(n) alımına (duvar; HIL'de anlamlı).
     std::uint64_t yanit_sayisi = 0;
     std::int64_t yanit_p50_ns = 0, yanit_p99_ns = 0, yanit_en_cok_ns = 0;

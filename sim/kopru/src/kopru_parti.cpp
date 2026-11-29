@@ -728,6 +728,48 @@ bool Kopru::yuva_tamam(std::uint32_t seq) const
     return it != ic_->yuvalar.end() && ic_->yuva_tamam(it->second);
 }
 
+std::optional<std::uint32_t> Kopru::bariyer_yuvasi(std::uint64_t adim_no) const
+{
+    if (ic_->durum != OturumDurumu::kosuyor) {
+        return std::nullopt;
+    }
+    const auto ay = ic_->adim_yuva.find(adim_no);
+    if (ay == ic_->adim_yuva.end()) {
+        return std::nullopt;
+    }
+    const auto yv = ic_->yuvalar.find(ay->second);
+    if (yv == ic_->yuvalar.end() || yv->second.islendi || ic_->yuva_tamam(yv->second)) {
+        return std::nullopt;
+    }
+    return ay->second;
+}
+
+void Kopru::bariyer_basla(std::uint32_t seq, std::int64_t duvar_ns)
+{
+    ic_->bariyer_bas = duvar_ns;
+    ic_->bariyer_seq = seq;
+}
+
+std::int64_t Kopru::bariyer_bitir(std::int64_t duvar_ns)
+{
+    Ic& i = *ic_;
+    if (i.bariyer_bas < 0) {
+        return 0;
+    }
+    const std::int64_t sure = std::max<std::int64_t>(0, duvar_ns - i.bariyer_bas);
+    i.bariyer_bas = -1;
+    if (sure > 0) {
+        ++i.say.bariyer_bekleme;
+        i.say.calistirma_gecersiz |= kGecBariyer;   // A1-K79
+        for (auto& [seq, y] : i.yuvalar) {
+            if (seq != i.bariyer_seq && !y.islendi && y.tamam_duvar < 0 && y.son_tarih >= 0) {
+                y.son_tarih += sure;                // A1-K108: W(t) bekleme kadar kaydı
+            }
+        }
+    }
+    return sure;
+}
+
 std::optional<YanitBilgisi> Kopru::yanit(std::uint32_t seq) const
 {
     const mavlink_ida_actuator_t* a = ic_->gecen_yanit.bul(seq);

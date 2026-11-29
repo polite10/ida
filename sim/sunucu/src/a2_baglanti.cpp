@@ -370,7 +370,7 @@ std::string A2Baglanti::aciklama() const { return ilk_aciklama_; }
 bool A2Baglanti::calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& ortam, const fizik::DurumAnlik& d,
                                     const std::array<bool, 2>& dolu,
                                     const std::vector<fizik::DalgaBileseni>* dalga,
-                                    std::uint64_t dalga_tohum) noexcept
+                                    std::uint64_t dalga_tohum, bool bariyer) noexcept
 {
     if (!etkin_) {
         return false;
@@ -381,7 +381,7 @@ bool A2Baglanti::calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& or
     const std::array<a2::GovdeAni, 1> anlar{a2b::govde_ani(arac_kimligi_, d)};
 
     a2::CalistirmaTanimi t;
-    t.sim_kipi = kip == Kip::hil ? a2::SimKipi::hil_1x : a2::SimKipi::sil;
+    t.sim_kipi = kip != Kip::hil ? a2::SimKipi::sil : (bariyer ? a2::SimKipi::hil_bariyer : a2::SimKipi::hil_1x);
     t.kademe_3b = tanim_.kademe;
     t.manifest_yolu = tanim_.manifest_yolu;
     t.manifest_sha256 = tanim_.manifest_sha256;

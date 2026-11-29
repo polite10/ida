@@ -587,6 +587,63 @@ private:
         }
     }
 
+    // Etkin kipin A1 ve A3 değerleri ile A3/A6 metin adı. hil_bariyer ayrı bir `Kip` değildir:
+    // HIL kurallarının tamamı geçerlidir (`a_.kip == Kip::hil`); tek fark `bariyer_bekle`dir.
+    kopru::CalistirmaKipi kopru_kipi() const
+    {
+        if (a_.kip == Kip::sil) {
+            return kopru::CalistirmaKipi::sil;
+        }
+        return a_.bariyer ? kopru::CalistirmaKipi::hil_bariyer : kopru::CalistirmaKipi::hil_1x;
+    }
+    a3::ZamanKipi a3_kipi() const
+    {
+        if (a_.kip == Kip::sil) {
+            return a3::ZamanKipi::sil;
+        }
+        return a_.bariyer ? a3::ZamanKipi::hil_bariyer : a3::ZamanKipi::hil_1x;
+    }
+    const char* kip_adi() const { return a_.kip == Kip::sil ? "sil" : (a_.bariyer ? "hil_bariyer" : "hil_1x"); }
+
+    // A1-K75, K108 (yalnız hil_bariyer): a_n = b'de uygulanacak yuva tam değilse sim zamanı
+    // ilerlemeden yalnız o yuvanın tamamlanması en çok T_bekle (duvar) beklenir. Bu sırada karttan
+    // gelenler köprüye verilir (eski numaralıyı reddetmek ve sonrakini yuvasına koymak köprünün
+    // kuralıdır) ve giden akış (IDA_KEEPALIVE) sürer. Bekleme W(t)'yi kaydırır. Kapanış sinyali ve
+    // oturum sonu beklemeyi keser. Çağrı `sinir_on`dan öncedir (yuva orada uygulanır).
+    // EMNİYET: sim zamanı ve fizik ilerlemez. Panel istekleri turun başında çekilmiştir
+    // (`a3_sinir_basi`); bekleme SIRASINDA kabul edilen istek, kısıtlayan olanlar dahil, bir sonraki
+    // sınırda uygulanır (A3-K57): kaybolmaz, ama bu sınırın yanıtı bir fizik adımı yürürlükte
+    // kalabilir. Burada ikinci bir çekiş bilerek yapılmaz: henüz çekilmemiş bir `sifirla`nın
+    // ardından gelen kısıtlayanı eski dünyaya uygulamamak için sıra (W5-K64, K65) korunur (AB-265).
+    // Senaryonun kendi emniyet atamaları `sinir_on` içindedir ve bu sınırda uygulanır.
+    void bariyer_bekle(std::uint64_t b)
+    {
+        const std::optional<std::uint32_t> seq = k_->bariyer_yuvasi(b);
+        if (!seq) {
+            return;
+        }
+        const std::int64_t bas = gercek();
+        const std::int64_t son = bas + k_->ayar().t_bekle_ns;
+        k_->bariyer_basla(*seq, bas);
+        while (!k_->yuva_tamam(*seq) && k_->durum() == kopru::OturumDurumu::kosuyor && !sinyal_kesti()) {
+            const std::int64_t simdi = gercek();
+            if (simdi >= son) {
+                break;
+            }
+            k_->zamanla(simdi);
+            yaz();
+            pompa(0);
+            const std::int64_t kalan = son - gercek();
+            if (!k_->yuva_tamam(*seq) && kalan > 150'000) {
+                sure_uyu(std::min<std::int64_t>(kalan - 150'000, 100'000));
+            }
+        }
+        const std::int64_t sure = k_->bariyer_bitir(gercek());
+        w0_ += sure;   // W(t) bekleme kadar kayar; sonraki sınırlar ve partiler yeni saate göredir
+        s_.zaman.bariyer_kayma_ns += sure;
+        s_.zaman.bariyer_kayma_en_buyuk_ns = std::max(s_.zaman.bariyer_kayma_en_buyuk_ns, sure);
+    }
+
     // Bekleme sonucu: tamam; oturum bitti (çağıran yeniden kurar, özyineleme yok); hata (s_.hata).
     enum class Bekleme { tamam, oturum_bitti, hata };
     bool baglanti_kabul(std::int64_t son_mutlak = std::numeric_limits<std::int64_t>::max());
@@ -1333,7 +1390,7 @@ Calistirici::Bekleme Calistirici::hazirlik(std::int64_t son_mutlak)
     k_->oturum_kapat(kCloseRunEnd, duvar());
     yaz();
     pompa(0);
-    k_->kip_ayarla(a_.kip == Kip::sil ? kopru::CalistirmaKipi::sil : kopru::CalistirmaKipi::hil_1x);
+    k_->kip_ayarla(kopru_kipi());
     return Bekleme::tamam;
 }
 
@@ -1526,7 +1583,7 @@ bool Calistirici::dosya_plani()
         return false;
     };
     // Okuma kararı (W4-sim-senaryo): kip, süre ve tohum davranış özetine girer; dosyadandır.
-    if (a_.kip_verildi && a_.kip != plan_.kip) {
+    if (a_.kip_verildi && (a_.kip != plan_.kip || a_.bariyer != plan_.bariyer)) {
         return kullanim("--kip dosyanın calistirma.kip değeriyle çelişiyor");
     }
     if (a_.tohum_verildi) {
@@ -1536,6 +1593,7 @@ bool Calistirici::dosya_plani()
         return kullanim("--sure senaryo dosyasıyla verilemez (calistirma.sure_ns)");
     }
     a_.kip = plan_.kip;
+    a_.bariyer = plan_.bariyer;
     a_.tohum = plan_.tohum;
     a_.sure_s = static_cast<double>(plan_.sure_ns) * 1e-9;
     if (!a_.karsi_verildi) {
@@ -2781,7 +2839,7 @@ void Calistirici::a3_anlik_guncelle()
     }
     AnlikPod& p = a3p_;
     p.durum = static_cast<std::uint8_t>(a3d_.durum);
-    p.kip = static_cast<std::uint8_t>(a_.kip == Kip::hil ? a3::ZamanKipi::hil_1x : a3::ZamanKipi::sil);
+    p.kip = static_cast<std::uint8_t>(a3_kipi());
     p.run_var = a3d_.run_var;
     // `sifirla`/`senaryo/yukle` kabul edildi: dünya yeniden kurulacak; görüntü, yeni bir dünyanın `yuklendi`
     // görüntüsüdür (sim zamanı, sayaçlar, geçerlilik ve emniyet durumu başlangıç değerinde). Bayat değer
@@ -2913,7 +2971,7 @@ bool Calistirici::a3_baslat()
     // (port, erişim jetonu, olay sırası, komut numaraları ve bağlı istemciler dünyalar arasında sürer).
     const bool ilk_dunya = !kalici_->sunucu;
     if (ilk_dunya) {
-        kalici_->alici = std::make_unique<A3Alici>(a_.kip == Kip::hil);
+        kalici_->alici = std::make_unique<A3Alici>(a_.kip == Kip::hil, a_.bariyer);
         a3::SunucuAyari sa;
         sa.port = a_.a3_port;
         sa.statik_kok = a_.a3_kok;
@@ -2933,7 +2991,7 @@ bool Calistirici::a3_baslat()
             return false;
         }
     } else {
-        kalici_->alici->kip_ayarla(a_.kip == Kip::hil);
+        kalici_->alici->kip_ayarla(a_.kip == Kip::hil, a_.bariyer);
     }
     a3al_ = kalici_->alici.get();
     // Yalnız sınama (W5-K64): çekişin evreleri arasındaki kanca (her dünya kendi Ayar'ınınkini kurar; yoksa kaldırır).
@@ -3964,7 +4022,7 @@ void Calistirici::a3_durum_yayinla(std::int64_t t)
     // `calistirma/durum` A3 durum makinesinin (a3d_) yetkili durumudur: A3 kapalıyken üretilmez.
     a3::yuk_calistirma_durum c;
     c.durum = static_cast<std::uint8_t>(a3d_.durum);
-    c.kip = static_cast<std::uint8_t>(a_.kip == Kip::hil ? a3::ZamanKipi::hil_1x : a3::ZamanKipi::sil);
+    c.kip = static_cast<std::uint8_t>(a3_kipi());
     c.run_id = a3d_.run_var ? std::string_view(a3_run_id_) : std::string_view();
     c.adim_no = a3_b_;
     c.hedef_carpan = a_.kip == Kip::hil ? 1.0F : static_cast<float>(hiz_);
@@ -4004,6 +4062,8 @@ void Calistirici::a3_durum_yayinla(std::int64_t t)
     g.parti_kacirildi = s.parti_kacirildi;
     g.parti_kacirildi_birlesik = s.parti_kacirildi_birlesik;
     g.bariyer_bekleme = s.bariyer_bekleme;
+    g.gercek_zaman_kaymasi_ns = s_.zaman.bariyer_kayma_ns;
+    g.gercek_zaman_kaymasi_en_buyuk_ns = s_.zaman.bariyer_kayma_en_buyuk_ns;
     g.tf_gec_yazim_ns = std::max<std::int64_t>(static_cast<std::int64_t>(s.tf_gec_yazim_ns_en_buyuk), s_.zaman.gec_yazim_en_cok_ns);
     g.yanit_ret_yinelenen = s.yanit_ret_yinelenen;
     g.yanit_ret_gec = s.yanit_ret_gec;
@@ -4580,7 +4640,7 @@ OnDenetimGirdisi Calistirici::on_denetim_girdisi_kur(bool a1_kaldi, std::string_
 {
     OnDenetimGirdisi g;
     g.run_id = !kayit_run_id_.empty() ? kayit_run_id_ : a3_run_id_;
-    g.kip = a_.kip == Kip::hil ? "hil_1x" : "sil";
+    g.kip = kip_adi();
     g.senaryo_dogrulandi = plan_.dosyadan;   // W5-a3-senaryo sol #4: yerleşik senaryoda A5 doğrulaması yapılmadı
     g.kayit_istendi = a_.kayit_acik;
     if (a_.kayit_acik) {
@@ -4724,6 +4784,9 @@ bool Calistirici::sinir_turu(std::uint64_t b, bool duran)
         if (b % kopru::kPeriyotAdim == 0 && gercek() > w0_ + t_b) {
             ++s_.zaman.sim_gecikmesi;
             k_->sim_gecikmesi_bildir();   // A1-K108, K79 ortak yol (sol #6)
+        }
+        if (a_.bariyer) {
+            bariyer_bekle(b);   // A1-K75: sinir_on(b) yuvayı uygulamadan önce
         }
     }
     if (duran) {
@@ -5021,7 +5084,7 @@ bool Calistirici::kayit_baslat(const OnDenetimRaporu* hazir_rapor)
                     ? kayit_run_id_
                     : (!a_.kayit_run_id.empty() ? a_.kayit_run_id : (!a3_run_id_.empty() ? a3_run_id_ : a3b::run_id_uret()));
     ba.a1_run_id = std::to_string(k_->run_id());
-    ba.kip = a_.kip == Kip::sil ? "sil" : "hil_1x";
+    ba.kip = kip_adi();
     ba.tohum = std::to_string(a_.tohum);
     ba.sil_n_bg = std::to_string(kopru::KarsiAyari{}.n_bg);   // sim `n_bg`'yi geçersiz kılmaz (koşucu varsayılanı)
     ba.depo_koku = a_.depo_koku;
@@ -5312,7 +5375,7 @@ Sonuc Calistirici::kos_ic()
 
     // ---- Köprü ----
     kopru::KopruAyari ka;
-    ka.kip = a_.kip == Kip::sil ? kopru::CalistirmaKipi::sil : kopru::CalistirmaKipi::hil_1x;
+    ka.kip = kopru_kipi();
     ka.ana_tohum = a_.tohum;
     ka.esc_alt_us = static_cast<std::uint16_t>(arac_.esc.pwm_min_us);
     ka.esc_notr_us = static_cast<std::uint16_t>(arac_.esc.pwm_notr_us);
@@ -5638,7 +5701,7 @@ Sonuc Calistirici::kos_ic()
         // adımından önce. Tanım sınır 0'ın durumunu taşır; ilk `adim_siniri` sınır 1'dedir. Dünya
         // A2 bağlantısını beklemez (A2-K47): çağrı engellemez.
         (void)a2_->calistirma_basladi(a_.kip, ortam, dn_.durum(), plan_.dolu, &dn_.dalga_bilesenleri(),
-                                      dn_.dalga_tohumu());
+                                      dn_.dalga_tohumu(), a_.bariyer);
     }
     // W4-bagla-sonar: sınır 0'ın sonar adımı (sonrakiler bir önceki fizik adımından hemen sonra).
     const bool sonar_bas = !sonar_ || sonar_onceden(0);

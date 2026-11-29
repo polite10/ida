@@ -252,6 +252,8 @@ struct Kopru::Ic {
     // ---- Yuvalar ve sürekli çıktılar ----
     std::map<std::uint32_t, Yuva> yuvalar;
     std::map<std::uint64_t, std::uint32_t> adim_yuva;  // a_n adımı -> seq
+    std::int64_t bariyer_bas = -1;                     // >= 0: bariyerde bekleniyor (duvar; A1-K75)
+    std::uint32_t bariyer_seq = 0;                     // beklenen yuva
     SiraliHarita<mavlink_ida_actuator_t> gecen_yanit{64};   // kabul edilen yanıtlar (A1-K118)
     SiraliHarita<std::int64_t> yanit_sure{64};              // TF yazımından yanıt alımına
     std::vector<std::int64_t> yanit_sureleri;           // çalıştırma boyunca (ölçüm)
