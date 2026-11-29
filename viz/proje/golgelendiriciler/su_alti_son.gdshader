@@ -26,13 +26,21 @@ void fragment() {
 	vec3 dunya = (INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).xyz;
 	// Geri saçılan ışık da derinlikle azalır (kameranın derinliğindeki aşağı inen ışık).
 	vec3 bs = b_sonsuz * isik_olcegi * exp(-beta_d * kamera_derinligi * 0.6);
-	vec3 sonuc;
-	if (zd <= 1e-7) {
-		sonuc = bs;
-	} else {
-		float z = length(vp.xyz);
-		float d_nesne = clamp(-dunya.y, 0.0, 500.0);
-		sonuc = c * exp(-beta_d * (z + d_nesne)) + bs * (1.0 - exp(-beta_b * z));
+	// Yakın kırpma düzlemi yüzeyi keserken bazı ışınlar havadaki gövdeye veya
+	// doğrudan göğe değer. Sadece su içindeki yol için soğurma ve saçılım uygula.
+	// Geometri için yakın kırpma koşulu aranır; böylece dalga tepeleri (y > 0) yanlışlıkla kesilmez.
+	vec3 yon = normalize(mat3(INV_VIEW_MATRIX) * vp.xyz);
+	float yol = length(vp.xyz);
+	float yuzey_y = INV_VIEW_MATRIX[3].y + kamera_derinligi;
+	float yuzeye_yol = kamera_derinligi / max(yon.y, 0.00001);
+	vec4 yakin = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, 1.0, 1.0);
+	yakin.xyz /= yakin.w;
+	float yakin_yol = length(yakin.xyz);
+	bool havaya_cikar = yon.y > 0.0 && (zd <= 1e-7 || (dunya.y > yuzey_y && yuzeye_yol <= yakin_yol * 1.5));
+	if (havaya_cikar) {
+		yol = min(yol, yuzeye_yol);
 	}
-	ALBEDO = sonuc;
+	float d_nesne = (zd <= 1e-7) ? 0.0 : clamp(-dunya.y, 0.0, 500.0);
+	vec3 sonuc = c * exp(-beta_d * (yol + d_nesne)) + bs * (1.0 - exp(-beta_b * yol));
+	ALBEDO = (zd <= 1e-7 && !havaya_cikar) ? bs : sonuc;
 }

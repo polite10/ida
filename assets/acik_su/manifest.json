@@ -122,8 +122,8 @@
       "kimlik": "ida0",
       "tur": "arac",
       "dosya": "ida0.glb",
-      "sha256": "1d6f190e29773e17d2526bb7d2cbbb1f7968e03424ffa0d630e52d4d70f1ce6b",
-      "bayt": 571384,
+      "sha256": "db31548c99b8141f150e88e7192380bef9692734defa4d99da361d718592177f",
+      "bayt": 612176,
       "referans": {
         "dugum": 0,
         "ad": "REF"
@@ -375,8 +375,8 @@
       "kimlik": "hedef_samandira",
       "tur": "hedef",
       "dosya": "hedef_samandira.glb",
-      "sha256": "79e98203793657f4643fcc2797387b5d3e090c4474f7eb366326f8f143715d34",
-      "bayt": 110992,
+      "sha256": "cd762ae92c917b0cbdc1077d9c767a7cbc9c4287582c6d7769400a8fd4606214",
+      "bayt": 110964,
       "referans": {
         "dugum": 0,
         "ad": "REF"
@@ -434,8 +434,8 @@
       "kimlik": "deniz_tabani",
       "tur": "statik",
       "dosya": "deniz_tabani.glb",
-      "sha256": "38f379d4e62d6870ace70e70ae24d1be1709319cd0ee7a71a27d098da797e257",
-      "bayt": 805876,
+      "sha256": "6fe1451447ad5a1dda28b25f5ce654ab009929d3c2846391da7e8adef244a9b8",
+      "bayt": 925680,
       "referans": {
         "dugum": 0,
         "ad": "REF"
@@ -444,7 +444,7 @@
         "en_kucuk": [
           -80.0,
           -80.0,
-          -1.217253
+          -1.216753
         ],
         "en_buyuk": [
           80.0,
@@ -484,7 +484,8 @@
           "ad": "COL_taban",
           "ayristirma": "yok"
         }
-      ]
+      ],
+      "taban_derinligi_m": 0.0005
     },
     {
       "kimlik": "torpido_ida0",

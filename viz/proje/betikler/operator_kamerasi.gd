@@ -4,15 +4,17 @@ extends Camera3D
 ##   takip:     sol fare sürükle → aracın çevresinde dön, tekerlek → uzaklık
 ##   serbest:   sağ fare sürükle → bakış, W/A/S/D ileri/yan, Q/E aşağı/yukarı, Shift hızlı
 
+signal konum_guncellendi
+
 enum Kip { TAKIP, SERBEST }
 
 var kip := Kip.TAKIP
 var hedef := Vector3.ZERO           # takip edilen gövdenin Godot konumu
 var hedef_sapma := 0.0              # takip edilen gövdenin baş açısı (Godot, rad)
 var hedef_var := false
-var yorunge_sapma := deg_to_rad(-35.0)   # aracın arkasına göre
-var yorunge_egim := deg_to_rad(16.0)     # yatayın üstü +
-var mesafe := 1.9
+var yorunge_sapma := deg_to_rad(-130.0)   # aracın arkasına göre
+var yorunge_egim := deg_to_rad(17.0)     # yatayın üstü +
+var mesafe := 1.08
 var _yumusak_hedef := Vector3.ZERO
 var _yumusak_sapma := 0.0
 var _ilk := true
@@ -78,6 +80,7 @@ func _process(delta: float) -> void:
 		_takip(delta)
 	else:
 		_serbest(delta)
+	konum_guncellendi.emit()
 
 
 func _takip(delta: float) -> void:

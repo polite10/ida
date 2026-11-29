@@ -18,7 +18,9 @@ void fragment() {
 		yol = length(vp.xyz - VERTEX);
 		nesne_derinligi = max(0.0, -(INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).y);
 	}
-	float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
+	float f1 = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	float f2 = f1 * f1;
+	float F = 0.02 + 0.98 * f2 * f2 * f1;
 	float ortu = 1.0 - exp(-sonum * (yol + nesne_derinligi));
 	ALBEDO = su_rengi;
 	ROUGHNESS = 0.06;

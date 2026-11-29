@@ -541,6 +541,9 @@ func _varlik_yukle(dizin: String, g: Dictionary, baytlar: PackedByteArray, m: Di
 			elif r[3] == "tup_2_dolu":
 				sonuc["kosul2"].append(yollar[r[0]])
 		elif r[2] in ["yuzerlik", "carpisma", "akustik", "isabet_bolgeleri"]:
+			# Bu kümede dikdörtgen COL_taban havuzun iç duvarlarına kadar uzanır.
+			if g["kimlik"] == "havuz_ornek" and r[2] == "carpisma" and r[1] == "COL_taban":
+				sonuc["havuz_tabani"] = yollar[r[0]]
 			# A7-K54: yalnız hata ayıklama katmanında; varsayılan gizli.
 			if n is VisualInstance3D:
 				(n as VisualInstance3D).layers = GOSTERGE_KATMANI
@@ -594,11 +597,11 @@ static func _karo_dokusu_al() -> ImageTexture:
 			var fy := y % k
 			var derz := mini(mini(fx, k - 1 - fx), mini(fy, k - 1 - fy))
 			if derz < 1:
-				ton = 0.48
+				ton = 0.74
 			elif derz < 2:
-				ton = minf(ton, 0.72)
-			if x < 3 or y < 3 or x >= n - 3 or y >= n - 3:
-				ton = minf(ton, 0.34)   # 2 m'lik ana derz
+				ton = minf(ton, 0.84)
+			if x < 2 or y < 2 or x >= n - 2 or y >= n - 2:
+				ton = minf(ton, 0.63)   # 2 m'lik ana derz
 			img.set_pixel(x, y, Color(ton * 0.97, ton, ton * 1.02))
 	img.generate_mipmaps()
 	_karo_dokusu = ImageTexture.create_from_image(img)
@@ -636,13 +639,14 @@ func ornek(varlik: int) -> Dictionary:
 	sarmalayici.transform = Transform3D(GLTF_GODOT, -(GLTF_GODOT * (v["t_ref"] as Vector3)))
 	var model: Node3D = (v["sablon"] as Node3D).duplicate()
 	sarmalayici.add_child(model)
+	var taban: MeshInstance3D = model.get_node(v["havuz_tabani"]) as MeshInstance3D if v.has("havuz_tabani") else null
 	var k1 := []
 	var k2 := []
 	for p in v["kosul1"]:
 		k1.append(model.get_node(p))
 	for p in v["kosul2"]:
 		k2.append(model.get_node(p))
-	return {"model": sarmalayici, "kosullu": {1: k1, 2: k2}}
+	return {"model": sarmalayici, "havuz_tabani": taban, "kosullu": {1: k1, 2: k2}}
 
 
 ## A7-K30: A2 malzeme_optik'in etkin değerleri (maskeli alanlar) glTF malzemelerine uygulanır;
@@ -664,8 +668,8 @@ func malzeme_uygula(girdiler: Array) -> String:
 		for h in _malzeme_hedefleri.get(int(gd["malzeme_indeksi"]), []):
 			var sm: StandardMaterial3D = h[0]
 			if maske & 1:
-				var c: Array = gd["taban_rengi"]
-				sm.albedo_color = Color(c[0], c[1], c[2], c[3]).linear_to_srgb()  # glTF içe aktarımıyla aynı
+				var c = gd["taban_rengi"]  # Array (test) ya da PackedFloat64Array (eklenti)
+				sm.albedo_color = Color(float(c[0]), float(c[1]), float(c[2]), float(c[3])).linear_to_srgb()  # glTF içe aktarımıyla aynı
 			if maske & 2:
 				sm.metallic = float(gd["metaliklik"])
 			if maske & 4:
