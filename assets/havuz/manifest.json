@@ -107,8 +107,8 @@
       "kimlik": "ida0",
       "tur": "arac",
       "dosya": "ida0.glb",
-      "sha256": "db31548c99b8141f150e88e7192380bef9692734defa4d99da361d718592177f",
-      "bayt": 612176,
+      "sha256": "46109d4f0c0ac451aad411d610b5921d6b7bcd51b1255d1f548f31b193f7d2d9",
+      "bayt": 1064968,
       "referans": {
         "dugum": 0,
         "ad": "REF"
@@ -208,6 +208,30 @@
         },
         {
           "gltf_malzeme": 20,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 21,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 22,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 23,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 24,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 25,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 26,
           "malzeme": "govde_plastik"
         }
       ],

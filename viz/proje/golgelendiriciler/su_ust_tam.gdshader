@@ -1,12 +1,17 @@
-// Su yüzeyi, üstten (tam kademe): dalga geometrisi, ayrıntı normalleri (yalnız gölgelemede),
-// kırılan arka plan ve su içi yolda renk soğurması + geri saçılım (07 §2.5'teki
-// fenomenolojik model: I = J·e^{−β_d·z} + B∞·(1 − e^{−β_b·z})). Yansıma Godot'nun gökyüzü
-// yansımasıyla (Fresnel) gelir.
+// Su yüzeyi, üstten (tam kademe): dalga geometrisi (A2 dalga kümesi; küme boşsa düz), ince pürüz normalleri
+// (yalnız gölgelemede), kırılan arka plan ve su içi yolda renk soğurması + geri saçılım (07 §2.5'teki
+// fenomenolojik model: I = J·e^{−β_d·z} + B∞·(1 − e^{−β_b·z}); değerler A2 `ortam` iletisinden).
+// Yansıma: Fresnel ile ortak gök modeli (bulutlar dahil) ve güneş parıltısı. Işıklandırma burada
+// hesaplanır (unshaded): uzaktaki su ufuk pusuna karışır, ufukta sert çizgi kalmaz.
+// Su çizgisi: yüzeyin bir cisme değdiği yerde (arkadaki geometri yüzeye çok yakınsa) ince, açık renkli
+// bir temas çizgisi çizilir; kırılma sapması su içindeki yolla büyür (temas çizgisinde sıfır).
 shader_type spatial;
-render_mode blend_mix, cull_back, depth_draw_opaque, specular_schlick_ggx;
+render_mode unshaded, blend_mix, cull_back, depth_draw_opaque, fog_disabled, shadows_disabled;
 
 #include "res://golgelendiriciler/dalga.gdshaderinc"
 #include "res://golgelendiriciler/su_ayrinti.gdshaderinc"
+#include "res://golgelendiriciler/gok_ortak.gdshaderinc"
+#include "res://golgelendiriciler/su_isik.gdshaderinc"
 
 uniform sampler2D ekran : hint_screen_texture, filter_linear_mipmap;
 uniform sampler2D derinlik_dokusu : hint_depth_texture, filter_nearest;
@@ -14,7 +19,7 @@ uniform vec3 beta_d = vec3(0.42, 0.085, 0.07);
 uniform vec3 beta_b = vec3(0.30, 0.08, 0.065);
 uniform vec3 b_sonsuz = vec3(0.008, 0.10, 0.16);
 uniform float isik_olcegi = 1.0;
-uniform float kirilma = 0.022;
+uniform float kirilma = 0.055;
 
 varying vec3 d_konum;
 varying vec3 d_normal;
@@ -30,44 +35,59 @@ void vertex() {
 
 void fragment() {
 	vec3 kam = INV_VIEW_MATRIX[3].xyz;
-	float uzaklik = length(d_konum - kam);
-	vec2 dd = ayrinti_egimi(d_konum.xz, uzaklik);
+	vec3 V = kam - d_konum;
+	float uzaklik = length(V);
+	V /= max(uzaklik, 1e-5);
+	vec3 eg = ayrinti_egimi(d_konum.xz, uzaklik, 4);
 	// Yalnız gölgeleme: uzakta (seyrek ağda örtüşmeden gelen titremeyi azaltmak için) normal
 	// yukarıya doğru yumuşatılır; geometri (yükseklik) değişmez (A2 §3.4; sol #11).
 	vec3 nd = normalize(mix(d_normal, vec3(0.0, 1.0, 0.0), smoothstep(40.0, 400.0, uzaklik) * 0.8));
-	vec3 n = normalize(vec3(nd.x + dd.x, nd.y, nd.z + dd.y));
-	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	vec3 n = normalize(vec3(nd.x + eg.x, nd.y, nd.z + eg.y));
+
+	// Önce sapmasız örnek: su içindeki yol (kırılma sapmasını ve temas çizgisini ölçekler).
+	float zd0 = texture(derinlik_dokusu, SCREEN_UV).r;
+	vec4 vp0 = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, zd0, 1.0);
+	vp0.xyz /= vp0.w;
+	float yol0 = zd0 <= 1e-7 ? 1e4 : max(0.0, length(vp0.xyz - VERTEX));
 
 	// Kırılma: arka plandaki noktayı derinlik dokusundan bul; önde kalan nesneyi örnekleme.
 	vec3 sapma = mat3(VIEW_MATRIX) * (n - vec3(0.0, 1.0, 0.0));
 	vec2 kenar = min(SCREEN_UV, 1.0 - SCREEN_UV);
 	float pay = smoothstep(0.0, 0.035, min(kenar.x, kenar.y));
-	vec2 suv = clamp(SCREEN_UV + sapma.xy * vec2(-1.0, 1.0) * kirilma * pay
-			/ (1.0 + uzaklik * 0.12), vec2(0.0), vec2(1.0));
+	vec2 suv = clamp(SCREEN_UV + sapma.xy * vec2(-1.0, 1.0) * kirilma * pay * smoothstep(0.0, 0.45, yol0)
+			/ (1.0 + uzaklik * 0.10), vec2(0.0), vec2(1.0));
 	float zd = texture(derinlik_dokusu, suv).r;
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(suv * 2.0 - 1.0, zd, 1.0);
 	vp.xyz /= vp.w;
 	if (vp.z > VERTEX.z || (INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).y > d_konum.y) {
 		suv = SCREEN_UV;
-		zd = texture(derinlik_dokusu, suv).r;
-		vp = INV_PROJECTION_MATRIX * vec4(suv * 2.0 - 1.0, zd, 1.0);
-		vp.xyz /= vp.w;
+		zd = zd0;
+		vp = vp0;
 	}
 	vec3 arka = texture(ekran, suv).rgb;
+	// Kenar yumuşatmalı karede renk ile derinlik bir pikselde ayrı cisimlere ait olabilir (cisim kenarında
+	// parlak hale). Soğurma yolu için komşuların en uzağı alınır: kenar hafif koyu kalır, parlamaz.
+	vec2 px = 1.0 / VIEWPORT_SIZE;
+	for (int k = 0; k < 4; k++) {
+		vec2 o = vec2(k < 2 ? -1.0 : 1.0, (k == 0 || k == 2) ? -1.0 : 1.0) * px;
+		float zk = texture(derinlik_dokusu, suv + o).r;
+		if (zk < zd) {   // ters Z: küçük değer daha uzak
+			zd = zk;
+		}
+	}
+	vp = INV_PROJECTION_MATRIX * vec4(suv * 2.0 - 1.0, zd, 1.0);
+	vp.xyz /= vp.w;
 	float yol = zd <= 1e-7 ? 1e4 : length(vp.xyz - VERTEX);
 	vec3 arka_dunya = (INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).xyz;
 	float nesne_derinligi = zd <= 1e-7 ? 0.0 : max(0.0, -arka_dunya.y);
 	// Nesneye inen güneş ışığı (nesne derinliği) ve göze gelen yol boyunca soğurma.
 	vec3 gecen = arka * exp(-beta_d * (yol + nesne_derinligi));
 	vec3 sacilan = b_sonsuz * isik_olcegi * (1.0 - exp(-beta_b * yol));
-	vec3 V = normalize(kam - d_konum);
-	float f1 = 1.0 - clamp(dot(n, V), 0.0, 1.0);
-	float f2 = f1 * f1;
-	float F = 0.02 + 0.98 * f2 * f2 * f1;
-	ALBEDO = vec3(0.0);
-	EMISSION = (gecen + sacilan) * (1.0 - F);
-	METALLIC = 0.0;
-	SPECULAR = 0.35;
-	ROUGHNESS = 0.035 + min(0.12, uzaklik * 0.0006);
+
+	float nv = max(dot(n, V), 0.0);
+	float F = su_fresnel(nv, eg.z);
+	vec3 renk = (gecen + sacilan) * (1.0 - F) + su_yansimasi(n, V, eg.z, 0.5) * F + su_pariltisi(n, V, eg.z);
+	renk = su_cizgisi(renk, yol0, uzaklik);
+	ALBEDO = su_pusu(renk, uzaklik, V);
 	ALPHA = 1.0;
 }

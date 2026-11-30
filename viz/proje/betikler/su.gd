@@ -4,9 +4,11 @@ extends Node3D
 ## Tam: kameranın çevresinde yoğun, dışa doğru seyrekleşen ızgara (yakın halkada 0,12 m;
 ## 07 §2.7: Δx ≤ λ_min/16, en kısa dalga 1,6 m), dalga geometrisi gölgelendiricide.
 ## Sade: tek düz düzlem (A2 §6), üstten bakışta tek derinlik örneği, alttan bakışta Godot sisi.
+## Gök, güneş, zaman ve gürültü dokuları `gorsel_ortak.gd` üzerinden gelir (W5-viz-deniz).
 ## Ağ, ince aralığın katlarıyla kamerayı izler; böylece yakın köşeler dünyada aynı noktalara
 ## düşer (yüzey "yüzmez").
 
+const Ortak := preload("res://betikler/gorsel_ortak.gd")
 const INCE := 0.12          # yakın ağ aralığı (m)
 const INCE_YARICAP := 80    # ince halkanın adım sayısı (≈ 9,6 m)
 const ADIM_SAYISI := 180    # merkezden kenara adım
@@ -20,7 +22,6 @@ var kademe := 0
 var _deniz_agi: Mesh
 var _havuz_agi: PlaneMesh
 var _havuz_taban_y := -INF
-var _baslangic_ms := 0
 
 
 func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
@@ -45,20 +46,19 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 		ust_malzeme = ShaderMaterial.new()
 		ust_malzeme.shader = load("res://golgelendiriciler/su_ust_tam.gdshader")
 	else:
+		# Sade: tek düz düzlem (A2 §6). Kenarı ufuk pusunun içinde kalır.
 		var p := PlaneMesh.new()
-		p.size = Vector2(8000.0, 8000.0)
+		p.size = Vector2(12000.0, 12000.0)
 		ag = p
 		ust_malzeme = ShaderMaterial.new()
 		ust_malzeme.shader = load("res://golgelendiriciler/su_ust_sade.gdshader")
 	alt_malzeme = ShaderMaterial.new()
 	alt_malzeme.shader = load("res://golgelendiriciler/su_alt.gdshader")
-	if kademe == 2:
-		var d1 := _ayrinti_dokusu(7, 0.9)
-		var d2 := _ayrinti_dokusu(13, 0.6)
-		for yuz in [ust_malzeme, alt_malzeme]:
-			yuz.set_shader_parameter("ayrinti_1", d1)
-			yuz.set_shader_parameter("ayrinti_2", d2)
-		alt_malzeme.set_shader_parameter("ayrinti_acik", true)
+	alt_malzeme.set_shader_parameter("tam_ayrinti", kademe == 2)
+	# Ortak dokular ve değerler (gök, güneş, zaman) bu kayıtla gelir; yeni kademede yeniden kurulur.
+	Ortak.ayikla()
+	Ortak.kaydet(ust_malzeme)
+	Ortak.kaydet(alt_malzeme)
 	_deniz_agi = ag
 	ust.mesh = ag
 	alt.mesh = ag
@@ -73,10 +73,9 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 	a2.su_malzemesi_ekle(alt_malzeme)
 	if kademe == 2:
 		a2.su_malzemesi_ekle(ust_malzeme)
-	_baslangic_ms = Time.get_ticks_msec()
 
 
-func optik(o: Dictionary, isik_olcegi: float, gok_ufuk: Color, gok_tepe: Color, gunes_g: Vector3) -> void:
+func optik(o: Dictionary, isik_olcegi: float) -> void:
 	if ust_malzeme == null:
 		return
 	var bd := _v3(o.get("beta_d", [0.4, 0.08, 0.07]))
@@ -90,13 +89,8 @@ func optik(o: Dictionary, isik_olcegi: float, gok_ufuk: Color, gok_tepe: Color, 
 	else:
 		ust_malzeme.set_shader_parameter("su_rengi", bs * isik_olcegi)
 		ust_malzeme.set_shader_parameter("sonum", (bd.x + bd.y + bd.z) / 3.0)
-	var gu := gok_ufuk.srgb_to_linear()
-	var gt := gok_tepe.srgb_to_linear()
-	alt_malzeme.set_shader_parameter("gok_ufuk", Vector3(gu.r, gu.g, gu.b))
-	alt_malzeme.set_shader_parameter("gok_tepe", Vector3(gt.r, gt.g, gt.b))
-	alt_malzeme.set_shader_parameter("gunes_yonu", gunes_g)
-	alt_malzeme.set_shader_parameter("yansima_rengi", bs * isik_olcegi * 0.5)
-	alt_malzeme.set_shader_parameter("parlaklik", isik_olcegi)
+		ust_malzeme.set_shader_parameter("sacilim", (bb.x + bb.y + bb.z) / 3.0)
+	alt_malzeme.set_shader_parameter("yansima_rengi", bs * isik_olcegi * 0.55)
 
 
 ## Havuz düzlemini A7 örneğinin tabanından türet; uzunluk, genişlik ve yönelim modele aittir.
@@ -143,9 +137,6 @@ func kamerayi_izle(kamera: Vector3, su_altinda: bool) -> void:
 		alt.position = ust.position
 	ust.visible = not su_altinda
 	alt.visible = su_altinda
-	if kademe == 2:
-		var yuz := alt_malzeme if su_altinda else ust_malzeme
-		yuz.set_shader_parameter("zaman", float(Time.get_ticks_msec() - _baslangic_ms) * 0.001)
 
 
 static func _v3(a) -> Vector3:
@@ -215,20 +206,3 @@ func _izgara() -> ArrayMesh:
 	var ag := ArrayMesh.new()
 	ag.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, diziler)
 	return ag
-
-
-func _ayrinti_dokusu(tohum: int, frekans_olcegi: float) -> NoiseTexture2D:
-	var g := FastNoiseLite.new()
-	g.seed = tohum
-	g.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	g.frequency = 0.018 * frekans_olcegi
-	g.fractal_octaves = 4
-	var d := NoiseTexture2D.new()
-	d.width = 512
-	d.height = 512
-	d.seamless = true
-	d.as_normal_map = true
-	d.bump_strength = 6.0
-	d.generate_mipmaps = true
-	d.noise = g
-	return d

@@ -11,15 +11,21 @@ extends Node
 ##   --a2-port <n>, --a2-operator-gecikme-us <n>   A2-K93 (eklenti okur)
 ##   --sahte                     pencerede "SAHTE VERİ" etiketi (sahte A2 kaynağıyla çalışırken)
 ##   --ekran-goruntusu=<dizin>   senaryonun belirli anlarında ekran görüntüsü kaydet
-##   --ekran-plani=<t:ad:sapma:egim:uzak;...>  ekran görüntüsü anları (sim zamanı s, ad, yörünge sapma°,
-##                               eğim°, uzaklık m); verilmezse sahte senaryonun çizelgesi. t'ye göre sıralanır, bozuk öğe
+##   --ekran-plani=<t:ad:sapma:egim:uzak[:dx:dy:dz];...>  ekran görüntüsü anları (sim zamanı s, ad, yörünge sapma°,
+##                               eğim°, uzaklık m; isteğe bağlı dx:dy:dz bakış noktasının araçtan kayması, Godot
+##                               dünyası m; uzaklık ≤ 0 ise kamera değiştirilmez); verilmezse sahte senaryonun çizelgesi. t'ye göre sıralanır, bozuk öğe
 ##                               atlanır ve uyarı yazılır; en büyük t'den 1 s sonra çıkılır (--ekran-goruntusu yoksa görüntü alınmaz).
 ##   --olcum=<dosya.json>        kare süresi ölçümünü yaz ve senaryo bitince çık
 ##   --max-fps=<n>               kare sınırı (0 = sınırsız; ölçümde 120 fps sınırı kare süresini maskeler)
 
-const GOK_UFUK := Color(0.62, 0.74, 0.86)
-const GOK_TEPE := Color(0.18, 0.38, 0.72)
+# Gök renkleri (doğrusal RGB; görsel seçim, sim verisi değil): ufukta açık pus, tepede koyu mavi.
+const GOK_UFUK := Vector3(0.40, 0.57, 0.78)
+const GOK_TEPE := Vector3(0.045, 0.16, 0.48)
+const GUNES_RENGI := Vector3(1.0, 0.95, 0.86)
+const SU_CIZGISI_BANDI := 0.04    # m; kamera yüzeye bundan yakın tutulmaz (yakın kırpma düzlemi yüzeyi kesmesin)
+const PUS_YOGUNLUGU := 0.0022     # 1/m; su yüzeyi ve Godot sisi aynı değeri kullanır (ufuk çizgisi yumuşar)
 const Yukleyici := preload("res://betikler/varlik_yukleyici.gd")
+const Ortak := preload("res://betikler/gorsel_ortak.gd")
 # Görsel varsayılanlar (yalnız çizim; A5-K101: senaryo su optiğini/ortam ışığını vermemişse): kıyı suyu.
 const ARAC_ISIK_CARPANI := 0.35   # aracın ön ışıkları (A7 KHR_lights_punctual) su altında beyaza taşmasın
 const GORSEL_BETA_D := [0.42, 0.085, 0.07]
@@ -55,6 +61,10 @@ var isik_olcegi := 1.0
 var _sis_yogunlugu := 0.0
 var _kare_ms := 0.0
 var _varsayilan_notu := ""
+var gok_malzemesi: ShaderMaterial
+var parcaciklar: GPUParticles3D
+var parcacik_malzemesi: ShaderMaterial
+var _baslangic_ms := 0
 
 # Otomasyon (ekran görüntüsü ve ölçüm)
 var _goruntu_dizini := ""
@@ -106,6 +116,7 @@ func _exit_tree() -> void:
 	# Ağaç dışında tutulan varlık şablonları (sızıntı uyarısı olmasın).
 	yukleyici.temizle()
 	Yukleyici.karo_onbellegini_birak()   # statik karo dokusu (yükleyici örnekleri arasında paylaşılır)
+	Ortak.birak()                        # ortak gürültü dokuları ve malzeme kayıtları
 
 
 func _notification(what: int) -> void:
@@ -127,27 +138,29 @@ func _ortami_hazirla() -> void:
 	gunes.directional_shadow_max_distance = 60.0
 	isiklar.add_child(gunes)
 
-	var gok := ProceduralSkyMaterial.new()
-	gok.sky_top_color = GOK_TEPE
-	gok.sky_horizon_color = GOK_UFUK
-	gok.sky_curve = 0.22
-	gok.ground_horizon_color = GOK_UFUK.darkened(0.15)
-	gok.ground_bottom_color = Color(0.03, 0.12, 0.18)
-	gok.sun_angle_max = 8.0
-	gok.sun_curve = 0.08
+	# Gök: ortak gök modeli (ufuk pusu, güneş, bulut); su yüzeyi aynı modeli yansıtır.
+	gok_malzemesi = ShaderMaterial.new()
+	gok_malzemesi.shader = load("res://golgelendiriciler/gok.gdshader")
+	Ortak.ayarla(&"gok_tepe", GOK_TEPE)
+	Ortak.ayarla(&"gok_ufuk", GOK_UFUK)
+	Ortak.ayarla(&"gunes_rengi", GUNES_RENGI)
+	Ortak.ayarla(&"pus_yogunlugu", PUS_YOGUNLUGU)
+	Ortak.kaydet(gok_malzemesi, false)
 	var sky := Sky.new()
-	sky.sky_material = gok
+	sky.sky_material = gok_malzemesi
+	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	env_ust = Environment.new()
 	env_ust.background_mode = Environment.BG_SKY
 	env_ust.sky = sky
 	env_ust.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env_ust.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env_ust.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env_ust.tonemap_exposure = 1.05
+	env_ust.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env_ust.tonemap_exposure = 0.82
 	env_ust.fog_enabled = true
-	env_ust.fog_light_color = GOK_UFUK
-	env_ust.fog_density = 0.0006
-	env_ust.fog_aerial_perspective = 0.85
+	env_ust.fog_light_color = _gunes_rengi(GOK_UFUK)
+	env_ust.fog_density = PUS_YOGUNLUGU
+	env_ust.fog_aerial_perspective = 0.0
 	env_ust.fog_sky_affect = 0.0
 
 	env_alt = Environment.new()
@@ -155,7 +168,7 @@ func _ortami_hazirla() -> void:
 	env_alt.sky = sky
 	env_alt.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env_alt.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
-	env_alt.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env_alt.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env_alt.tonemap_exposure = env_ust.tonemap_exposure
 
 	son_islem = MeshInstance3D.new()
@@ -168,15 +181,70 @@ func _ortami_hazirla() -> void:
 	son_islem_malzeme = ShaderMaterial.new()
 	son_islem_malzeme.shader = load("res://golgelendiriciler/su_alti_son.gdshader")
 	son_islem_malzeme.render_priority = 100
+	Ortak.kaydet(son_islem_malzeme)
 	son_islem.material_override = son_islem_malzeme
 	son_islem.visible = false
 	kamera.add_child(son_islem)
+	_parcaciklari_kur()
+	_baslangic_ms = Time.get_ticks_msec()
 	kamera.environment = env_ust
 	_ortam_uygula({})
 
 
+## Doğrusal RGB üçlüsünden Godot rengi (sRGB).
+func _gunes_rengi(v: Vector3 = GUNES_RENGI) -> Color:
+	return Color(v.x, v.y, v.z).linear_to_srgb()
+
+
+## Askıdaki parçacıklar: kameranın çevresindeki kutuda doğar, dünyada kalır (kamera içinden geçer).
+## Yalnız kamera su altındayken yayılır. Sade kademede sayı azdır.
+func _parcaciklari_kur() -> void:
+	parcaciklar = GPUParticles3D.new()
+	parcaciklar.name = "AskıdaParçacıklar"
+	parcaciklar.local_coords = false
+	parcaciklar.lifetime = 9.0
+	parcaciklar.preprocess = 9.0
+	parcaciklar.randomness = 1.0
+	parcaciklar.visibility_aabb = AABB(Vector3(-30, -30, -30), Vector3(60, 60, 60))
+	parcaciklar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parcaciklar.layers = gostergeler.KATMAN   # operatör görünümü; ileride kamera sensörü karesine girmez (A2-K37)
+	var sm := ParticleProcessMaterial.new()
+	sm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	sm.emission_box_extents = Vector3(5.0, 3.0, 5.0)
+	sm.direction = Vector3(0.3, -1.0, 0.2)
+	sm.spread = 180.0
+	sm.initial_velocity_min = 0.005
+	sm.initial_velocity_max = 0.035
+	sm.gravity = Vector3(0.004, -0.006, 0.002)
+	sm.scale_min = 0.003
+	sm.scale_max = 0.010
+	var ton := Gradient.new()
+	ton.offsets = PackedFloat32Array([0.0, 1.0])
+	ton.colors = PackedColorArray([Color(0.25, 0.25, 0.25, 0.5), Color(1, 1, 1, 1)])
+	var ton_dokusu := GradientTexture1D.new()
+	ton_dokusu.gradient = ton
+	sm.color_initial_ramp = ton_dokusu
+	parcaciklar.process_material = sm
+	var q := QuadMesh.new()
+	q.size = Vector2(2, 2)
+	parcacik_malzemesi = ShaderMaterial.new()
+	parcacik_malzemesi.shader = load("res://golgelendiriciler/parcacik.gdshader")
+	parcacik_malzemesi.render_priority = 110   # su altı son işleminden (100) sonra
+	q.material = parcacik_malzemesi
+	parcaciklar.draw_pass_1 = q
+	parcaciklar.emitting = false
+	parcaciklar.visible = false
+	kamera.add_child(parcaciklar)
+
+
 func _kademe_uygula() -> void:
 	var tam := kademe == 2
+	parcaciklar.amount = 700 if tam else 220
+	# Kostik: tamda bütün geometriye son işlem uygular; sadede taban malzemesi kendi hesaplar.
+	Ortak.ayarla(&"kostik_gucu", 0.0 if tam else 0.85)
+	son_islem_malzeme.set_shader_parameter("kostik_son", 0.9)
+	son_islem_malzeme.set_shader_parameter("huzme_gucu", 1.0)
+	gunes.directional_shadow_max_distance = 45.0
 	gunes.shadow_enabled = tam
 	env_ust.glow_enabled = tam
 	env_ust.glow_intensity = 0.6
@@ -245,24 +313,44 @@ func _ortam_uygula(o: Dictionary) -> void:
 	gunes.light_energy = gunes_enerjisi
 	var yukari := Vector3.UP if absf(yon.dot(Vector3.UP)) < 0.99 else Vector3.FORWARD
 	gunes.global_transform = Transform3D(Basis.looking_at(-yon, yukari), Vector3.ZERO)
+	gunes.light_color = _gunes_rengi()
+	# Ortak gölgelendirici değerleri: güneşin yönü (havada ve su içinde kırılmış), gücü, gök parlaklığı.
+	var yatay := Vector2(yon.x, yon.z) / 1.333
+	var gunes_su := Vector3(yatay.x, sqrt(maxf(0.0, 1.0 - yatay.length_squared())), yatay.y)
+	Ortak.ayarla(&"gunes_yonu", yon)
+	Ortak.ayarla(&"gunes_su", gunes_su)
+	Ortak.ayarla(&"gunes_gucu", gunes_enerjisi * smoothstep(-0.02, 0.12, yon.y))
+	Ortak.ayarla(&"gok_parlakligi", isik_olcegi)
 	var amb: Vector3 = su._v3(e.get("ortam_isigi", GORSEL_ORTAM_ISIGI))
 	var amb_enerji := maxf(amb.x, maxf(amb.y, amb.z))
 	var amb_payda := maxf(amb_enerji, 1e-6)
 	env_ust.ambient_light_color = Color(amb.x / amb_payda, amb.y / amb_payda, amb.z / amb_payda).linear_to_srgb()
 	env_ust.ambient_light_energy = amb_enerji
 	var bs: Vector3 = su._v3(e.get("b_sonsuz", GORSEL_B_SONSUZ))
-	env_ust.background_energy_multiplier = isik_olcegi
-	env_alt.background_energy_multiplier = isik_olcegi
+	env_ust.background_energy_multiplier = 1.0
+	env_alt.background_energy_multiplier = 1.0
 	env_alt.ambient_light_color = env_ust.ambient_light_color
 	env_alt.ambient_light_energy = amb_enerji
 	env_alt.ambient_light_sky_contribution = 0.0
 	env_ust.ambient_light_sky_contribution = 0.0
 	var bb: Vector3 = su._v3(e.get("beta_b", GORSEL_BETA_B))
+	var bd0: Vector3 = su._v3(e.get("beta_d", GORSEL_BETA_D))
 	env_alt.fog_light_color = Color(bs.x * isik_olcegi, bs.y * isik_olcegi, bs.z * isik_olcegi).linear_to_srgb()
 	_sis_yogunlugu = (bb.x + bb.y + bb.z) / 3.0
 	env_alt.fog_density = _sis_yogunlugu
 	env_alt.fog_sky_affect = 1.0
-	su.optik(e, isik_olcegi, GOK_UFUK, GOK_TEPE, yon)
+	su.optik(e, isik_olcegi)
+	gok_malzemesi.set_shader_parameter("alt_renk", bs * isik_olcegi * 0.9)
+	# Tabandan yüzeye dönen ışık (alttan görünüşte tam iç yansımanın dik kısmı; kaba yaklaşım).
+	var taban_d := 0.0
+	if int(ortam.get("statik_varlik", 0xFFFF)) != 0xFFFF and ortam.has("statik_p_n"):
+		taban_d = maxf(0.0, float(ortam["statik_p_n"][2]))
+	var taban_isik := Vector3.ZERO
+	if taban_d > 0.0:
+		taban_isik = Vector3(0.42 * exp(-bd0.x * 2.0 * taban_d), 0.38 * exp(-bd0.y * 2.0 * taban_d),
+			0.28 * exp(-bd0.z * 2.0 * taban_d)) * isik_olcegi * 0.35
+	su.alt_malzeme.set_shader_parameter("taban_yansimasi", taban_isik)
+	parcacik_malzemesi.set_shader_parameter("parcacik_rengi", Vector3(0.35, 0.55, 0.55) * isik_olcegi + bs * isik_olcegi)
 	if son_islem_malzeme:
 		son_islem_malzeme.set_shader_parameter("beta_d", su._v3(e.get("beta_d", GORSEL_BETA_D)))
 		son_islem_malzeme.set_shader_parameter("beta_b", bb)
@@ -274,11 +362,17 @@ func _ortam_uygula(o: Dictionary) -> void:
 func _su_alti_guncelle() -> void:
 	var k: Vector3 = kamera.global_position
 	var yuzey := a2.su_yuksekligi(k.x, k.z) if kademe == 2 else 0.0
+	if su.su_alaninda(k):
+		kamera.su_cizgisinden_uzaklastir(yuzey, SU_CIZGISI_BANDI)
+		k = kamera.global_position
 	var alt: bool = k.y < yuzey and su.su_alaninda(k)
 	if alt != su_altinda:
 		su_altinda = alt
 		kamera.environment = env_alt if alt else env_ust
 	son_islem.visible = alt and kademe == 2
+	parcaciklar.visible = alt
+	parcaciklar.emitting = alt
+	parcacik_malzemesi.set_shader_parameter("yuzey_y", yuzey)
 	var d := maxf(0.0, yuzey - k.y)
 	su.kamerayi_izle(k, su_altinda)
 	if su_altinda:
@@ -297,12 +391,12 @@ func _su_alti_guncelle() -> void:
 				bs.z * isik_olcegi * exp(-bd.z * d * 0.6)
 			).linear_to_srgb()
 			var gecis := Vector3(exp(-bd.x * d), exp(-bd.y * d), exp(-bd.z * d))
-			gunes.light_color = Color(gecis.x, gecis.y, gecis.z).linear_to_srgb()
+			gunes.light_color = _gunes_rengi(gecis * GUNES_RENGI)
 			su.alt_malzeme.set_shader_parameter("sonum_rengi", gecis)
 		else:
-			gunes.light_color = Color.WHITE
+			gunes.light_color = _gunes_rengi()
 	else:
-		gunes.light_color = Color.WHITE
+		gunes.light_color = _gunes_rengi()
 
 
 # ------------------------------------------------------------------------------------
@@ -393,6 +487,10 @@ func _statik_kur() -> void:
 
 func _process(delta: float) -> void:
 	_kare_ms = lerpf(_kare_ms, delta * 1000.0, 0.05)
+	# Görsel zaman (duvar saati): su pürüzü, kostik ve bitki salınımı. Sim zamanı değildir.
+	var gz := float(Time.get_ticks_msec() - _baslangic_ms) * 0.001
+	Ortak.ayarla(&"zaman", gz)
+	Ortak.ayarla(&"kostik_zamani", gz)
 	var arac := a2.arac_kimligi()
 	var bilgi := {"t": a2.t_op_s()}
 	if arac >= 0 and govdeler.has(arac):
@@ -450,11 +548,17 @@ func _plan_hazirla() -> void:
 		# öğeler t'ye göre sıralanır (_otomasyon yalnız baştaki öğeye bakar), çıkış en geç t + 1 s'de.
 		for oge in _plan_arg.split(";", false):
 			var a := oge.split(":")
-			if a.size() != 5 or a[1] == "" or not (a[0].is_valid_float() and a[2].is_valid_float()
-					and a[3].is_valid_float() and a[4].is_valid_float()):
-				push_warning("ida-viz: --ekran-plani öğesi atlandı (beklenen t:ad:sapma:egim:uzak): '%s'" % oge)
+			var sayilar := a.size() == 5 or a.size() == 8
+			for i in a.size():
+				if i != 1 and not a[i].is_valid_float():
+					sayilar = false
+			if not sayilar or a[1] == "":
+				push_warning("ida-viz: --ekran-plani öğesi atlandı (beklenen t:ad:sapma:egim:uzak[:dx:dy:dz]): '%s'" % oge)
 				continue
-			_plan.append([float(a[0]), a[1], float(a[2]), float(a[3]), float(a[4])])
+			var kayma := Vector3.ZERO
+			if a.size() == 8:
+				kayma = Vector3(float(a[5]), float(a[6]), float(a[7]))
+			_plan.append([float(a[0]), a[1], float(a[2]), float(a[3]), float(a[4]), kayma])
 		_plan.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
 		if _plan.is_empty():
 			push_warning("ida-viz: --ekran-plani'ndan geçerli öğe çıkmadı; ekran görüntüsü alınmayacak")
@@ -462,10 +566,10 @@ func _plan_hazirla() -> void:
 			_bitis_t = float(_plan[_plan.size() - 1][0]) + 1.0
 		return
 	_plan = [
-		[6.0, "yuzey", -38.0, 13.0, 1.55],
-		[17.5, "dalis", 45.0, -18.0, 1.35],
-		[45.0, "tur", -125.0, 24.0, 2.6],
-		[104.0, "hedef", -28.0, 14.0, 1.7],
+		[6.0, "yuzey", -38.0, 13.0, 1.55, Vector3.ZERO],
+		[17.5, "dalis", 45.0, -18.0, 1.35, Vector3.ZERO],
+		[45.0, "tur", -125.0, 24.0, 2.6, Vector3.ZERO],
+		[104.0, "hedef", -28.0, 14.0, 1.7, Vector3.ZERO],
 	]
 
 
@@ -499,7 +603,8 @@ func _otomasyon() -> void:
 	if not _plan.is_empty():
 		var p: Array = _plan[0]
 		if t >= float(p[0]) - 0.9 and not p.has("ayarlandi"):
-			kamera.yorunge_ayarla(float(p[2]), float(p[3]), float(p[4]))
+			if float(p[4]) > 0.0:   # uzaklık ≤ 0: kamera olduğu gibi kalır (varsayılan takip kadrajı)
+				kamera.yorunge_ayarla(float(p[2]), float(p[3]), float(p[4]), p[5])
 			p.append("ayarlandi")
 		if t >= float(p[0]):
 			_plan.pop_front()

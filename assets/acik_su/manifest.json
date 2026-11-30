@@ -2,7 +2,7 @@
   "sema_surumu": "1.0",
   "kume_kimligi": "acik_su",
   "kume_surumu": 1,
-  "aciklama": "W3-viz görselleştirici geliştirme kümesi: İDA-0 (BlueROV2 Heavy sınıfı açık çerçeve, iki torpido tüpü, sonar başı), bağlı şamandıra hedef ve kumlu deniz tabanı. Geometri viz/arac/model-uret/uret.py ile basit şekillerden üretilir; elle çizilmez. Yüzerlik gövde kutusu A7 uygunluk örneğindeki 04 yer tutucusuyla aynıdır. Akustik değerler tahmindir. Varlık sırası sahte A2 kaynağının varlık indeksleridir (0 araç, 1 hedef, 2 taban); 3 torpido, A5-K19 için.",
+  "aciklama": "W3-viz görselleştirici geliştirme kümesi: İDA-0 (BlueROV2 Heavy sınıfı açık çerçeve, iki torpido tüpü, sonar başı), bağlı şamandıra hedef ve kumlu deniz tabanı (kaya kümeleri, deniz çayırı). Geometri viz/arac/model-uret/uret.py ve gorsel.py ile kodla üretilir; elle çizilmez. Yüzerlik gövde kutusu A7 uygunluk örneğindeki 04 yer tutucusuyla aynıdır. Akustik değerler tahmindir. Varlık sırası sahte A2 kaynağının varlık indeksleridir (0 araç, 1 hedef, 2 taban); 3 torpido, A5-K19 için.",
   "birimler": {
     "uzunluk": "m",
     "aci": "rad",
@@ -115,6 +115,21 @@
         "kaynak": "tahmin",
         "dayanak": "yer tutucu; kalibrasyon A5'te"
       }
+    },
+    {
+      "kimlik": "deniz_cayiri",
+      "aciklama": "Deniz çayırı yaprakları (yalnız görsel; çarpışma ve akustik ağda yok)",
+      "optik": {
+        "model": "gltf_metalik_puruzluluk"
+      },
+      "akustik": {
+        "geri_sacilim_mu": 0.01,
+        "gelis_yasasi": "lambert_cos2",
+        "ayna_yansima_rs": 0.1,
+        "puruzluluk_gamma_p": 0.9,
+        "kaynak": "tahmin",
+        "dayanak": "yer tutucu; sonar bu ağı görmez (A7-K27)"
+      }
     }
   ],
   "varliklar": [
@@ -122,8 +137,8 @@
       "kimlik": "ida0",
       "tur": "arac",
       "dosya": "ida0.glb",
-      "sha256": "db31548c99b8141f150e88e7192380bef9692734defa4d99da361d718592177f",
-      "bayt": 612176,
+      "sha256": "46109d4f0c0ac451aad411d610b5921d6b7bcd51b1255d1f548f31b193f7d2d9",
+      "bayt": 1064968,
       "referans": {
         "dugum": 0,
         "ad": "REF"
@@ -223,6 +238,30 @@
         },
         {
           "gltf_malzeme": 20,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 21,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 22,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 23,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 24,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 25,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 26,
           "malzeme": "govde_plastik"
         }
       ],
@@ -434,21 +473,21 @@
       "kimlik": "deniz_tabani",
       "tur": "statik",
       "dosya": "deniz_tabani.glb",
-      "sha256": "6fe1451447ad5a1dda28b25f5ce654ab009929d3c2846391da7e8adef244a9b8",
-      "bayt": 925680,
+      "sha256": "e44d8fdb136744c6705ca076982e33a0e617578a3516f6e6534773e47a89690e",
+      "bayt": 1363272,
       "referans": {
         "dugum": 0,
         "ad": "REF"
       },
       "sinir_kutusu_govde_m": {
         "en_kucuk": [
-          -80.0,
-          -80.0,
-          -1.216753
+          -250.0,
+          -250.0,
+          -0.638957
         ],
         "en_buyuk": [
-          80.0,
-          80.0,
+          250.0,
+          250.0,
           2.0
         ]
       },
@@ -464,6 +503,10 @@
         {
           "gltf_malzeme": 2,
           "malzeme": "kaya"
+        },
+        {
+          "gltf_malzeme": 3,
+          "malzeme": "deniz_cayiri"
         }
       ],
       "gorsel": [
@@ -476,11 +519,16 @@
           "dugum": 2,
           "ad": "kayalar",
           "kosul": "her_zaman"
+        },
+        {
+          "dugum": 3,
+          "ad": "bitkiler",
+          "kosul": "her_zaman"
         }
       ],
       "carpisma": [
         {
-          "dugum": 3,
+          "dugum": 4,
           "ad": "COL_taban",
           "ayristirma": "yok"
         }

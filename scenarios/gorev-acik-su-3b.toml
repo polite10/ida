@@ -27,7 +27,7 @@ etkin = false
 [varliklar]
 kume = "acik_su"
 kume_surumu = 1
-manifest_ozeti = "5d4ef111f640d5a64fd04bff7e14cf4c4ef0121cdfe12942b2d824760777544c"
+manifest_ozeti = "2a90a8bf540d6f772aac9e3709ad25d1f16c9bb8555707f8382e7cf573095d69"
 
 [calistirma]
 kip = "sil"

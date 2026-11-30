@@ -12,6 +12,7 @@ extends RefCounted
 ## boyut, 5 varlık kuralı (BIRIM, GLTF, UZANTI, DUGUM, ERISILEMEZ, MALZEME).
 
 const GltfIndeks := preload("res://betikler/gltf_indeks.gd")
+const Ortak := preload("res://betikler/gorsel_ortak.gd")
 const GLTF_GODOT := Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1))  # A7-K14: C·M
 const IZINLI_UZANTILAR := ["KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_texture_transform"]
 const GOSTERGE_KATMANI := 1 << 10
@@ -21,7 +22,11 @@ const GOSTERGE_KATMANI := 1 << 10
 # Seçim varlık kimliğine göredir, malzeme kimliğine tek başına göre değil: `havuz_beton` malzemesini
 # `acik_su_sonar/deniz_ornek` (100 m × 100 m açık deniz tabanı) da kullanır ve 0,5 m'lik havuz karosu orada
 # yanlış ölçek ve yanlış görünüm olur. Karo yalnız 0,5 m'lik kabuğu olan havuz varlığına (`havuz_ornek`) giyer.
-const KAPLAMALAR := {"havuz_ornek": {"havuz_beton": "karo"}}
+# `deniz_tabani` (W5-viz-deniz): kum, kaya ve deniz çayırı malzemeleri dünya uzayında ton değişimi, kum
+# dalgası, kostik ve yaprak salınımı ekleyen gölgelendiricilerle çizilir (`taban.gdshader`, `cayir.gdshader`).
+# A7 taban rengi ve glTF dokusu korunur; A7-K30 geçersiz kılması gölgelendiriciye de yansır.
+const KAPLAMALAR := {"havuz_ornek": {"havuz_beton": "karo"},
+	"deniz_tabani": {"taban_kum": "kum", "kaya": "kaya", "deniz_cayiri": "cayir"}}
 const KARO_KENARI_M := 0.5      # bir karo (m); doku 4 × 4 karo = 2 m
 const AGLI_ROLLER := ["gorsel", "yuzerlik", "carpisma", "akustik", "isabet_bolgeleri"]
 const AGSIZ_ROLLER := ["referans", "baglanti_noktalari"]
@@ -34,6 +39,8 @@ var son_onbellekten := false
 var son_neden := ""
 # manifest malzeme indeksi → [[StandardMaterial3D, renk, metal, pürüz], ...]
 var _malzeme_hedefleri := {}
+# Görsel kaplama gölgelendiricileri: [[ShaderMaterial, kaynak StandardMaterial3D], ...] (taban rengi eşlenir)
+var _kaplama_malzemeleri: Array = []
 
 static var _kayitli := false
 static var _karo_dokusu: ImageTexture   # bir kez üretilir, sahne kurulumları arasında paylaşılır
@@ -58,6 +65,7 @@ func temizle() -> void:
 			v["sablon"].free()
 	varliklar.clear()
 	_malzeme_hedefleri.clear()
+	_kaplama_malzemeleri.clear()
 	manifest_ozeti = ""
 	onbellek_anahtari = ""
 
@@ -563,8 +571,13 @@ func _varlik_yukle(dizin: String, g: Dictionary, baytlar: PackedByteArray, m: Di
 	if not kaplama.is_empty():
 		for at in g["malzeme_atamasi"]:
 			var gk := int(at["gltf_malzeme"])
-			if kaplama.get(str(at["malzeme"]), "") == "karo" and gk < gm.size() and gm[gk] is StandardMaterial3D:
+			var tur: String = kaplama.get(str(at["malzeme"]), "")
+			if gk >= gm.size() or not (gm[gk] is StandardMaterial3D):
+				continue
+			if tur == "karo":
 				_karo_kaplama(gm[gk] as StandardMaterial3D)
+			elif tur != "":
+				_golgelendirici_kaplama(kok, gm[gk] as StandardMaterial3D, tur)
 	return sonuc
 
 
@@ -578,6 +591,35 @@ func _karo_kaplama(sm: StandardMaterial3D) -> void:
 	var olcek := 1.0 / (KARO_KENARI_M * 4.0)
 	sm.uv1_scale = Vector3(olcek, olcek, olcek)
 	sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+
+## Deniz tabanı kaplaması: glTF malzemesinin yerine, aynı taban rengini ve dokuyu kullanan gölgelendirici
+## konur (ağın yüzey malzemesi değişir; kaynak StandardMaterial3D A7-K30 için saklanır ve rengi eşlenir).
+func _golgelendirici_kaplama(kok: Node, sm: StandardMaterial3D, tur: String) -> void:
+	var m := ShaderMaterial.new()
+	if tur == "cayir":
+		m.shader = load("res://golgelendiriciler/cayir.gdshader")
+	else:
+		m.shader = load("res://golgelendiriciler/taban.gdshader")
+		m.set_shader_parameter("kum", tur == "kum")
+		m.set_shader_parameter("dokulu", sm.albedo_texture != null)
+	if sm.albedo_texture != null:
+		m.set_shader_parameter("doku", sm.albedo_texture)
+	m.set_shader_parameter("renk", sm.albedo_color)
+	m.set_shader_parameter("puruz", sm.roughness)
+	Ortak.kaydet(m)
+	_kaplama_malzemeleri.append([m, sm])
+	_yuzey_malzemesini_degistir(kok, sm, m)
+
+
+func _yuzey_malzemesini_degistir(n: Node, eski: Material, yeni: Material) -> void:
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+		var ag: Mesh = (n as MeshInstance3D).mesh
+		for i in ag.get_surface_count():
+			if ag.surface_get_material(i) == eski:
+				ag.surface_set_material(i, yeni)
+	for c in n.get_children():
+		_yuzey_malzemesini_degistir(c, eski, yeni)
 
 
 @warning_ignore("integer_division")
@@ -674,4 +716,7 @@ func malzeme_uygula(girdiler: Array) -> String:
 				sm.metallic = float(gd["metaliklik"])
 			if maske & 4:
 				sm.roughness = float(gd["puruzluluk"])
+	for k in _kaplama_malzemeleri:   # görsel kaplama gölgelendiricileri etkin taban rengini izler
+		(k[0] as ShaderMaterial).set_shader_parameter("renk", (k[1] as StandardMaterial3D).albedo_color)
+		(k[0] as ShaderMaterial).set_shader_parameter("puruz", (k[1] as StandardMaterial3D).roughness)
 	return ""
