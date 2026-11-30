@@ -28,25 +28,18 @@ bool Kopru::Ic::yuva_tamam(const Yuva& y) const
     return y.act_var && !y.reddedildi;
 }
 
-void Kopru::Ic::yuva_tamamlandi_mi(std::uint32_t seq)
+void Kopru::Ic::yuva_tamamlandi(std::uint32_t seq, Yuva& y)
 {
-    const auto it = yuvalar.find(seq);
-    if (it == yuvalar.end()) {
-        return;
+    y.tamam_duvar = duvar;
+    // A1-K108: yuvayı tamamlayan son çerçeve D_n'den sonra alındıysa. Bariyer beklemesi
+    // sürerken tamamlanan sonraki yuvaların D_n'i o ana kadarki bekleme kadar kaymıştır.
+    std::int64_t son = y.son_tarih;
+    if (son >= 0 && bariyer_bas >= 0 && seq != bariyer_seq) {
+        son += std::max<std::int64_t>(0, duvar - bariyer_bas);
     }
-    Yuva& y = it->second;
-    if (y.tamam_duvar < 0 && yuva_tamam(y)) {
-        y.tamam_duvar = duvar;
-        // A1-K108: yuvayı tamamlayan son çerçeve D_n'den sonra alındıysa. Bariyer beklemesi
-        // sürerken tamamlanan sonraki yuvaların D_n'i o ana kadarki bekleme kadar kaymıştır.
-        std::int64_t son = y.son_tarih;
-        if (son >= 0 && bariyer_bas >= 0 && seq != bariyer_seq) {
-            son += std::max<std::int64_t>(0, duvar - bariyer_bas);
-        }
-        if (son >= 0 && duvar > son) {
-            ++say.son_tarih_kacirildi;
-            say.calistirma_gecersiz |= kGecSonTarih;
-        }
+    if (son >= 0 && duvar > son) {
+        ++say.son_tarih_kacirildi;
+        say.calistirma_gecersiz |= kGecSonTarih;
     }
 }
 
@@ -293,13 +286,22 @@ Canlilik Kopru::Ic::kume_canliligi(std::uint32_t seq)
     return Canlilik::yok;
 }
 
-// Toplu doğrulamadan geçen yanıt kabul edilmiş geçmişe girer. Uygulama anı geçmişse (küme geç
-// tamamlandı) yuvaya ve yanıt geçmişine girmez; yalnız olayların dayanağı olur.
+// Toplu doğrulamadan zamanında geçen yanıt kabul edilmiş geçmişe girer. Küme geç tamamlandıysa
+// yanıt yuvaya ve yanıt geçmişine girmez; yalnız olayların dayanağı olur.
 void Kopru::Ic::yanit_kabul(std::uint32_t seq, const PartiKumesi& p)
 {
     const mavlink_ida_actuator_t& m = p.act;
     const auto yv = yuvalar.find(seq);
     if (yv == yuvalar.end() || yv->second.islendi || (sinir_var && son_sinir >= yv->second.adim)) {
+        return;
+    }
+    Yuva& y = yv->second;
+    yuva_tamamlandi(seq, y);
+    // A1-K75: G/Ç sürerken T_bekle aşılabilir. Son çerçevenin alım damgasına bak;
+    // aşımda yuvayı boş bırak ki sınır işlemi partiyi kaçırılmış saysın.
+    if (bariyer_bas >= 0 && seq == bariyer_seq && y.tamam_duvar - bariyer_bas > a.t_bekle_ns) {
+        ++say.yanit_ret_gec;
+        say.calistirma_gecersiz |= kGecGecYanit;
         return;
     }
     if (!out_seq_var || yeni(m.out_seq, son_out_seq)) {
@@ -320,11 +322,9 @@ void Kopru::Ic::yanit_kabul(std::uint32_t seq, const PartiKumesi& p)
         }
         birlesik_seq.insert(sq);
     }
-    Yuva& y = yv->second;
     y.act_var = true;
     ilk_yanit_alindi = true;
     y.act = m;
-    yuva_tamamlandi_mi(seq);
 }
 
 // ---------------------------------------------------------------- Olay (IDA_EVENT)

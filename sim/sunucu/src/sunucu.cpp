@@ -588,7 +588,7 @@ private:
     }
 
     // Etkin kipin A1 ve A3 değerleri ile A3/A6 metin adı. hil_bariyer ayrı bir `Kip` değildir:
-    // HIL kurallarının tamamı geçerlidir (`a_.kip == Kip::hil`); tek fark `bariyer_bekle`dir.
+    // HIL kurallarının tamamı geçerlidir (`a_.kip == Kip::hil`); fark sınırdaki bariyer yoludur.
     kopru::CalistirmaKipi kopru_kipi() const
     {
         if (a_.kip == Kip::sil) {
@@ -610,17 +610,12 @@ private:
     // gelenler köprüye verilir (eski numaralıyı reddetmek ve sonrakini yuvasına koymak köprünün
     // kuralıdır) ve giden akış (IDA_KEEPALIVE) sürer. Bekleme W(t)'yi kaydırır. Kapanış sinyali ve
     // oturum sonu beklemeyi keser. Çağrı `sinir_on`dan öncedir (yuva orada uygulanır).
-    // EMNİYET: sim zamanı ve fizik ilerlemez. Panel istekleri turun başında çekilmiştir
-    // (`a3_sinir_basi`); bekleme SIRASINDA kabul edilen istek, kısıtlayan olanlar dahil, bir sonraki
-    // sınırda uygulanır (A3-K57): kaybolmaz, ama bu sınırın yanıtı bir fizik adımı yürürlükte
-    // kalabilir. Burada ikinci bir çekiş bilerek yapılmaz: henüz çekilmemiş bir `sifirla`nın
-    // ardından gelen kısıtlayanı eski dünyaya uygulamamak için sıra (W5-K64, K65) korunur (AB-265).
-    // Senaryonun kendi emniyet atamaları `sinir_on` içindedir ve bu sınırda uygulanır.
-    void bariyer_bekle(std::uint64_t b)
+    // Dönüş değeri bariyere girilip girilmediğini belirtir (AB-265: A3'ün ikinci çekişi).
+    bool bariyer_bekle(std::uint64_t b)
     {
         const std::optional<std::uint32_t> seq = k_->bariyer_yuvasi(b);
         if (!seq) {
-            return;
+            return false;
         }
         const std::int64_t bas = gercek();
         const std::int64_t son = bas + k_->ayar().t_bekle_ns;
@@ -634,7 +629,11 @@ private:
             yaz();
             pompa(0);
             const std::int64_t kalan = son - gercek();
-            if (!k_->yuva_tamam(*seq) && kalan > 150'000) {
+            // Köprü yuvanın tamamlanma damgasını denetler. G/Ç turu son tarihi aşmış olabilir.
+            if (kalan <= 0 || k_->yuva_tamam(*seq)) {
+                break;
+            }
+            if (kalan > 150'000) {
                 sure_uyu(std::min<std::int64_t>(kalan - 150'000, 100'000));
             }
         }
@@ -642,6 +641,7 @@ private:
         w0_ += sure;   // W(t) bekleme kadar kayar; sonraki sınırlar ve partiler yeni saate göredir
         s_.zaman.bariyer_kayma_ns += sure;
         s_.zaman.bariyer_kayma_en_buyuk_ns = std::max(s_.zaman.bariyer_kayma_en_buyuk_ns, sure);
+        return true;
     }
 
     // Bekleme sonucu: tamam; oturum bitti (çağıran yeniden kurar, özyineleme yok); hata (s_.hata).
@@ -1010,8 +1010,8 @@ private:
         std::vector<EmuKomut> bekleyen;   // teslim_ns artan; eşitlikte kabul sırası
         std::vector<std::pair<std::int64_t, a3::yuk_kart_durum>> asagi_bekleyen;
         std::array<std::uint64_t, 2> tasma{}, model_tutulamadi{};   // 0: yukarı, 1: aşağı
-        std::uint64_t bayat_yetki = 0, asagi_sayi = 0;
-        std::int64_t asagi_gecikme_toplam_ns = 0;
+        std::uint64_t bayat_yetki = 0, asagi_sayi = 0, asagi_doymus = 0;
+        long double asagi_gecikme_toplam_ns = 0.0L;
     };
     std::unique_ptr<Emulator> emu_;       // null: L0; komut ve yayın yolu emülatörsüzdür
     std::array<std::uint64_t, 4096> a3_olay_sira_{};   // A6-K41 normallestirilmis_sira
@@ -3041,12 +3041,13 @@ bool Calistirici::a3_baslat()
     a3sv_ = kalici_->sunucu.get();
     yay_ = &a3sv_->yayinci();
     // W4-K27 (5): dünya tarafının kalıcı depoları burada ayrılır; değişmeyen içerik önceden üretilir.
-    a3_kisit_.reserve(A3Alici::kKisitYuva + 4u);
+    const std::size_t kisit_azami = A3Alici::kKisitYuva * (a_.bariyer ? 2u : 1u);
+    a3_kisit_.reserve(kisit_azami + 4u);
     a3_genel_.reserve(kGenelAzami + A3Alici::kGenelKuyruk + 2u * A3Alici::kDenetimYolu);
-    a3_emniyet_bekleyen_.reserve(kGenelAzami + A3Alici::kKisitYuva);
+    a3_emniyet_bekleyen_.reserve(kGenelAzami + kisit_azami);
     a3_atama_.reserve(kGenelAzami + A3Alici::kKisitYuva);
     a3_op_sonuc_.resize(kGenelAzami + A3Alici::kKisitYuva);
-    a3_degisen_.reserve(kGenelAzami + A3Alici::kKisitYuva);
+    a3_degisen_.reserve(kGenelAzami + kisit_azami);
     a3_kararlar_.reserve(1024);
     a3_komut_kaydi_.reserve(kKayitAzami);
     a3_emniyet_kaydi_.reserve(kKayitAzami);
@@ -3827,14 +3828,23 @@ void Calistirici::emu_asagi(std::int64_t t, const a3::yuk_kart_durum& k)
     if (kr.sonuc != BaglantiYonu::Sonuc::teslim) {
         return;
     }
+    // Emülatörün INT64_MAX teslim damgası doyumu gösterir. Bu örnekler ayrı sayılır
+    // ve gecikme ortalamasına katılmaz.
+    const bool doymus = kr.teslim_ns == std::numeric_limits<std::int64_t>::max();
+    if (doymus) {
+        ++emu_->asagi_doymus;
+    }
     if (emu_->asagi_bekleyen.size() >= kEmuAsagiAzami) {
         ++emu_->tasma[1];
         return;
     }
-    ++emu_->asagi_sayi;
-    emu_->asagi_gecikme_toplam_ns += kr.teslim_ns - t;
-    if (kr.teslim_ns - t < kP) {
-        ++emu_->model_tutulamadi[1];
+    if (!doymus) {
+        const std::int64_t gecikme = kr.teslim_ns - t;
+        ++emu_->asagi_sayi;
+        emu_->asagi_gecikme_toplam_ns += static_cast<long double>(gecikme);
+        if (gecikme < kP) {
+            ++emu_->model_tutulamadi[1];
+        }
     }
     const auto yer = std::upper_bound(
         emu_->asagi_bekleyen.begin(), emu_->asagi_bekleyen.end(), kr.teslim_ns,
@@ -4361,7 +4371,10 @@ void Calistirici::a3_durum_yayinla(std::int64_t t)
             em[1] = {1u, emu_->asagi.kuyruk_bayt(t), emu_->asagi.dusen() + emu_->tasma[1], emu_->model_tutulamadi[1]};
             bd.emulator = em;
             if (emu_->asagi_sayi != 0u) {
-                bd.d_asagi_ort_ns = emu_->asagi_gecikme_toplam_ns / static_cast<std::int64_t>(emu_->asagi_sayi);
+                const long double ort = emu_->asagi_gecikme_toplam_ns / static_cast<long double>(emu_->asagi_sayi);
+                // MSVC'de long double, INT64_MAX'ı 2^63'e yuvarlayabilir.
+                constexpr std::int64_t ust = std::numeric_limits<std::int64_t>::max();
+                bd.d_asagi_ort_ns = ort >= static_cast<long double>(ust) ? ust : static_cast<std::int64_t>(ort);
             }
         }
         a3_olc([&] { (void)yay_->yayinla<a3::Kanal::baglanti_durum>(t, bd); });
@@ -4946,8 +4959,8 @@ bool Calistirici::sinir_turu(std::uint64_t b, bool duran)
     if (sinyal_kesti()) {
         return false;
     }
-    // W4-bagla-a3: istek çekme ve çalıştırma denetimi turun başında (her turda; duran kipte
-    // sürdür/adımla/durdur burada alınır). Duraklatma ve çıkış turun sonunda (duraklatma_gecisi).
+    // W4-bagla-a3: her turun başında istek çekilir ve çalıştırma denetimi yapılır. AB-265:
+    // hil_bariyer'de bekleme sonrası aynı denetim tekrarlanır. Duraklatma ve çıkış turun sonunda.
     if (yay_ != nullptr && !a3_sinir_basi(b, duran)) {
         return false;
     }
@@ -4977,8 +4990,17 @@ bool Calistirici::sinir_turu(std::uint64_t b, bool duran)
             ++s_.zaman.sim_gecikmesi;
             k_->sim_gecikmesi_bildir();   // A1-K108, K79 ortak yol (sol #6)
         }
-        if (a_.bariyer) {
-            bariyer_bekle(b);   // A1-K75: sinir_on(b) yuvayı uygulamadan önce
+        // AB-265: bariyerde gelen istekleri sinir_on ve fizik adımından önce çek. Dünya değişimi
+        // zaten ertelendiyse bu tur fizik ilerlemeden kapanır, sonraki istekler alıcıda kalır.
+        if (a_.bariyer && bariyer_bekle(b) && yay_ != nullptr && !a3_yeniden_ertelenen_) {
+            A3Hizmet h(a3_sinir_ns_);
+            a3_cek(0);   // W5-K64: denetim istekleri ve kısıtlayanlar aynı kesimden alınır
+            std::sort(a3_kisit_.begin(), a3_kisit_.end(),
+                      [](const A3Giris& x, const A3Giris& y) { return x.sira < y.sira; });
+            a3_calistirma_isle(b, true);   // W5-K56: gerekirse dünya değişimini emniyet adımına ertele
+            if (a3_durdur_) {
+                return false;
+            }
         }
     }
     if (duran) {
@@ -5056,7 +5078,7 @@ bool Calistirici::sinir_turu(std::uint64_t b, bool duran)
         }
     }
     // Sınama kancası fizik adımı b'nin girdisini görür: yalnız bu turdan sonra fizik koşacaksa
-    // (çalıştırma duraklatılmış değilse; durum yalnız turun başında değişir).
+    // (çalıştırma duraklatılmış değilse).
     if (a_.sinir_kancasi && !(yay_ != nullptr && a3d_.durum == a3::CalistirmaDurumu::duraklatildi)) {
         a_.sinir_kancasi(gozlem_);
     }
@@ -5090,7 +5112,7 @@ bool Calistirici::sinir_turu(std::uint64_t b, bool duran)
     return true;
 }
 
-// W4-duraklat geçişleri, turun sonunda (A3 durumu yalnız turun başında, a3_sinir_basi'nde değişir):
+// W4-duraklat geçişleri, turun sonunda (A3 istekleri tur başında ve varsa bariyer beklemesi sonrasında işlenir):
 //   giriş  bu tur ilerleyen kipteydi ve çalıştırma duraklatıldı: sınır b'nin olağan işlemi tamam;
 //          fizik adımı b'den ÖNCE duran kipe geçilir (köprünün üye gönderimi durur).
 //   çıkış  bu tur duran kipteydi ve çalıştırma sürdürüldü (surdur, adimla): turun emniyet kesimi ve

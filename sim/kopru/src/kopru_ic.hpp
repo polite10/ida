@@ -398,7 +398,7 @@ struct Kopru::Ic {
     void sonuc_kuyruga(std::uint64_t event_id, std::uint8_t sonuc, std::int64_t t_apply, std::uint8_t kind = 255,
                        std::uint8_t tube = 255);
     bool yuva_tamam(const Yuva& y) const;
-    void yuva_tamamlandi_mi(std::uint32_t seq);
+    void yuva_tamamlandi(std::uint32_t seq, Yuva& y);
     std::uint32_t nonce_sec();
     std::uint16_t sess_sec(std::uint16_t prev_sess);
 };

@@ -89,6 +89,7 @@ panelBaslat(
     // ---- Durum değişkenleri ----
     let secili: string | null = null;
     let dosyalar: SenaryoListeOgesi[] = [];
+    let yukleme: { ad: string; yerel: number | null } | null = null;
 
     const mesaj = (e: HTMLElement, m: string, sinif: 'iyi' | 'uyari' | 'kotu' | null = null): void => {
       yaz(e, m);
@@ -200,15 +201,46 @@ panelBaslat(
     dogrulaDugme.addEventListener('click', () => {
       if (dogrulaDugme.getAttribute('aria-disabled') === 'true' || secili === null) return;
       const ad = secili;
+      yukleme = null;
       mesaj(eylemIleti, 'doğrulanıyor…');
       void http.senaryoDogrula({ ad }).then(
         (y) => {
-          if (secili !== ad) return;
+          if (secili !== ad || yukleme !== null) return;
           mesaj(eylemIleti, y.gecerli ? 'Doğrulama geçti (yüklenmedi).' : 'Doğrulama geçmedi; bulgular sağda.', y.gecerli ? 'iyi' : 'kotu');
           raporCiz(y.rapor, ad);
         },
-        (h) => mesaj(eylemIleti, h instanceof A3Hatasi ? (ucYok(h) ? YOK_METNI : hatadanIleti(h)) : String(h), 'kotu'),
+        (h) => {
+          if (secili !== ad || yukleme !== null) return;
+          mesaj(eylemIleti, h instanceof A3Hatasi ? (ucYok(h) ? YOK_METNI : hatadanIleti(h)) : String(h), 'kotu');
+        },
       );
+    });
+
+    komutlar.dinle((_, kayit) => {
+      if (yukleme === null || kayit?.komut !== 'senaryo_yukle') return;
+      // Komut yöneticisi yeni kaydı eşzamanlı bildirir. Sonraki bildirimler aynı yerel numaraya bağlıdır.
+      if (yukleme.yerel === null && kayit.asama === 'gonderiliyor') yukleme.yerel = kayit.yerel;
+      if (yukleme.yerel !== kayit.yerel) return;
+      switch (kayit.asama) {
+        case 'gonderiliyor':
+          mesaj(eylemIleti, 'yükleniyor…');
+          break;
+        case 'kuyrukta':
+          mesaj(eylemIleti, kayit.ileti);
+          break;
+        case 'uygulandi':
+          mesaj(eylemIleti, `${yukleme.ad} yüklendi.`, 'iyi');
+          void yukluYenile();
+          void onDenetimYenile();
+          break;
+        case 'reddedildi':
+          mesaj(eylemIleti, `Yüklenmedi: ${kayit.ileti}`, 'kotu');
+          break;
+        case 'bilinmiyor':
+          mesaj(eylemIleti, `Yükleme sonucu bilinmiyor: ${kayit.ileti}`, 'uyari');
+          void yukluYenile();
+          break;
+      }
     });
 
     yukleDugme.addEventListener('click', () => {
@@ -217,22 +249,15 @@ panelBaslat(
         return;
       }
       const ad = secili;
-      mesaj(eylemIleti, 'yükleniyor…');
+      yukleme = { ad, yerel: null };
       void komutlar.senaryoYukle({ ad }).then(({ kayit, yanit, hata }) => {
-        if (kayit.asama === 'uygulandi') {
-          mesaj(eylemIleti, `${ad} yüklendi.`, 'iyi');
-          // 202 yolunda (kuyrukta → uygulandı) yanıtta A5 raporu yoktur.
-          if (yanit !== null) raporCiz(yanit.rapor, ad);
-          void yukluYenile();
-          void onDenetimYenile();
+        if (yukleme?.yerel !== kayit.yerel || secili !== ad) return;
+        // Yalnız doğrudan HTTP yanıtı A5 raporu taşıyabilir.
+        if (yanit !== null) {
+          raporCiz(yanit.rapor, ad);
         } else if (kayit.asama === 'reddedildi') {
-          mesaj(eylemIleti, `Yüklenmedi: ${kayit.ileti}`, 'kotu');
           const rapor = hata?.ayrinti?.rapor as A5Raporu | undefined;
           if (rapor !== undefined && Array.isArray(rapor.bulgular)) raporCiz(rapor, ad);
-        } else {
-          // Sonuç bilinmiyor: sunucu yüklemiş olabilir; "yüklenmedi" denmez.
-          mesaj(eylemIleti, `Yükleme sonucu bilinmiyor: ${kayit.ileti}`, 'uyari');
-          void yukluYenile();
         }
       });
     });
