@@ -1,0 +1,239 @@
+# Açık deniz gösterim senaryosu, SIL eşi (W5-canli-baslatici): `tools/canli.sh --sil` bunu varsayılan alır.
+# HIL eşi `gorev-acik-su-hil.toml`dır; ikisi yalnız `[meta]` ad/açıklaması ve `[calistirma]` tablosuyla
+# ayrılır (`kip` ve kipe bağlı hız alanları: HIL'de `sil_hiz_carpani`/`sil_azami_hiz` verilemez, A5-K76;
+# aynı kural `gorev-havuz.toml` / `gorev-havuz-hil.toml` çiftinde de uygulanır). Başka hiçbir satır farklı
+# olmamalıdır.
+#
+# Bu dosya `gorev-acik-su-3b.toml`un 600 s'lik, sonarlı ve uzun güzergâhlı kardeşidir: aynı `acik_su` kümesi,
+# aynı araç ve başlangıç, aynı ortam ve görünüm değerleri. Fark: görev ve süre.
+#
+# Görev (A5-K57; görev A5'in görev yüklemesiyle gelir, AUTO'ya giriş yüklü görevi başlatır):
+#   0     yüzeyde kuzeye 8 m (kısa seyir; 0,4 m/s)
+#   1     bulunduğu yerde 3 m'ye dalış (0,2 m/s)
+#   2-9   3 m derinlikte dört noktalı güzergâhın iki turu: A B C D A B C D (0,25 m/s)
+#   10    yüzeye çıkış (0,2 m/s)
+#   590 s DISARM
+# Kartsız SIL koşusunda (`--sil-hiz 0`, aynı dosya) ölçülen: araç 41,7 s'de 0,5 m'yi geçti, 53,7 s'de 2,8 m'ye
+# vardı, güzergâhta derinlik 2,78–2,94 m kaldı, 418 s'de 0,5 m'nin üstüne çıktı; görev tamamlandı; DISARM'a
+# dek yüzeyde bekler. Bu süreler başka bir kartta ya da HIL'de aynı çıkmayabilir (HIL'de ölçülmedi).
+#
+# Güzergâh ve şamandıra. Deniz tabanı 6 m derinliktedir (`ortam.derinlik`, `ortam.sahne_poz`). `ortam.sahne`
+# varlığının (`deniz_tabani`) manifestte `akustik` ağı yoktur; sonar `COL_taban` çarpışma ağını (düz kutu, üst
+# yüzü REF'te) izler: sonar tabanı 6 m'de, 3 m'deki araçtan 3 m aşağıda görür. Manifest varlık boyutlarını
+# verir, konumlarını vermez; şamandıra (`hedef_samandira`) sınır kutusu REF'e göre −0,315 … +6,25 m'dir
+# (aşağı +), yani 6 m'lik tabanda REF'i yüzeyde olan, tabana batırma bloğuyla bağlı bir şamandıra olur
+# (çıkarım; model üreticisinin açıklamasından). A5 `hedefler` tablosu EKLENMEDİ: atış kontrol, silah ya da
+# hedefleme öğesi yoktur; şamandıra yalnız sahne nesnesidir ve sim dünyasında tanımlı olmadığından 3B pencerede
+# ve sonarda görünmez (görünmesi için `hedefler.<ad>` eklenmesi mimar kararıdır). Güzergâh, şamandıranın
+# sahnedeki ÖNGÖRÜLEN konumu (14 m kuzey, 9 m doğu; sahte A2 kaynağı ve model üreticisiyle aynı) çevresinde
+# 12 m kenarlı bir karedir: A (8;3), B (8;15), C (20;15), D (20;3) (kuzey; doğu). Kenar orta noktalarında
+# şamandıra ekseninden 6 m uzaklık vardır, araç gövdesinin altı tabandan en az 2,8 m yukarıdadır (düz
+# `COL_taban`); tabanın görsel kayalarının en yüksek noktası (taban kutusunun −1,217 m'si) gövde altından
+# 1,6 m aşağıdadır. Gerçek çarpışma sınaması bu dilimde yapılmadı: sim'de araç yalnız tabana göre
+# sınırlanır (A5-K36).
+#
+# Gösterim (kartsız): tools/canli.sh --sil        Kartlı: tools/canli.sh        (kılavuz: docs/kilavuz/KULLANIM.md)
+# Sonar yalnız `--sonar` bayrağıyla kurulur (tools/canli.sh bunu verir); senaryoda `kalite.sonar = "sade"`.
+# Su optiği ve ışık değerleri ölçüm değil, yer tutucudur (A5-K101).
+# Sözleşme: docs/sozlesmeler/A5-senaryo.md (1.0). Birimler SI; açılar radyan; süreler tamsayı ns.
+
+[meta]
+sema_surumu = "1.0"
+tur = "senaryo"
+ad = "gorev-acik-su-sil"
+aciklama = "Acik deniz gosterimi SIL esi: yuzeyde kisa seyir, 3 m dalis, dort noktali guzergahta iki tur, yuzeye cikis (acik_su kumesi, sonarli)."
+
+[arac]
+dosya = "ida0.toml"
+
+[arac.sensorler.kamera0]
+etkin = false
+
+[varliklar]
+kume = "acik_su"
+kume_surumu = 1
+manifest_ozeti = "a061d80a5dec1a626835ba5fa1f948beeacc5935513ba786fab964e6815b416f"
+
+[calistirma]
+kip = "sil"
+sure_ns = 600_000_000_000     # 600 s
+sil_hiz_carpani = 1.0         # gerçek zaman (gösterim)
+sil_azami_hiz = false
+
+[otopilot]
+parametreler = [
+  { kimlik = 534, tip = "f32", deger = 9.82 },                  # YER_G = ortam.yercekimi
+  { kimlik = 532, tip = "f32", deger = 0.04471300408133902 },   # BARO_KAL_D = başlangıç O_b derinliği
+]
+
+[ortam]
+tur = "acik_su"
+sahne = "deniz_tabani"
+derinlik = 6.0
+manyetik_alan = [25.6e-6, 2.7e-6, 40.3e-6]
+
+[ortam.sahne_poz]
+konum = [0.0, 0.0, 6.0]       # deniz_tabani REF'i ortalama taban yüzeyinde (z = 0); taban 6 m derinde
+
+[ortam.orijin]
+enlem = 0.7155849933176751
+boylam = 0.5061454830783556
+yukseklik = 0.0
+
+[ortam.su]
+sicaklik_c = 20.0
+
+# Görünüm (A5-K101): kıyı suyu; gökyüzünden ortam ışığı; güneş eğik (gorev-acik-su-3b.toml ile aynı).
+[ortam.su_optigi]
+beta_d_m = [0.40, 0.070, 0.050]
+beta_b_m = [0.20, 0.070, 0.060]
+b_sonsuz_rgb_dogrusal = [0.008, 0.10, 0.16]
+
+[ortam.isik]
+gunes_yonu_n = [0.4649905549752772, -0.3487429162314579, -0.8137334712067349]
+ortam_isigi_rgb_dogrusal = [0.30, 0.40, 0.55]
+
+[rastgelelik]
+ana_tohum = 1
+
+[kalite]
+kamera = "kapali"
+gorunum = "tam"
+sonar = "sade"
+
+[baslangic]
+konum = [0.0, 0.0, 0.04471300408133902]
+yonelim = [1.0, 0.0, 0.0, 0.0]
+yuklu_tupler = ["f1", "f2"]
+
+[gorev]
+yukleme_zamani_ns = 1_000_000_000
+
+[[gorev.ogeler]]                # 0: yüzeyde kuzeye 8 m (kısa seyir)
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.4, 0.0, 0.0]        # kabul yarıçapı 0,5 m; seyir hızı 0,4 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 8.0
+east_m = 0.0
+depth = 0.0
+
+[[gorev.ogeler]]                # 1: bulunduğu yerde 3 m'ye dalış
+item_type = "DIVE_TO"
+frame = "NONE"
+p = [0.2, 0.2, 0.0, 0.0]        # dikey hız 0,2 m/s; derinlik toleransı 0,2 m
+lat_e7 = 0
+lon_e7 = 0
+north_m = 0.0
+east_m = 0.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 2: tur 1, A
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 8.0
+east_m = 3.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 3: tur 1, B
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 8.0
+east_m = 15.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 4: tur 1, C
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 20.0
+east_m = 15.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 5: tur 1, D
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 20.0
+east_m = 3.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 6: tur 2, A
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 8.0
+east_m = 3.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 7: tur 2, B
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 8.0
+east_m = 15.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 8: tur 2, C
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 20.0
+east_m = 15.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 9: tur 2, D
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.25, 0.0, 0.0]
+lat_e7 = 0
+lon_e7 = 0
+north_m = 20.0
+east_m = 3.0
+depth = 3.0
+
+[[gorev.ogeler]]                # 10: yüzeye çıkış
+item_type = "SURFACE"
+frame = "NONE"
+p = [0.2, 0.0, 0.0, 0.0]        # çıkış hızı 0,2 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 0.0
+east_m = 0.0
+depth = 0.0
+
+[[olaylar]]
+kimlik = "arm"
+sinif = "gcs_komutu"
+zaman_ns = 10_000_000_000
+komut = "ARM"
+
+[[olaylar]]
+kimlik = "auto"
+sinif = "gcs_komutu"
+zaman_ns = 10_500_000_000
+komut = "SET_MODE"
+kip = "AUTO"
+
+[[olaylar]]
+kimlik = "disarm"
+sinif = "gcs_komutu"
+zaman_ns = 590_000_000_000
+komut = "DISARM"
