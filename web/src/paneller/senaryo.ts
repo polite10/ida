@@ -244,6 +244,7 @@ panelBaslat(
     });
 
     yukleDugme.addEventListener('click', () => {
+      if (komutlar.kayitlar().some((k) => k.komut === 'senaryo_yukle' && k.asama === 'gonderiliyor')) return;
       if (yukleDugme.getAttribute('aria-disabled') === 'true' || secili === null) {
         if (secili !== null) mesaj(eylemIleti, dugmeler(durum, kip).yukle.neden, 'uyari');
         return;

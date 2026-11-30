@@ -18,6 +18,11 @@ bool yeni(std::uint32_t a, std::uint32_t b)
 
 constexpr std::uint16_t F(std::uint32_t b) { return static_cast<std::uint16_t>(b); }
 
+bool hata_donusu(const mavlink_ida_actuator_t& a)
+{
+    return a.core_rc == IDA_RC_BAD_INPUT || a.core_rc == IDA_RC_NOT_INIT;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------- Yanıt (IDA_ACTUATOR)
@@ -26,6 +31,11 @@ bool Kopru::Ic::yuva_tamam(const Yuva& y) const
 {
     // W4-K15: yanıt yuvaya yalnız kümesi tam ve topluca doğrulanınca girer.
     return y.act_var && !y.reddedildi;
+}
+
+bool Kopru::Ic::bariyer_suresi_gecti(std::uint32_t seq) const
+{
+    return bariyer_bas >= 0 && seq == bariyer_seq && duvar - bariyer_bas > a.t_bekle_ns;
 }
 
 void Kopru::Ic::yuva_tamamlandi(std::uint32_t seq, Yuva& y)
@@ -153,9 +163,15 @@ Canlilik Kopru::Ic::yanit_al(const mavlink_ida_actuator_t& m)
         ++say.yanit_ret_yinelenen;
         return Canlilik::yok;
     }
-    if (yv == yuvalar.end() || yv->second.islendi || (sinir_var && son_sinir >= yv->second.adim)) {
+    const bool bariyere_gec = bariyer_suresi_gecti(m.batch_seq);
+    if (yv == yuvalar.end() || yv->second.islendi || (sinir_var && son_sinir >= yv->second.adim) || bariyere_gec) {
         ++say.yanit_ret_gec;
         say.calistirma_gecersiz |= kGecGecYanit;
+        // A1-K108: son çerçevesi alınan kaçırılmış yuvanın son tarihini de bir kez say.
+        if (bariyere_gec && yv != yuvalar.end() && yv->second.tamam_duvar < 0 &&
+            (hata_donusu(m) || m.n_events == 0u || (pk != nullptr && pk->olaylar.size() >= m.n_events))) {
+            yuva_tamamlandi(m.batch_seq, yv->second);
+        }
         return Canlilik::yok;
     }
     // W4-K15 (2) (EMNİYET): yanıt kümesi topluca doğrulanana dek bekler; kabul edilmeden
@@ -171,11 +187,6 @@ Canlilik Kopru::Ic::yanit_al(const mavlink_ida_actuator_t& m)
 }
 
 namespace {
-
-bool hata_donusu(const mavlink_ida_actuator_t& a)
-{
-    return a.core_rc == IDA_RC_BAD_INPUT || a.core_rc == IDA_RC_NOT_INIT;
-}
 
 // Kümenin topluca tutarlılığı (A1-K118, Tablo 4.6b): genişletici olay varsa çağrı olağan step
 // ve RC OK; FIRE varsa ayrıca ARMED = 1 ve IS_SAFE = 0.
@@ -297,11 +308,8 @@ void Kopru::Ic::yanit_kabul(std::uint32_t seq, const PartiKumesi& p)
     }
     Yuva& y = yv->second;
     yuva_tamamlandi(seq, y);
-    // A1-K75: G/Ç sürerken T_bekle aşılabilir. Son çerçevenin alım damgasına bak;
-    // aşımda yuvayı boş bırak ki sınır işlemi partiyi kaçırılmış saysın.
-    if (bariyer_bas >= 0 && seq == bariyer_seq && y.tamam_duvar - bariyer_bas > a.t_bekle_ns) {
-        ++say.yanit_ret_gec;
-        say.calistirma_gecersiz |= kGecGecYanit;
+    // A1-K75, H12: yanıt zamanında geldi, eksik olay bariyer süresinden sonra yetişti.
+    if (bariyer_suresi_gecti(seq)) {
         return;
     }
     if (!out_seq_var || yeni(m.out_seq, son_out_seq)) {
@@ -390,8 +398,9 @@ Canlilik Kopru::Ic::olay_al(const mavlink_ida_event_t& m)
     // A1-K83: zamanında gelen olay yuvasıyla aynı sınırda; geç gelen ya da ızgara olayı
     // alımdan sonraki ilk sınırda.
     const auto it = kapanis_sifir ? yuvalar.end() : yuvalar.find(m.batch_seq);
+    const bool bariyere_gec = acan && bariyer_suresi_gecti(m.batch_seq);
     const bool zamaninda = it != yuvalar.end() && m.call_kind != IDAW_CALL_KIND_TICK_GRID &&
-                           !(sinir_var && son_sinir >= it->second.adim);
+                           !(sinir_var && son_sinir >= it->second.adim) && !bariyere_gec;
     if (zamaninda) {
         o.adim = it->second.adim;
     } else {
