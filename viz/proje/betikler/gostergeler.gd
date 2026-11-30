@@ -98,6 +98,6 @@ func iz_ekle(konum: Vector3, delta: float) -> void:
 	var n := _iz_noktalari.size()
 	for i in n:
 		var a := float(i) / float(n - 1)
-		_iz_mesh.surface_set_color(Color(0.2, 0.95, 1.0, 0.15 + 0.75 * a))
+		_iz_mesh.surface_set_color(Color(0.45, 0.9, 1.0, 0.04 + 0.42 * a))
 		_iz_mesh.surface_add_vertex(_iz_noktalari[i])
 	_iz_mesh.surface_end()

@@ -1,14 +1,33 @@
-// Su yüzeyi, üstten (sade kademe; A2 §6: düz su, D = 0 düzlemi). Ekran dokusu okumaz;
-// yalnız derinlik dokusundan su içindeki yolu bulup saydamlığı ona göre verir (sığdaki
-// nesne görünür, derindeki kaybolur). Yansıma Godot'nun gökyüzü yansımasıyla gelir.
+// Su yüzeyi, üstten (sade kademe; A2 §6: düz su, D = 0 düzlemi). Ekran dokusu okumaz (ek tam ekran
+// kopyası yok); yalnız derinlik dokusundan su içindeki yolu bulup saydamlığı ona göre verir (sığdaki
+// nesne görünür, derindeki kaybolur). Pürüz iki doku örneğiyle, yansıma bulutsuz gök modeliyle
+// hesaplanır; güneş parıltısı ve ufuk pusu tam kademeyle aynı işlevlerdendir.
 shader_type spatial;
-render_mode blend_mix, cull_back, depth_draw_opaque, specular_schlick_ggx;
+render_mode unshaded, blend_mix, cull_back, depth_draw_opaque, fog_disabled, shadows_disabled;
+
+#include "res://golgelendiriciler/su_ayrinti.gdshaderinc"
+#include "res://golgelendiriciler/gok_ortak.gdshaderinc"
+#include "res://golgelendiriciler/su_isik.gdshaderinc"
 
 uniform sampler2D derinlik_dokusu : hint_depth_texture, filter_nearest;
-uniform vec3 su_rengi = vec3(0.008, 0.10, 0.16);
-uniform float sonum = 0.19;   // β_d kanal ortalaması (1/m)
+uniform vec3 su_rengi = vec3(0.008, 0.10, 0.16);   // B∞ · ışık ölçeği
+uniform float sonum = 0.19;      // β_d kanal ortalaması (1/m)
+uniform float sacilim = 0.15;    // β_b kanal ortalaması (1/m)
+
+varying vec3 d_konum;
+
+void vertex() {
+	d_konum = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
 
 void fragment() {
+	vec3 kam = INV_VIEW_MATRIX[3].xyz;
+	vec3 V = kam - d_konum;
+	float uzaklik = length(V);
+	V /= max(uzaklik, 1e-5);
+	vec3 eg = ayrinti_egimi(d_konum.xz, uzaklik, 2);
+	vec3 n = normalize(vec3(eg.x, 1.0, eg.y));
+
 	float zd = texture(derinlik_dokusu, SCREEN_UV).r;
 	float yol = 1e4;
 	float nesne_derinligi = 0.0;
@@ -18,11 +37,19 @@ void fragment() {
 		yol = length(vp.xyz - VERTEX);
 		nesne_derinligi = max(0.0, -(INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).y);
 	}
-	float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 5.0);
-	float ortu = 1.0 - exp(-sonum * (yol + nesne_derinligi));
-	ALBEDO = su_rengi;
-	ROUGHNESS = 0.06;
-	SPECULAR = 0.5;
-	METALLIC = 0.0;
-	ALPHA = clamp(max(ortu, F), 0.0, 1.0);
+	float nv = max(dot(n, V), 0.0);
+	float F = su_fresnel(nv, eg.z);
+	float gecirgenlik = (1.0 - F) * exp(-sonum * (yol + nesne_derinligi));
+	vec3 sacilan = su_rengi * (1.0 - exp(-sacilim * yol));
+	vec3 renk = sacilan * (1.0 - F) + su_yansimasi(n, V, eg.z, 0.0) * F + su_pariltisi(n, V, eg.z);
+	// Su çizgisi (temas): çizgide saydamlık azalır, açık renk yazılır.
+	vec3 cizgili = su_cizgisi(renk, yol, uzaklik);
+	float cizgi = clamp(dot(cizgili - renk, vec3(1.0)) * 4.0, 0.0, 1.0);
+	renk = cizgili;
+	// Uzakta saydamlık kalmaz; pus rengi doğrudan yazılır.
+	float pus = 1.0 - exp(-uzaklik * pus_yogunlugu);
+	gecirgenlik *= (1.0 - pus) * (1.0 - cizgi * 0.5);
+	float alfa = clamp(1.0 - gecirgenlik, 0.0, 1.0);
+	ALBEDO = su_pusu(renk, uzaklik, V) / max(alfa, 0.02);
+	ALPHA = alfa;
 }

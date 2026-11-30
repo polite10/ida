@@ -2,7 +2,7 @@
   "sema_surumu": "1.0",
   "kume_kimligi": "acik_su",
   "kume_surumu": 1,
-  "aciklama": "W3-viz görselleştirici geliştirme kümesi: İDA-0 (BlueROV2 Heavy sınıfı açık çerçeve, iki torpido tüpü, sonar başı), bağlı şamandıra hedef ve kumlu deniz tabanı. Geometri viz/arac/model-uret/uret.py ile basit şekillerden üretilir; elle çizilmez. Yüzerlik gövde kutusu A7 uygunluk örneğindeki 04 yer tutucusuyla aynıdır. Akustik değerler tahmindir. Varlık sırası sahte A2 kaynağının varlık indeksleridir (0 araç, 1 hedef, 2 taban); 3 torpido, A5-K19 için.",
+  "aciklama": "W3-viz görselleştirici geliştirme kümesi: İDA-0 (BlueROV2 Heavy sınıfı açık çerçeve, iki torpido tüpü, sonar başı), bağlı şamandıra hedef ve kumlu deniz tabanı (kaya kümeleri, deniz çayırı). Geometri viz/arac/model-uret/uret.py ve gorsel.py ile kodla üretilir; elle çizilmez. Yüzerlik gövde kutusu A7 uygunluk örneğindeki 04 yer tutucusuyla aynıdır. Akustik değerler tahmindir. Varlık sırası sahte A2 kaynağının varlık indeksleridir (0 araç, 1 hedef, 2 taban); 3 torpido, A5-K19 için.",
   "birimler": {
     "uzunluk": "m",
     "aci": "rad",
@@ -115,6 +115,21 @@
         "kaynak": "tahmin",
         "dayanak": "yer tutucu; kalibrasyon A5'te"
       }
+    },
+    {
+      "kimlik": "deniz_cayiri",
+      "aciklama": "Deniz çayırı yaprakları (yalnız görsel; çarpışma ve akustik ağda yok)",
+      "optik": {
+        "model": "gltf_metalik_puruzluluk"
+      },
+      "akustik": {
+        "geri_sacilim_mu": 0.01,
+        "gelis_yasasi": "lambert_cos2",
+        "ayna_yansima_rs": 0.1,
+        "puruzluluk_gamma_p": 0.9,
+        "kaynak": "tahmin",
+        "dayanak": "yer tutucu; sonar bu ağı görmez (A7-K27)"
+      }
     }
   ],
   "varliklar": [
@@ -122,8 +137,8 @@
       "kimlik": "ida0",
       "tur": "arac",
       "dosya": "ida0.glb",
-      "sha256": "1d6f190e29773e17d2526bb7d2cbbb1f7968e03424ffa0d630e52d4d70f1ce6b",
-      "bayt": 571384,
+      "sha256": "46109d4f0c0ac451aad411d610b5921d6b7bcd51b1255d1f548f31b193f7d2d9",
+      "bayt": 1064968,
       "referans": {
         "dugum": 0,
         "ad": "REF"
@@ -223,6 +238,30 @@
         },
         {
           "gltf_malzeme": 20,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 21,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 22,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 23,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 24,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 25,
+          "malzeme": "govde_plastik"
+        },
+        {
+          "gltf_malzeme": 26,
           "malzeme": "govde_plastik"
         }
       ],
@@ -375,8 +414,8 @@
       "kimlik": "hedef_samandira",
       "tur": "hedef",
       "dosya": "hedef_samandira.glb",
-      "sha256": "79e98203793657f4643fcc2797387b5d3e090c4474f7eb366326f8f143715d34",
-      "bayt": 110992,
+      "sha256": "cd762ae92c917b0cbdc1077d9c767a7cbc9c4287582c6d7769400a8fd4606214",
+      "bayt": 110964,
       "referans": {
         "dugum": 0,
         "ad": "REF"
@@ -434,21 +473,21 @@
       "kimlik": "deniz_tabani",
       "tur": "statik",
       "dosya": "deniz_tabani.glb",
-      "sha256": "38f379d4e62d6870ace70e70ae24d1be1709319cd0ee7a71a27d098da797e257",
-      "bayt": 805876,
+      "sha256": "e44d8fdb136744c6705ca076982e33a0e617578a3516f6e6534773e47a89690e",
+      "bayt": 1363272,
       "referans": {
         "dugum": 0,
         "ad": "REF"
       },
       "sinir_kutusu_govde_m": {
         "en_kucuk": [
-          -80.0,
-          -80.0,
-          -1.217253
+          -250.0,
+          -250.0,
+          -0.638957
         ],
         "en_buyuk": [
-          80.0,
-          80.0,
+          250.0,
+          250.0,
           2.0
         ]
       },
@@ -464,6 +503,10 @@
         {
           "gltf_malzeme": 2,
           "malzeme": "kaya"
+        },
+        {
+          "gltf_malzeme": 3,
+          "malzeme": "deniz_cayiri"
         }
       ],
       "gorsel": [
@@ -476,15 +519,21 @@
           "dugum": 2,
           "ad": "kayalar",
           "kosul": "her_zaman"
+        },
+        {
+          "dugum": 3,
+          "ad": "bitkiler",
+          "kosul": "her_zaman"
         }
       ],
       "carpisma": [
         {
-          "dugum": 3,
+          "dugum": 4,
           "ad": "COL_taban",
           "ayristirma": "yok"
         }
-      ]
+      ],
+      "taban_derinligi_m": 0.0005
     },
     {
       "kimlik": "torpido_ida0",
