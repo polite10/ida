@@ -124,6 +124,53 @@ senaryo::Deger a5_degeri(const nlohmann::json& j)
     return j.is_number() ? Deger::yeni_sayi(j.get<double>()) : Deger{};
 }
 
+// A5-K98 (Ek E `[[kosullu]]`, `olaylar[].…` satırları): çözümlenmiş biçimde zorunlu olan ama kaynak dosyada
+// yazılmayan olay alanlarının varsayılanları. Senaryo çözümleyicisi aynı kuralı dosyadaki olaylara uygular
+// (`sim/senaryo/src/cozumleme.cpp`, adım 5a; veri `sim/senaryo/veri/ek_e.toml`); o işlev kütüphanenin içindedir
+// ve tek bir olay için dışa açık değildir, bu yüzden aynı satırlar burada yinelenir (A5'te bu satırlar
+// değişirse ikisi birlikte güncellenmelidir):
+//   sure_ns                  sinif ∈ {sensor, aktuator, guc, protokol} ya da tur = kesinti   → 0
+//   zaman_deseni             sinif = sensor                                                  → {}
+//   zaman_deseni.tur         sinif = sensor                                                  → "surekli"
+//   sira_boz                 sinif = sensor                                                  → false
+//   kanal_maskesi            sinif = sensor                                                  → 4294967295
+// Elle arıza tanımı A5 doğrulayıcısına (`cozumlenmis_yukle`, çözümlenmiş biçim ister) verilmeden önce bununla
+// tamamlanır; böylece panelin gönderdiği yalın gövde, dosyada yazılmış bir arıza ile aynı biçime gelir.
+// Yalnız eksik anahtarlar yazılır (`yaz_yoksa`); verilen değer asla değiştirilmez.
+void a5_olay_varsayilanlari(senaryo::Deger& olay)
+{
+    using senaryo::Deger;
+    if (!olay.tablo_mu()) {
+        return;
+    }
+    const Deger* s = olay.bul("sinif");
+    if (s == nullptr || !s->dizgi_mi()) {
+        return;
+    }
+    const std::string sinif = s->dizgi;
+    const Deger* t = olay.bul("tur");
+    const bool kesinti = t != nullptr && t->dizgi_mi() && t->dizgi == "kesinti";
+    if (olay.bul("sure_ns") == nullptr &&
+        (sinif == "sensor" || sinif == "aktuator" || sinif == "guc" || sinif == "protokol" || kesinti)) {
+        olay.tablo["sure_ns"] = Deger::yeni_tamsayi(0);
+    }
+    if (sinif != "sensor") {
+        return;
+    }
+    if (olay.bul("zaman_deseni") == nullptr) {
+        olay.tablo["zaman_deseni"] = Deger::yeni_tablo();
+    }
+    if (Deger* zd = olay.bul("zaman_deseni"); zd != nullptr && zd->tablo_mu() && zd->bul("tur") == nullptr) {
+        zd->tablo["tur"] = Deger::yeni_dizgi("surekli");
+    }
+    if (olay.bul("sira_boz") == nullptr) {
+        olay.tablo["sira_boz"] = Deger::yeni_mantiksal(false);
+    }
+    if (olay.bul("kanal_maskesi") == nullptr) {
+        olay.tablo["kanal_maskesi"] = Deger::yeni_tamsayi(4294967295LL);
+    }
+}
+
 bool sayisal_sensor_turu(sensor::SensorTuru t) noexcept
 {
     switch (t) {
@@ -393,21 +440,36 @@ void ArizaDagitici::dunya_kur(const sensor::SensorKumesiAyari& sa, const sonar::
                      sayisal_hedefler,
                      nlohmann::json{{"type", "object"},
                                     {"required", {"ofset"}},
-                                    {"properties", {{"ofset", {{"type", "number"}, {"default", 0.0}}}}}},
+                                    {"properties",
+                                     {{"ofset",
+                                       {{"type", "number"},
+                                        {"default", 0.0},
+                                        {"description",
+                                         "Kanal birimi cinsinden; kaydın her kanalına eklenir (y ← y + ofset). Basınç sensöründe "
+                                         "Pa (4900 Pa ≈ 0,5 m derinlik), manyetometrede T; öteki sensörlerde A5 Tablo 3.10-A'daki "
+                                         "kanal birimi."}}}}}},
                      false));
         ekle_tur("sensor", "olcek", "sensor",
                  katalog_sensor_sema(
                      sayisal_hedefler,
                      nlohmann::json{{"type", "object"},
                                     {"required", {"olcek"}},
-                                    {"properties", {{"olcek", {{"type", "number"}, {"default", 1.0}}}}}},
+                                    {"properties",
+                                     {{"olcek",
+                                       {{"type", "number"},
+                                        {"default", 1.0},
+                                        {"description", "Boyutsuz çarpan (y ← olcek · y)."}}}}}},
                      false));
         ekle_tur("sensor", "suruklenme_dogrusal", "sensor",
                  katalog_sensor_sema(
                      sayisal_hedefler,
                      nlohmann::json{{"type", "object"},
                                     {"required", {"oran"}},
-                                    {"properties", {{"oran", {{"type", "number"}, {"default", 0.0}}}}}},
+                                    {"properties",
+                                     {{"oran",
+                                       {{"type", "number"},
+                                        {"default", 0.0},
+                                        {"description", "Kanal birimi / s (y ← y + oran · (t − t_başlangıç))."}}}}}},
                      false));
         ekle_tur("sensor", "suruklenme_ustel", "sensor",
                  katalog_sensor_sema(
@@ -415,15 +477,27 @@ void ArizaDagitici::dunya_kur(const sensor::SensorKumesiAyari& sa, const sonar::
                      nlohmann::json{{"type", "object"},
                                     {"required", {"son_deger", "tau_ns"}},
                                     {"properties",
-                                     {{"son_deger", {{"type", "number"}, {"default", 0.0}}},
-                                      {"tau_ns", {{"type", "integer"}, {"minimum", 1}, {"default", 1000000000LL}}}}}},
+                                     {{"son_deger",
+                                       {{"type", "number"},
+                                        {"default", 0.0},
+                                        {"description", "Kanal birimi cinsinden; sürüklenmenin varacağı son değer."}}},
+                                      {"tau_ns",
+                                       {{"type", "integer"},
+                                        {"minimum", 1},
+                                        {"default", 1000000000LL},
+                                        {"description", "Zaman sabiti, ns."}}}}}},
                      false));
         ekle_tur("sensor", "gurultu_artisi", "sensor",
                  katalog_sensor_sema(
                      sayisal_hedefler,
                      nlohmann::json{{"type", "object"},
                                     {"required", {"k"}},
-                                    {"properties", {{"k", {{"type", "number"}, {"minimum", 1.0}, {"default", 2.0}}}}}},
+                                    {"properties",
+                                     {{"k",
+                                       {{"type", "number"},
+                                        {"minimum", 1.0},
+                                        {"default", 2.0},
+                                        {"description", "Boyutsuz; kanalın nominal gürültü sigması çarpanı (≥ 1)."}}}}}},
                      false));
         ekle_tur("sensor", "sicrama", "sensor",
                  katalog_sensor_sema(
@@ -431,8 +505,17 @@ void ArizaDagitici::dunya_kur(const sensor::SensorKumesiAyari& sa, const sonar::
                      nlohmann::json{{"type", "object"},
                                     {"required", {"p", "genlik"}},
                                     {"properties",
-                                     {{"p", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 1.0}, {"default", 0.1}}},
-                                      {"genlik", {{"type", "number"}, {"minimum", 0.0}, {"default", 1.0}}}}}},
+                                     {{"p",
+                                       {{"type", "number"},
+                                        {"minimum", 0.0},
+                                        {"maximum", 1.0},
+                                        {"default", 0.1},
+                                        {"description", "Her örnekte sıçrama olasılığı (boyutsuz, 0–1)."}}},
+                                      {"genlik",
+                                       {{"type", "number"},
+                                        {"minimum", 0.0},
+                                        {"default", 1.0},
+                                        {"description", "Sıçrama genliği, kanal birimi cinsinden (örn. basınçta Pa)."}}}}}},
                      false));
     }
     if (!tum_hedefler.empty()) {
@@ -448,8 +531,16 @@ void ArizaDagitici::dunya_kur(const sensor::SensorKumesiAyari& sa, const sonar::
                      nlohmann::json{{"type", "object"},
                                     {"required", {"gecikme_ns"}},
                                     {"properties",
-                                     {{"gecikme_ns", {{"type", "integer"}, {"minimum", 0}, {"default", 100000000LL}}},
-                                      {"titresim_ns", {{"type", "integer"}, {"minimum", 0}, {"default", 0}}}}}},
+                                     {{"gecikme_ns",
+                                       {{"type", "integer"},
+                                        {"minimum", 0},
+                                        {"default", 100000000LL},
+                                        {"description", "Teslim gecikmesi, ns."}}},
+                                      {"titresim_ns",
+                                       {{"type", "integer"},
+                                        {"minimum", 0},
+                                        {"default", 0},
+                                        {"description", "Gecikmeye eklenen düzgün titreşimin yarı genişliği, ns (≤ gecikme_ns)."}}}}}},
                      true));
     }
 
@@ -464,7 +555,13 @@ void ArizaDagitici::dunya_kur(const sensor::SensorKumesiAyari& sa, const sonar::
                    {"siddet",
                     {{"type", "object"},
                      {"required", {"carpan"}},
-                     {"properties", {{"carpan", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 1.0}, {"default", 0.5}}}}}}}}}});
+                     {"properties",
+                      {{"carpan",
+                        {{"type", "number"},
+                         {"minimum", 0.0},
+                         {"maximum", 1.0},
+                         {"default", 0.5},
+                         {"description", "Boyutsuz itki çarpanı (F ← carpan · F); 0 = itki yok, 1 = arızasız."}}}}}}}}}});
     ekle_tur("aktuator", "esc_sinyal_kaybi", "itici",
              nlohmann::json{{"type", "object"},
                             {"required", {"hedef"}},
@@ -481,7 +578,12 @@ void ArizaDagitici::dunya_kur(const sensor::SensorKumesiAyari& sa, const sonar::
                    {"siddet",
                     {{"type", "object"},
                      {"required", {"carpan"}},
-                     {"properties", {{"carpan", {{"type", "number"}, {"minimum", 1.0}, {"default", 2.0}}}}}}}}}});
+                     {"properties",
+                      {{"carpan",
+                        {{"type", "number"},
+                         {"minimum", 1.0},
+                         {"default", 2.0},
+                         {"description", "Boyutsuz direnç çarpanı (R_top ← carpan · R_top, ≥ 1)."}}}}}}}}}});
     ekle_tur("guc", "bara_kopmasi", "yok",
              nlohmann::json{{"type", "object"},
                             {"properties", {{"sure_ns", {{"type", "integer"}, {"minimum", 0}, {"default", 0}}}}}});
@@ -784,6 +886,7 @@ a3::ArizaHazirlik ArizaDagitici::hazirla(std::string_view tanim_json, std::int64
     // araç bağlamını kullan, zaman çizelgesini yalnız denetlenecek olayla değiştir.
     if (a5_agaci) {
         senaryo::Deger olay = a5_degeri(j);
+        a5_olay_varsayilanlari(olay);   // K81: A5'in tanımladığı varsayılanlar (dosyadaki arıza ile aynı kural)
         olay.tablo.erase("baslangic");
         olay.tablo.insert_or_assign("zaman_ns", senaryo::Deger::yeni_tamsayi(baslangic_ns));
         olay.tablo.try_emplace("kimlik", senaryo::Deger::yeni_dizgi("A3ElleAriza"));
@@ -883,15 +986,13 @@ a3::ArizaHazirlik ArizaDagitici::hazirla(std::string_view tanim_json, std::int64
         }
         pod.kanal_maskesi = 0xFFFFFFFFu;
 
-        // sira_boz (yalnız gec_teslim)
+        // sira_boz (A5-K67: `sensor` sınıfının her türünde bulunabilir; çözümlenmiş biçimde zorunludur, varsayılan
+        // false). Yalnız `gec_teslim` etkisinde kullanılır (sensör kümesi); öteki türlerde etkisizdir, reddedilmez.
         if (const auto sbit = j.find("sira_boz"); sbit != j.end()) {
             if (!sbit->is_boolean()) {
                 bulgu_ekle(bulgular, "A5-K65", "tanim.sira_boz", "sira_boz mantıksal olmalıdır");
             } else {
                 pod.sira_boz = sbit->get<bool>();
-                if (tur_tamam && st != sensor::ArizaTuru::gec_teslim) {
-                    bulgu_ekle(bulgular, "A5-K65", "tanim.sira_boz", "sira_boz yalnız gec_teslim türünde kullanılabilir");
-                }
             }
         }
 
