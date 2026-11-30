@@ -1584,7 +1584,7 @@ struct Cekirdek::Ic {
                 .metin("a3_surumu", kA3Surumu)
                 .metin("katalog_ozeti", katalog_ozeti)
                 .metin("ws_alt_protokolu", kWsAltProtokolu)
-                .metin("a6_surumu", "1.0")
+                .metin("a6_surumu", kBildirilenA6Surumu)
                 .metin("sim_surumu", kirp_utf8(ayar.sim_surumu, 128))
 #if defined(_WIN32)
                 .metin("platform", "windows-x64");

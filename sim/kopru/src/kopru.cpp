@@ -562,6 +562,8 @@ void Kopru::Ic::kart_cercevesi(const ida_link_cerceve_t& fr)
         kart.durum.param_store = m.param_store;
         kart.durum.param_blob_crc = m.param_blob_crc;
         kart.durum.boot_count = m.boot_count;
+        kart.durum.mission_state = m.mission_state;
+        kart.durum.mission_item = m.mission_item;
         break;
     }
     case MAVLINK_MSG_ID_IDA_NAV: {

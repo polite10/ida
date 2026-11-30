@@ -1060,6 +1060,7 @@ export class SahteDunya {
     const q = eulerdenKuaterniyon(o.yatis + 0.003, o.yunuslama - 0.002, yon);
     const c = Math.cos(o.yon);
     const s = Math.sin(o.yon);
+    const sonGorevOgesi = YOL_NOKTALARI.length + 1;
     return {
       kart_t_ns: olcumT,
       acilis_sayaci: this.kartAcilis,
@@ -1073,6 +1074,11 @@ export class SahteDunya {
       derinlik_m: o.d + g.d,
       batarya_soc: Math.max(0, o.soc - 0.015),
       adim_suresi_us: Math.round(190 + 25 * this.rnd.duz()),
+      // A3 1.0.4: plan sırası `cozumlenmisSenaryo().gorev.ogeler` ile aynıdır (0 dalış, 1…N yol
+      // noktaları, N+1 yüzeye çıkış). Silahlanmadan önce LOADED (1), sonra RUNNING (2), yüzeye
+      // çıkış bitince COMPLETE (4); COMPLETE'te sıra son öğede kalır (çekirdekteki gibi).
+      gorev_durumu: o.yolNoktasi > YOL_NOKTALARI.length ? 4 : o.silahli ? 2 : 1,
+      gorev_ogesi: Math.min(o.yolNoktasi + 1, sonGorevOgesi),
     };
   }
 

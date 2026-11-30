@@ -217,6 +217,10 @@ struct KartDurum {
     std::uint32_t fs_reasons = 0;
     std::uint32_t param_blob_crc = 0;
     std::uint32_t boot_count = 0;
+    // A3 kart/durum.gorev_durumu ve gorev_ogesi için (A3 1.0.4); köprü bunları yalnız aktarır,
+    // aralık denetimi ve kabul kararı bu alanlara bakmaz.
+    std::uint8_t mission_state = 0;   // A4 IDA_MS_*
+    std::uint16_t mission_item = 0;   // yürütülen öğe indisi
 };
 
 // IDA_CORE_COUNTERS (A4 ida_core_counters_t; ada göre).

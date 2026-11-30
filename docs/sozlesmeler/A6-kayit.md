@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Sözleşme | A6 |
-| Sürüm | 1.0.1 (2026-11-29; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0 2026-11-21'de donduruldu; dosya sürümü `a6_surumu = 1.0` ve `a6-kanallar.json` değişmedi |
+| Sürüm | 1.0.2 (2026-12-01; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0.1 2026-11-29; 1.0 2026-11-21'de donduruldu; 1.0.2 ile dosya sürümü `a6_surumu = 1.1` oldu ve `a6-kanallar.json` değişti (A6-K47; 1.0.2 notu) |
 | Durum | **Donduruldu (2026-11-21; kullanıcı kararı K20).** Fark incelemesi turunun (D-17…D-27) düzeltmeleri sol'a yeniden incelettirilmedi; kalan hatalar uygulama sırasında bulunur ve küçük sürüm artışıyla (1.0.x) düzeltilir. |
 | Tarih | 2026-11-19; düzeltme turu 1: 2026-11-20 (`docs/sozlesmeler/inceleme/A3A6-yanit.md`); düzeltme turu 2: 2026-11-20 (`docs/sozlesmeler/inceleme/A3A6-yanit-2.md`); çapraz uyum turu: 2026-11-20 (`docs/gorevler/W1-uyum.md`, §12) |
 | Görev | `docs/gorevler/W1-A3A6.md` |
@@ -148,6 +148,8 @@ MCAP biçimi birincil kaynaktan doğrulandı (https://mcap.dev/spec ve https://m
 ### 3.4 Yük düzenleri
 
 A3 ile ortak yüklerin tabloları A3 §3.4'tedir ve burada yinelenmez: `yuk_calistirma_durum`, `yuk_sayac_gercek_zaman`, `yuk_olay`, `yuk_fizik_durum`, `yuk_kart_durum`, `yuk_atis_durum`, `yuk_emniyet_girdiler`, `yuk_ariza_etkin`, sensör yükleri (`yuk_imu` … `yuk_firlatici`), `yuk_ping360`, `yuk_ping1d`, `yuk_algilama_kayit`. Tel tipleri A3 §3.1'deki gibidir. A6'ya özgü yükler:
+
+**1.0.2 notu (W5-K73; mimar kararı 2026-12-01; A3 1.0.4 ile birlikte) — `yuk_kart_durum` sonuna iki alan:** A3 ile ortak `yuk_kart_durum` yükünün sonuna `gorev_durumu` (u8; A1 `IDA_STATUS.mission_state`; yok: 255) ve `gorev_ogesi` (u16; A1 `IDA_STATUS.mission_item`) eklendi; tablo ve anlamlar A3 §3.4'tedir (A3 1.0.4 notu). Bu yükü taşıyan `kart/durum` ve `yer_istasyonu/durum` kanallarının `kanal_surumu` değeri A3 ile birlikte 2 oldu (A6-K47); şema kaydının adı `ida.yuk_kart_durum.v2`'dir (§3.2). Kanalların kademesi, kayıt hızı, zaman anlamı ve tekrar düzeyi değişmedi. `kanal_surumu` 1 düzeni ilk 12 alandır (68 bayt), 2 düzeni 14 alandır (71 bayt).
 
 #### `yuk_a1_blok`
 
@@ -615,6 +617,7 @@ A3 ile ortak yüklerin tabloları A3 §3.4'tedir ve burada yinelenmez: `yuk_cali
 ### 4.9 Sürüm uyumluluğu
 
 - **A6-K47** `a6_surumu` `büyük.küçük` biçimindedir; bu sözleşme `1.0`'dır. Küçük artış yalnız yeni kanal, var olan yükün sonuna alan (o kanalın `kanal_surumu` bir artar), yeni üst veri anahtarı ya da yeni ek ekleyebilir; başka her değişiklik büyük artıştır. A3 ile ortak kanallarda `kanal_surumu` A3 ile birlikte değişir.
+  - **1.0.2 notu (W5-K73):** Dosya sürümü (`a6_surumu`) `1.1`'dir: `yuk_kart_durum` yükünün sonuna iki alan eklendi (§3.4'ün 1.0.2 notu) ve bu, bu maddeye göre küçük artıştır. Yukarıdaki "bu sözleşme `1.0`'dır" ifadesinin yerine bu not geçerlidir. Büyük sürüm değişmedi: `1.1` okuyucu `a6_surumu = 1.0` dosyaları okur ve o dosyalardaki `kanal_surumu` 1 `kart/durum` ve `yer_istasyonu/durum` iletilerinde iki yeni alanı "yok" sayar (A6-K48; şema karşılaştırması yalnız aynı `kanal_surumu`'nda yapılır, A6-K49); `1.0` okuyucu `1.1` dosyada bu iki kanalın iletilerinin ilk 12 alanını okur, sondaki 3 baytı yok sayar. Açılış üst verisindeki `a3_surumu` da `1.1` yazılır (A3 1.0.4).
 - **A6-K48** Okuyucu aynı büyük sürümdeki dosyayı okur; bilinmeyen kanalı atlar; bildiğinden büyük `kanal_surumu`'lu iletide bildiği alanları okur ve sondaki fazla baytları yok sayar, küçük `kanal_surumu`'lu iletide eksik sondaki alanları "yok" sayar (A3-K19 ile aynı kural). Farklı büyük sürümdeki dosyayı okumaz (`kayit_okunamadi`).
 - **A6-K49** Okuyucu, dosyadaki şema `data`'sının kendi bildiği aynı `kanal_surumu`'lu yük tanımıyla aynı olmadığını görürse o kanalı okumaz ve uyarı verir (sürüm kuralı ihlali).
 - **A6-K50** Her dosya, kendisini yazan sürümün `a6-kanallar.json` dosyasını ek olarak taşır; dışa aktarıcı yeni bir okuyucu olmadan eski dosyayı bu ekle çözebilir.
@@ -827,6 +830,7 @@ Bu turda `docs/gorevler/W1-uyum.md`'nin A6'ya düşen maddeleri işlendi; kural 
 |---|---|---|
 | 1.0 | 2026-11-21 | Donduruldu (kullanıcı kararı K20). |
 | 1.0.1 | 2026-11-29 | W5 mimar kararlarının ve PR #52 incelemesinin notları (K35: sözleşmelerin tamamlanması). `docs/sozlesmeler/sema/a6-kanallar.json`, yük düzenleri ve kanal kataloğu değişmedi; yeni kural numarası yok. |
+| 1.0.2 | 2026-12-01 | W5-K73 (A3 1.0.4 ile birlikte): ortak `yuk_kart_durum` yükünün sonuna `gorev_durumu` ve `gorev_ogesi`; `kart/durum` ve `yer_istasyonu/durum` `kanal_surumu` 2. **Dosya biçimi değişti:** dosya sürümü (`a6_surumu`) `1.1` oldu (A6-K47), `a6-kanallar.json` değişti. Öteki yükler, kanallar, üst veri anahtarları ve ekler değişmedi; yeni kural numarası yok. |
 
 **1.0.1 notları** (hepsi `sim/kayit` ve `sim/sunucu` koduyla karşılaştırıldı; yeni test koşturulmadı):
 
@@ -839,3 +843,11 @@ Bu turda `docs/gorevler/W1-uyum.md`'nin A6'ya düşen maddeleri işlendi; kural 
 | W5-K40 | §3.1; çapraz: A6-K01 | `ida_sim` kaydı yalnız `--kayit-dizini` ile açar |
 
 **Bu sürümde yapılmayanlar:** `yuk_kayit_eksik.neden` kapalı listesine sıra sınırı için ayrı değer eklenmesi (şema değişikliği; PR #52 incelemesinde "küçük sürüm adayı"; mimar kararı yok; bugün `yazma_hatasi` kullanılıyor).
+
+**1.0.2 notları:**
+
+| Kaynak | Not düşülen yer | Konu |
+|---|---|---|
+| W5-K73 | §3.4 (ortak yükler); A6-K47 | `yuk_kart_durum` sonuna `gorev_durumu` ve `gorev_ogesi`; iki kanalın `kanal_surumu` 2; dosya sürümü `1.1` |
+
+**1.0.2 ve dosya sürümü:** Bu bölümün başındaki "Dosya sürümü (`a6_surumu`) ayrıdır: 1.0.x onu değiştirmez" cümlesi 1.0.1 için doğrudur; 1.0.2 için bu not geçerlidir. 1.0.2 bir belge düzeltmesi değil, mimar kararıyla (W5-K73) yapılmış bir yük eklemesidir: A6-K47'nin küçük artışta izin verdiği türdendir ve dosya sürümünü `1.0`'dan `1.1`'e çıkarır. Belge numarası 1.0.x dizisinde bırakıldı; belge sürümü ile dosya sürümü ayrı numaralardır. Var olan maddelerin metni ve numaraları değişmedi; belgenin başındaki sürüm satırı dışında yalnız ekleme yapıldı.

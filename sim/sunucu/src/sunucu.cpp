@@ -4724,7 +4724,11 @@ void Calistirici::kart_yayinla(std::uint64_t b)
                 k.kip = kb.durum.mode;
                 k.silahli = kb.durum.armed;
                 k.saglik = kb.durum.health;
+                // A3 1.0.4 (W5-K73): A1 `mission_state` ve `mission_item`, dönüşümsüz.
+                k.gorev_durumu = kb.durum.mission_state;
+                k.gorev_ogesi = kb.durum.mission_item;
             } else {
+                // `kip` ve `gorev_durumu` yapının "yok" (255) ilk değerinde, `gorev_ogesi` 0'da kalır.
                 k.silahli = 255u;
             }
             if (kb.nav.var) {

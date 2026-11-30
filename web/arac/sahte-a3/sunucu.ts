@@ -761,7 +761,7 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
         a3_surumu: A3_SURUMU,
         katalog_ozeti: katalogOzeti,
         ws_alt_protokolu: WS_ALT_PROTOKOLU,
-        a6_surumu: '1.0',
+        a6_surumu: '1.1', // A6 1.0.2: dosya sürümü (sim/a3 `kBildirilenA6Surumu` ile aynı)
         sim_surumu: 'sahte-a3 0.1 (W3-web; sahte veri, fizik değil)',
         platform: process.platform === 'win32' ? 'windows-x64' : 'macos-arm64',
       });

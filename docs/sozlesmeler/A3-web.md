@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Sözleşme | A3 |
-| Sürüm | 1.0.3 (2026-11-29; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0.2 2026-11-29; 1.0.1 2026-11-24; 1.0 2026-11-21'de donduruldu; tel sürümü (`a3_surumu`) `1.0` ve `a3-kanallar.json` değişmedi |
+| Sürüm | 1.0.4 (2026-12-01; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0.3 2026-11-29; 1.0.2 2026-11-29; 1.0.1 2026-11-24; 1.0 2026-11-21'de donduruldu; 1.0.4 ile tel sürümü (`a3_surumu`) `1.1` oldu ve `a3-kanallar.json` değişti (A3-K14; 1.0.4 notu) |
 | Durum | **Donduruldu (2026-11-21; kullanıcı kararı K20).** Fark incelemesi turunun (D-17…D-27) düzeltmeleri sol'a yeniden incelettirilmedi; kalan hatalar uygulama sırasında bulunur ve küçük sürüm artışıyla (1.0.x) düzeltilir. |
 | Tarih | 2026-11-19; düzeltme turu 1: 2026-11-20 (`docs/sozlesmeler/inceleme/A3A6-yanit.md`); düzeltme turu 2: 2026-11-20 (`docs/sozlesmeler/inceleme/A3A6-yanit-2.md`); çapraz uyum turu: 2026-11-20 (`docs/gorevler/W1-uyum.md`, §11) |
 | Görev | `docs/gorevler/W1-A3A6.md` |
@@ -305,6 +305,16 @@ Aşağıdaki sensör ve sonar yükleri bu 12 alanla, bu sırayla başlar; tablol
 | `derinlik_m` | f32 | m | yok: NaN | kestirilen derinlik |
 | `batarya_soc` | f32 | - | [0, 1]; yok: NaN | kartın bildirdiği şarj durumu |
 | `adim_suresi_us` | u32 | us | yok: 0xFFFFFFFF | tanısal: kartın son adım süresi; bilinmiyorsa 0xFFFFFFFF |
+| `gorev_durumu` | u8 | - | 0=IDLE, 1=LOADED, 2=RUNNING, 3=PAUSED, 4=COMPLETE, 5=ABORTED; yok: 255 | görev durumu (A1 `IDA_STATUS.mission_state` = A4 `status.mission_state`, `IDA_MS_*`; dönüşümsüz); bilinmiyorsa (henüz `IDA_STATUS` alınmadıysa) 255 |
+| `gorev_ogesi` | u16 | - | tipin aralığı | yürütülen görev öğesinin sıfır tabanlı sırası (A1 `IDA_STATUS.mission_item` = A4 `status.mission_item`; dönüşümsüz); `gorev_durumu` yok (255) ise anlamsızdır ve 0 yazılır |
+
+**1.0.4 notu (W5-K73; mimar kararı 2026-12-01; kaynak `docs/gorevler/inceleme/W5-web-gorev-rapor.md`) — görev durumu ve etkin görev öğesi:** Harita panelinin etkin görev öğesini gösterebilmesi için tablonun son iki satırı (`gorev_durumu`, `gorev_ogesi`) yükün **sonuna** eklendi; önceki 12 alanın sırası, tipi ve anlamı değişmedi (A3-K14). Bu yükü taşıyan iki kanalın (`kart/durum`, `yer_istasyonu/durum`) `kanal_surumu` değeri 1'den 2'ye çıktı; `kanal_surumu` 1 düzeni ilk 12 alandır (68 bayt), `kanal_surumu` 2 düzeni 14 alandır (71 bayt).
+
+- **Değerler:** iki alan kartın A1 `IDA_STATUS` iletisinde bildirdiği `mission_state` ve `mission_item` değerleridir; sim dönüştürmez, aralık denetimi yapmaz. `gorev_ogesi` A4'ün `status.mission_item` alanıdır ("yürütülen öğe indisi"): `RUNNING` ve `PAUSED`'da yürütülen öğenin, yüklü görevin öğe dizisindeki sıfır tabanlı sırasıdır; panel etkin öğeyi yalnız bu iki durumda gösterir. Öteki durumlardaki değeri A3 tanımlamaz, kartın bildirdiği aktarılır (bilgi, bağlayıcı değil: bugünkü çekirdekte `IDLE` ve `LOADED`'da 0, `COMPLETE`'te son öğenin, `ABORTED`'da görevin kesildiği öğenin sırası).
+- **"Yok":** sim karttan henüz geçerli bir `IDA_STATUS` almadıysa `gorev_durumu` 255 (`kip` ve `silahli` ile aynı koşul) ve `gorev_ogesi` 0 yazılır. `gorev_ogesi`'nin ayrı bir "yok" değeri yoktur; `gorev_durumu` "yok" iken okunmaz.
+- **Uyum (A3-K19):** `kanal_surumu` 1 bilen alıcı 2. sürüm çerçevesinde ilk 12 alanı okur, sondaki 3 baytı yok sayar. `kanal_surumu` 2 bilen alıcı 1. sürüm çerçevesinde (eski sunucu, eski kayıt) bu iki alanı "yok" sayar; ilk 12 alanı eksik çerçeve her sürümde bozuktur (A3-K25).
+- **`yer_istasyonu/durum`:** aynı yükü taşır; iki alan `kart/durum` örneğinden değiştirilmeden, öteki alanlarla birlikte emülatörden geçer (A3-K106).
+- **A6:** iki kanal A6 ile ortaktır; A6 1.0.2 aynı alanları ve aynı `kanal_surumu`'nu taşır (A6-K47).
 
 #### `yuk_atis_durum`
 
@@ -885,6 +895,7 @@ Her kural numaralı ve sınanabilirdir. "Sunucu" sim sunucusunun API bileşenidi
 ### 4.2 Sürüm ve el sıkışma
 
 - **A3-K13** A3 sürümü `büyük.küçük` biçimindedir; bu sözleşme `1.0`'dır. HTTP taban yolu `/api/v<büyük>`, WebSocket alt protokolü `ida-a3.v<büyük>`'tür.
+  - **1.0.4 notu (W5-K73):** A3 tel sürümü (`a3_surumu`) `1.1`'dir: `yuk_kart_durum` yükünün sonuna iki alan eklendi (§3.4) ve bu, A3-K14'e göre küçük sürüm artışıdır. Yukarıdaki "bu sözleşme `1.0`'dır" ifadesinin yerine bu not geçerlidir. Büyük sürüm değişmedi: HTTP taban yolu `/api/v1` ve WebSocket alt protokolü `ida-a3.v1` aynıdır; `1.0` ile derlenmiş panel `1.1` sunucuya (ve tersi) bağlanır, farkı uyarı olarak gösterir (A3-K15) ve çerçeveleri A3-K19'a göre okur.
 - **A3-K14** Küçük sürüm artışı yalnız şunları ekleyebilir: yeni kanal; var olan bir yükün **sonuna** alan (o kanalın `kanal_surumu` bir artar); yeni olay türü; yeni hata kodu; yeni ön denetim kodu; JSON nesnelerine isteğe bağlı alan; yeni uç. Başka her değişiklik (alan silme, tip, birim ya da anlam değişikliği, alan sırası, kanal kimliği değişikliği) büyük sürüm artışıdır.
 - **A3-K15** Panel WebSocket açmadan önce `GET /api/v1/surum` çağırır. `a3_surumu`'nun büyük kısmı kendi derlendiği sürümden farklıysa bağlanmaz ve kullanıcıya sürüm uyuşmazlığını gösterir; yalnız küçük kısım ya da `katalog_ozeti` farklıysa bağlanır ve farkı uyarı olarak gösterir.
 - **A3-K16** `katalog_ozeti`, `sha256:` öneki ile sunucuya gömülü `a3-kanallar.json` dosyasının baytlarının SHA-256 özetinin küçük harfli onaltılık gösterimidir. `GET /api/v1/katalog` aynı baytları değiştirmeden döndürür.
@@ -1324,6 +1335,7 @@ Bu turda `docs/gorevler/W1-uyum.md`'nin A3'e düşen maddeleri işlendi; kural n
 | 1.0.1 | 2026-11-24 | Uygulama sırasında (W4) verilen mimar kararlarının notları. Tel biçimi, yük düzenleri, olay türleri, hata kodları, uçlar ve `docs/sozlesmeler/sema/a3-kanallar.json` (dolayısıyla `katalog_ozeti`) değişmedi; yeni kural numarası yok. |
 | 1.0.2 | 2026-11-29 | W4 (duraklatma) ve W5 mimar kararlarının notları (K35: sözleşmelerin tamamlanması). Tel biçimi, yük düzenleri, olay türleri, hata kodları, uçlar ve `a3-kanallar.json` değişmedi; yeni kural numarası yok. |
 | 1.0.3 | 2026-11-29 | Tek not: A3-K77 altında `senaryo/yukle` için bekleme süresi dolduğunda 202 `kuyrukta` (AB-254; bilinçli sapma). Tel sürümü ve `a3-kanallar.json` değişmedi; yeni kural numarası yok. |
+| 1.0.4 | 2026-12-01 | W5-K73: `yuk_kart_durum` yükünün sonuna `gorev_durumu` ve `gorev_ogesi` eklendi; `kart/durum` ve `yer_istasyonu/durum` `kanal_surumu` 2. **Tel biçimi değişti:** tel sürümü (`a3_surumu`) `1.1` oldu (A3-K14), `a3-kanallar.json` ve dolayısıyla `katalog_ozeti` değişti. Öteki yük düzenleri, olay türleri, hata kodları ve uçlar değişmedi; yeni kural numarası yok. |
 
 **1.0.1 notları:**
 
@@ -1350,3 +1362,11 @@ Bu turda `docs/gorevler/W1-uyum.md`'nin A3'e düşen maddeleri işlendi; kural n
 | W4-K19 (a)'nın daraltılması | A3-K54 | 1.0.1 notundaki "1.1 listesindedir" ifadesi kalktı |
 
 **1.0.1'deki "Bu sürümde yapılmayanlar" paragrafının güncel durumu:** orada sayılan iki bölüm (kısıtlayan isteklerde `beklenen_run_id`'nin isteğe bağlı olması; kabul yanıtında güncel `run_id`) artık 1.1 için bekleyen iş değildir (A3-K54'ün 1.0.2 notu). **"Sonraki sürüme" diye bekletilen W4-K27 ve W4-K28 bu sürümde işlendi.** **Karar metni bekleyen not:** `yuk_ping1d` menzil penceresi için karar metni hâlâ yazılmadı.
+
+**1.0.4 notları:**
+
+| Kaynak | Not düşülen yer | Konu |
+|---|---|---|
+| W5-K73 | §3.4 `yuk_kart_durum`; çapraz: A3-K13, A6 1.0.2 | Yükün sonuna `gorev_durumu` ve `gorev_ogesi`; iki kanalın `kanal_surumu` 2; tel sürümü `1.1` |
+
+**1.0.4 ve tel sürümü:** Bu bölümün başındaki "Tel sürümü … ayrıdır: 1.0.x onu değiştirmez" cümlesi 1.0.1–1.0.3 için doğrudur; 1.0.4 için bu not geçerlidir. 1.0.4 bir belge düzeltmesi değil, mimar kararıyla (W5-K73) yapılmış bir tel biçimi eklemesidir: A3-K14'ün küçük sürüm artışında izin verdiği türdendir (var olan yükün sonuna alan) ve tel sürümünü `1.0`'dan `1.1`'e çıkarır. Belge numarası 1.0.x dizisinde bırakıldı; belge sürümü ile tel sürümü ayrı numaralardır. Var olan maddelerin metni ve numaraları değişmedi; belgenin başındaki sürüm satırı dışında yalnız ekleme yapıldı (§3.4 tablosuna iki satır ve not, A3-K13 notu, bu bölüm). Yukarıdaki 1.0.1 ve 1.0.2 notlarında geçen "1.1 listesi" bu tel sürümüyle ilgili değildir: o listedeki iki madde 1.0.2'de geri çekilmişti ve `1.1` yalnız W5-K73'ün alan eklemesini taşır.

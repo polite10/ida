@@ -4,6 +4,7 @@
 #include "a3_baglanti.hpp"
 #include "ida/a3/kaynak.hpp"
 #include "ida/a3/kodlayici.hpp"
+#include "ida/a3/sunucu.hpp"
 #include "ida/kayit/coz.hpp"
 #include "ida/kayit/okuyucu.hpp"
 #include "ida/kopru/kopru.hpp"
@@ -24,6 +25,11 @@
 namespace ida::sunucu {
 
 namespace {
+
+// `GET /api/v1/surum`'un bildirdiği `a6_surumu` ile kayıt yazıcısının yazdığı dosya sürümü aynı
+// olmalı (A3 §3.6, A6-K47); `sim/a3` kayıt kitaplığını görmediği için eşitlik burada denetlenir.
+static_assert(a3::kBildirilenA6Surumu == kayit::kA6Surumu,
+              "a3::kBildirilenA6Surumu, a6-kanallar.json `x_ida_sozlesme.surum` ile aynı olmalı");
 
 constexpr std::size_t kVarsayilanHalkaBayt = std::size_t{16} << 20;   // tahmin (ölçülmedi)
 
@@ -359,7 +365,7 @@ std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar,
 
     // ---- açılış üst verisi (A6 §3.5): elde olanlar; olmayanlar "bilinmiyor" (zorunlu anahtar boş olamaz) ----
     kayit::AcilisUstVerisi uv;
-    uv.a3_surumu = "1.0";
+    uv.a3_surumu = a3::kA3Surumu;
     // Köprünün SIM_HELLO'da bildirdiği (kopru.cpp: proto_major 1, proto_minor 0); köprüde adlandırılmış sabit yok.
     uv.a1_proto_surumu = "1.0";
     uv.a1_dialect_hash = std::to_string(static_cast<std::uint64_t>(IDA_LINK_DIALECT_HASH));

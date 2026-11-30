@@ -231,31 +231,108 @@ export interface YukSonucu<T> {
 }
 
 /**
- * Bir yükü çözer. Yük `uzunluk`'u aşacaksa ya da `surum` < 1 ise `null` döner (bozuk; A3-K25).
- * `surum` > `bilinen` ise bilinen alanlardan sonraki baytlar yok sayılır (A3-K19).
- * Katalogda 1. sürümden sonra eklenmiş alan olmadığından `eksik` şimdilik hep boştur.
+ * A3-K14, K19: 1. sürümden sonra bir yükün SONUNA eklenen alanlar. Anahtar `kanal_surumu`,
+ * değer o sürümde eklenen İLK alanın adıdır; o alandan sonraki girişin alanına (yoksa yükün
+ * sonuna) kadar olan alanlar o sürümle gelmiştir. Tabloda olmayan yükün bütün alanları
+ * 1. sürümündür.
+ *
+ * Katalog (`a3-kanallar.json`) alan başına giriş sürümü taşımadığı için tablo elle tutulur;
+ * kaynağı sözleşmenin sürüm notlarıdır:
+ *   - `yuk_kart_durum` 2: `gorev_durumu`, `gorev_ogesi` (A3 1.0.4, W5-K73).
+ * Bir kanalın `kanal_surumu` katalogda artıp tablo güncellenmezse derleme (aşağıdaki tip
+ * denetimi) ve modül yüklemesi (`yukSurumleriniKur`) hata verir.
+ */
+const SURUM_EKLERI = {
+  yuk_kart_durum: { 2: 'gorev_durumu' },
+} as const satisfies { readonly [Y in YukAdi]?: Readonly<Record<number, keyof YukTipleri[Y] & string>> };
+
+/** Katalogda `kanal_surumu` 1 olmayan kanalların yükleri: hepsi `SURUM_EKLERI`'nde bulunmalı. */
+type SurumluYuk<K = (typeof KANALLAR)[number]> = K extends { readonly kanal_surumu: 1 }
+  ? never
+  : K extends { readonly yuk: infer Y }
+    ? Y
+    : never;
+SURUM_EKLERI satisfies Readonly<Record<SurumluYuk, unknown>>;
+
+interface YukSurumleri {
+  /** İstemcinin bildiği (katalogdaki) `kanal_surumu`. */
+  readonly bilinen: number;
+  /** Alan sırasıyla: alanın yüke eklendiği `kanal_surumu` (azalmayan dizi). */
+  readonly giris: readonly number[];
+}
+
+function yukSurumleriniKur(): ReadonlyMap<YukAdi, YukSurumleri> {
+  const m = new Map<YukAdi, YukSurumleri>();
+  const ekler = SURUM_EKLERI as Readonly<Record<string, Readonly<Record<number, string>> | undefined>>;
+  for (const yukAdi of Object.keys(YUKLER) as YukAdi[]) {
+    const ek = ekler[yukAdi] ?? {};
+    let surum = 1;
+    const giris = (YUKLER[yukAdi] as readonly AlanTanimi[]).map((alan, i) => {
+      if (i > 0 && ek[surum + 1] === alan.ad) surum++;
+      return surum;
+    });
+    // Tablodaki her giriş sırayla bir alana denk gelmeli (ad yanlışsa ya da sıra bozuksa gelmez).
+    if (Object.keys(ek).length !== surum - 1) throw new Error(`SURUM_EKLERI.${yukAdi}: katalogdaki alan sırasıyla uyuşmuyor`);
+    m.set(yukAdi, { bilinen: surum, giris });
+  }
+  for (const k of KANALLAR) {
+    const bilinen = m.get(k.yuk)!.bilinen;
+    if (bilinen !== k.kanal_surumu) {
+      throw new Error(`${k.ad}: katalogda kanal_surumu ${k.kanal_surumu}, SURUM_EKLERI ${bilinen} sürüm tanımlıyor (A3-K14)`);
+    }
+  }
+  return m;
+}
+
+const YUK_SURUMLERI = yukSurumleriniKur();
+
+/** Yükte bulunmayan (A3-K19) alanın yer tutucusu: "yok" değeri varsa `null`, yoksa tipin boş değeri. */
+function eksikDeger(alan: AlanTanimi): unknown {
+  switch (alan.tip) {
+    case 'metin':
+      return '';
+    case 'bayt_dizisi':
+      return new Uint8Array(0);
+    case 'dizi':
+      return [];
+    default: {
+      const tek = alan.yok !== undefined ? null : alan.tip === 'u64' || alan.tip === 'i64' ? 0n : 0;
+      return alan.adet !== undefined ? Array.from({ length: alan.adet }, () => tek) : tek;
+    }
+  }
+}
+
+/**
+ * Bir yükü çözer; `surum` çerçevenin `kanal_surumu`'dur (verilmezse istemcinin bildiği sürüm).
+ *
+ * - `surum` < 1 ise ya da `surum`'de bulunması gereken bir alan `uzunluk`'a sığmıyorsa `null`
+ *   döner (bozuk; A3-K25). Kanal sürümleri 1'den başlar ve küçük sürüm yalnız yükün SONUNA alan
+ *   ekler (A3-K14): her sürüm kendinden önceki sürümlerin bütün alanlarını taşır.
+ * - `surum` istemcinin bildiğinden büyükse bilinen alanlardan sonraki baytlar yok sayılır (A3-K19).
+ * - `surum` istemcinin bildiğinden küçükse o sürümden sonra eklenen alanlar yükten okunmaz, "yok"
+ *   sayılır (A3-K19): adları `eksik`'te döner, değerleri "yok" değeri tanımlı alanda `null`,
+ *   tanımsız alanda tipin boş değeridir (0, '', boş dizi). `eksik`'teki alanın değeri veri değildir.
  */
 export function yukCoz<Y extends YukAdi>(
   yukAdi: Y,
   dv: DataView,
   baslangic: number,
   uzunluk: number,
-  surum = 1,
-  bilinen = 1,
+  surum: number = YUK_SURUMLERI.get(yukAdi)!.bilinen,
 ): YukSonucu<YukTipleri[Y]> | null {
-  // Kanal sürümleri 1'den başlar ve küçük sürüm yalnız yükün SONUNA alan ekler (A3-K14);
-  // dolayısıyla her sürüm 1. sürümün bütün alanlarını taşır. Katalogdaki bütün alanlar
-  // 1. sürümündür: 1'den küçük sürümlü ya da 1. sürüm alanı eksik çerçeve bozuktur ve
-  // panele eksik (null) alanlı nesne ulaşmaz. Yükün sonunda "yok" sayılabilecek alanlar
-  // ancak katalog alan başına giriş sürümü taşıdığında (gelecek sürüm) mümkündür.
   if (surum < 1) return null;
+  const { giris } = YUK_SURUMLERI.get(yukAdi)!;
   const o = new Okuyucu(dv, baslangic, baslangic + uzunluk);
   const d: OkumaDurumu = { gecersiz: [] };
   const eksik: string[] = [];
   const nesne: Record<string, unknown> = {};
   try {
-    void bilinen;
-    for (const alan of YUKLER[yukAdi] as readonly AlanTanimi[]) nesne[alan.ad] = alanOku(o, alan, alan.ad, d);
+    (YUKLER[yukAdi] as readonly AlanTanimi[]).forEach((alan, i) => {
+      if (giris[i]! > surum) {
+        nesne[alan.ad] = eksikDeger(alan);
+        eksik.push(alan.ad);
+      } else nesne[alan.ad] = alanOku(o, alan, alan.ad, d);
+    });
   } catch (h) {
     if (h === TASMA) return null;
     throw h;
@@ -314,7 +391,7 @@ export class Cozucu {
         s.istemci_bilinmeyen_kanal++;
         continue;
       }
-      const sonuc = yukCoz(kanal.yuk, dv, yukBas, baslik.yuk_uzunlugu, baslik.kanal_surumu, kanal.kanal_surumu);
+      const sonuc = yukCoz(kanal.yuk, dv, yukBas, baslik.yuk_uzunlugu, baslik.kanal_surumu);
       if (sonuc === null) {
         s.istemci_bozuk_cerceve++;
         continue;
