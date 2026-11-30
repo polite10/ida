@@ -86,6 +86,10 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 
 **2026-11-25 kullanıcı kararı (K31):** Sonnet agent'ları (`ida-hafif-uygulayici`, `ida-kayit`) ve mimar oturumu `xhigh` effort ile çalışır. Bu karar, `xhigh`'ı yasaklayan eski kuralın ve K28'deki harcama azaltma ilkesinin effort'a ilişkin kısmının önüne geçer. Öteki agent'lar `high`'da kalır.
 
+**2026-11-30 kullanıcı kararı (K39):** Testler durmaya devam eder (K35). Normal yazılım işleri Sol'e (`gpt-6.2-sol`) verilebilir; Antigravity'deki Gemini 4 Neon ve Opus da kullanılabilir. Hedef, projeyi hızla bitiş aşamasına getirmektir.
+
+**2026-12-01 kullanıcı kararı (K40, K41):** Bir model bir işi yapmazsa (güvenlik koruması, kendi reddi) önce kullanıcıya bildirilir; kullanıcının bu tür işler için talimatı işin Neon'a verilmesidir. Boşalan modele başka iş verilir. Mimar yorumu: bu, atış kontrol kodunu (`core/src/atis`) ve kilitlenme/ateş arayüzünü kapsamaz; onlar hiçbir modele verilmez (K34, K35).
+
 Agent tanımları `.claude/agents/` altındadır. `max` effort kullanılmaz; `xhigh` yalnız K31'in saydıklarında kullanılır.
 
 | Agent | Model | Effort | Rol |

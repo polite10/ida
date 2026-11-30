@@ -31,3 +31,19 @@ W4-sunucu-kucuk (#48) ve W5-a2-sunucu (#49; sim tarafında A2 kitaplığı `sim/
 ## Güncelleme (2026-11-25 akşam)
 
 `main`'e girenler #50, #51, #52, #53. Görselleştirici gerçek sim'e bağlı (`viz/calistir.sh --sim scenarios/gorev-havuz-3b.toml`); kayıt kitaplığı `main`'de, bağlama sürüyor (W5-bagla-kayit); görselleştiricinin Windows derlemesi sürüyor (W5-viz-windows). Sıradaki: web uçları ve panelden komut (W5-bagla-kayit `sim/sunucu`'yu bırakınca), W5-atis-platform (emniyet; Fable; sol yenilenmesine yakın), kartta sonar işleme, tekrar sürücüleri, kamera hattı, Windows hedef makinede deneme.
+
+## Güncelleme (2026-12-01)
+
+Kaynak: koda bakılarak yapılan tarama (mimarın bildirdiği; testler duruyor, K35). Tarama sonucu kalan bloklar (yukarıdaki 2026-11-24 tablosundaki yüzdeler eskidir):
+
+- **Kartta sonar işleme:** yer tutucu; çıktısı algılama kaydı olduğu için dağıtılmıyor (K35).
+- **Kayıt tekrar sürücüleri** ve **A3 kayıt/izleme uçları + web paneli:** yok.
+- **Kamera hattı:** yok; sona bırakıldı.
+- **Bağlantı emülatörünün kalan parçaları:** AB-267.
+- **Sonar hesabının işçi iş parçacığına taşınması:** önce `0x424` geçersizliği ayrıştırılmalı (AB-276).
+- **`mission_upload` / `manual` ağ geçidi:** yok.
+- **Süreç gözetmeni:** yok; sona bırakıldı.
+- **Dalga hızlandırması:** AB-269.
+- **Windows'ta deneme:** AB-274.
+
+Bu oturumda bitenler: panelden arıza enjeksiyonu, tek komut başlatıcı ve kılavuz, Windows paket betikleri (denenmedi), 3B görünüm, kart sonar ekranı, A3 görev alanları.
