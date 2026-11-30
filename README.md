@@ -100,6 +100,7 @@ vcpkg-overlay/       depo içi vcpkg portları
 .github/workflows/   otomatik derleme, web ve belge denetimi iş akışları
 docs/DURUM.md        projenin şu anki durumu ve sıradaki adım
 docs/mimari/         mimari belgeler ve açık bulgular kaydı
+docs/kilavuz/        operatör kılavuzu (KULLANIM.md: canlı gösterimin kurulumu ve kullanımı)
 docs/sozlesmeler/    arayüz sözleşmeleri (A1–A8)
 docs/gorevler/       görev belgeleri ve kod inceleme kayıtları
 docs/olcumler/       ölçüm raporları
@@ -136,7 +137,17 @@ Denetimler: `python3 -I tools/denetim/belge-denetimi.py` (belge ve depo), `tools
 
 ## Çalıştırma
 
-Aşağıdakiler `host-release` derlemesini varsayar (`cmake --preset host-release && cmake --build --preset host-release`); komutlar depo kökünden verilir.
+**Tek komutla canlı gösterim** (sim + web panelleri + 3B pencere; Ctrl-C hepsini kapatır). Önce bir kez derleme gerekir (sim, web, 3B eklentisi, Godot: ön koşullar ve komutlar [docs/kilavuz/KULLANIM.md](docs/kilavuz/KULLANIM.md)'de); betik eksik olanı ve onu üreten komutu söyleyip çıkar, kendiliğinden derlemez. Komutlar depo kökünden verilir.
+
+```
+tools/canli.sh --sil      # macOS, kartsız (SIL): açık deniz senaryosu, paneller tarayıcıda, 3B pencere
+tools/canli.sh            # macOS, kartlı (HIL): ST-LINK sanal seri portu kendiliğinden bulunur
+tools\canli.ps1 -Sil      # Windows (bu betik Windows'ta henüz koşturulmadı)
+```
+
+Çalıştırma `--a3-bekle` gereği panelden `Başlat` ile başlar; 3B pencere de o zaman bağlanır. Seçenekler (`--3b-yok`, `--tarayici-yok`, `--seri`, `--senaryo`, `--kademe`, `--kayit-dizini`), panellerin anlamı, sanal acil durdurma, 3B tuşları ve sık görülen sorunlar [docs/kilavuz/KULLANIM.md](docs/kilavuz/KULLANIM.md)'dedir. Varsayılan senaryolar `scenarios/gorev-acik-su-hil.toml` ve eşi `scenarios/gorev-acik-su-sil.toml`'dır (600 s: yüzeyde kısa seyir, 3 m'ye dalış, dört noktalı güzergâhta iki tur, yüzeye çıkış, `DISARM`; sonar açık).
+
+**Parça parça (elle).** Aşağıdakiler `host-release` derlemesini varsayar (`cmake --preset host-release && cmake --build --preset host-release`).
 
 ```
 # Kartsız (SIL), senaryo dosyasından, CSV çıktısıyla
