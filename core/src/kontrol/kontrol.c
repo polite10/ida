@@ -235,7 +235,6 @@ void ida_kon_manual_izle(ida_kon_t *k, const ida_emn_t *e, uint8_t fs, bool gcs_
 void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
                    ida_cmd_result_t *r)
 {
-    (void)b;
     for (uint32_t j = 0u; j < 6u; j++) {
         const float x = cmd->u.manual.axes[j];
         if (!ida_sonlu(x) || (x < -1.0f) || (x > 1.0f)) {
@@ -251,9 +250,13 @@ void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *
         r->reason = (uint16_t)IDA_REASON_BAD_MODE;
         return;
     }
-    (void)memcpy(c->kon.manual_axes, cmd->u.manual.axes, sizeof(c->kon.manual_axes));
-    c->kon.manual_mode = mode;
-    c->kon.manual_var = 1u;
+    /* Arıza adımı eski eksenleri bıraktı. Aynı çağrıda önce kabul edilen HEARTBEAT
+       canlılığı yenileyebilir. Bağlantı yoksa A4 §3.17 sonucu korunur, eksenler saklanmaz. */
+    if (!ida_gor_gcs_kayip(&c->gor) || (c->gor.gcs_son_ns == b->now_w.ns)) {
+        (void)memcpy(c->kon.manual_axes, cmd->u.manual.axes, sizeof(c->kon.manual_axes));
+        c->kon.manual_mode = mode;
+        c->kon.manual_var = 1u;
+    }
     r->ack = (uint8_t)IDA_ACK_ACCEPTED;
     r->reason = (uint16_t)IDA_REASON_NONE;
 }

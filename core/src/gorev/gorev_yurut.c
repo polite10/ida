@@ -26,7 +26,7 @@
  * ivme sınırlı referansın hızlanma ve yavaşlaması dahil dikey süre):
  *   WAYPOINT  yatay uzaklık ≤ p0 ya da bacağın sonu geçildi / KAT·(uzaklık/p1 + D(|Δd|, w)) + PAY
  *   DIVE_TO   |d − depth| ≤ p1, BANT_MS boyunca / KAT·D(|Δd|, min(p0, w)) + BANT_MS + PAY
- *   SURFACE   derinlik ≤ YUZEY_D / KAT·D(d, min(p0, w)) + PAY
+ *   SURFACE   derinlik ≤ YUZEY_D ve paylı GNSS eşiği / KAT·D(d, min(p0, w)) + PAY
  *   HOLD      RUNNING'de konum ve derinlik p1 içinde biriken süre ≥ p0 ve araç o an içeride /
  *             p0 + KAT·(uzaklık/LIM_V + D(|Δd|, w)) + PAY
  *   WAIT_GNSS yükselme: yüzeyde / KAT·D(d, v_asc) + PAY; bekleme: GNSS konumu taze ve istenen fix
@@ -45,6 +45,7 @@
 /* WAIT_GNSS'in doğrulayabildiği en yüksek fix türü: kestirim yalnız 3D ve üstünü füzyonlar
    (kes_yatay.c), türün kendisini görev modülüne taşımaz; DGPS ve RTK istenirse doğrulanamaz. */
 #define FIX_DOGRULANABILIR 2.0f /* IDA_GNSS_FIX_3D */
+#define YUZEY_GNSS_PAY 0.05f /* m; kestirim derinlik eşiğinden sığa doğru en çok 5 cm */
 
 static float uzaklik(const float a[2], const float b[2])
 {
@@ -278,11 +279,19 @@ static bool oge_yurut(ida_gor_t *g, const ida_gor_girdi_t *gi)
         }
         break;
     }
-    case IDA_MI_SURFACE:
+    case IDA_MI_SURFACE: {
+        const float gnss_d = ida_prm_f32(p, IDA_PRM_kes_yuzey_d);
+        const float bitis_d = gnss_d - en_az(YUZEY_GNSS_PAY, 0.5f * gnss_d);
         hedef_tut(v, v->oge_ne, v->oge_yon);
-        hedef_dikey(v, 0.0f, en_az(o->p[0], ref), yuzey_d);
-        bitti = g->yuzeyde;
-        break;
+        /* Yüzey rejimi dikey itkiyi erken kesmesin. Son öğeyse DEPTH_HOLD, bitişteki
+           sığ derinliği yakalar. GNSS kapısı kesin < kullandığı için sıfır payla bitirme. */
+        v->hedef.dikey = (uint8_t)IDA_GOR_HD_DERINLIK;
+        v->hedef.hedef_d = 0.0f;
+        v->hedef.dikey_hiz = en_az(o->p[0], ref);
+        const bool ulasti = g->yuzeyde && (bitis_d < gnss_d) && (d <= bitis_d);
+        v->hedef.asama = ulasti ? (uint8_t)IDA_PH_SURFACE_TRANSIT : (uint8_t)IDA_PH_ASCENT;
+        return ulasti;
+    }
     case IDA_MI_HOLD: {
         hedef_tut(v, v->oge_hedef_ne, v->oge_yon);
         hedef_dikey(v, o->derinlik, ref, yuzey_d);

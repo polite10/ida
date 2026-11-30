@@ -1,0 +1,17 @@
+# W5 ortak çekirdek yüzeye çıkış ve S3 düzeltmeleri
+
+## 1. `SURFACE` ve GNSS
+
+Eski `SURFACE` bitişi, geçerli derinliğin `YUZEY_D` (varsayılan 0,30 m) veya daha sığ olmasına bakıyordu. Son öğe bitince AUTO aynı çağrıda `DEPTH_HOLD`’a iniyor ve o derinlik tutma hedefi olarak yakalanıyordu. Kestirimin GNSS derinlik kapısı ise basınç destekli ufuk derinliğinin `KES_YUZEY_D`’den (varsayılan 0,20 m) kesin sığ olmasını istiyor. Bu iki koşul mimarın bildirdiği SIL bulgusuyla uyumludur. Mimar, 475. saniyedeki çıkışta antenin yaklaşık 7,9 cm su altında kaldığını ve 590. saniyedeki `DISARM`’a kadar konumun düzeltilmediğini bildirdi. [Görev ve tutma](../../../core/src/gorev/gorev.c#L132) · [Görev parametresi](../../../core/src/gorev/gorev_param.def#L26) · [Kestirim parametresi](../../../core/src/kestirim/kestirim_param.def#L102) · [GNSS kapısı](../../../core/src/kestirim/kes_yatay.c#L606) · [SIL prova kaydı](../../olcumler/W5-canli-uctan-uca.md#1-kurulum)
+
+`SURFACE` bitene kadar 0 m’ye doğru etkin derinlik kontrolü kullanır. Bitiş için geçerli derinlik hem `YUZEY_D`’yi hem de `KES_YUZEY_D − min(0,05 m, KES_YUZEY_D / 2)` sınırını sağlamalıdır. Varsayılan bitiş sınırı 0,15 m’dir. Son öğede `DEPTH_HOLD`, aynı çağrıda bu sığ derinliği devralır. Pozitif pay üretilemezse öğe mevcut zaman aşımı yolunu izler. Bitiş koşulu GNSS’in derinlik kapısını hedefler. Ölçüm kalitesi, basınç desteği ve GNSS nitelendirmesi kestirimde değerlendirilir. Pay bir tasarım seçimidir ve SIL’de doğrulanmadı. [Yürütücü](../../../core/src/gorev/gorev_yurut.c#L282) · [Güdümün dikey kanal seçimi](../../../core/src/gudum/gudum_oto.c#L299) · [Tutma isteği](../../../core/src/gorev/istek.c#L23)
+
+## 2. Bağlantı kaybında `MANUAL` (S3)
+
+Arıza değerlendirmesi `GCS_1` etkinken eski eksenleri bırakıyor, ardından işlenen `MANUAL` yeni eksenleri aynı çağrının kontrol adımına yetiştirebiliyordu. Şimdi geçerli komut A4’teki `ACCEPTED / NONE` sonucunu alır ve bağlantı kaybı sürerken eksenler saklanmaz. Aynı çağrıda önce işlenen ve kabul edilen `HEARTBEAT` canlılığı yeniler. `HEARTBEAT`’ten önce gelen komutun eksenleri sonradan uygulanmaz. Kontrolün mevcut arıza önceliği geçerlidir. [S3 incelemesi](W5-cekirdek-sol-inceleme.md#düzeltme-turunun-doğrulaması-mimar-2026-11-29) · [Çağrı sırası](../../../core/src/cerceve/cerceve.c#L467) · [Komut işleyicisi](../../../core/src/kontrol/kontrol.c#L235) · [A4 §3.17](../../sozlesmeler/A4-port.md#317-komut-ret-nedenleri-a4-k124-kapalı-tablo)
+
+## Beklentiler ve doğrulama
+
+- `test_surface_bitis_ve_zaman_asimi` içindeki `IDA_GOR_HD_YUZEY` ve 0,25 m’de bir sonraki öğeye geçiş beklentileri eskidi. [Görev testi](../../../core/test/gorev/test_gorev_yurut.c#L158)
+- Parametre tablosuna ve varsayılanlarına dokunulmadığı için bu değişiklik yeni bir altın özet farkı üretmiyor. Kaynaktan hesaplanan şema 219 parametre, 3 436 B kanonik metin ve `0xF24875938272D9BB` özetini veriyor. `test_param_hiz.c`’deki 209 parametreli şemaya ait altın değerler ve `test_komut.c`’deki `MANUAL → UNSUPPORTED` beklentisi bu işten önce de eskiydi. [Şema hesabı](../../../core/src/param/param.c#L165) · [Altın değerler](../../../core/test/test_param_hiz.c#L389) · [Komut testi](../../../core/test/test_komut.c#L116)
+- Çağrı ve tutma akışı kaynak üzerinden denetlendi. Test yazılmadı, değiştirilmedi veya koşturulmadı. Derleme yapılmadı. GNSS’in fiilen yeniden konum düzeltmesi üretmesi, yüzeydeki gerçek derinlik ve S3’ün çalışma zamanı davranışı doğrulanmadı.

@@ -538,10 +538,12 @@ AUTO kipi görev `RUNNING` ya da `PAUSED` iken sürer; görev başka durumdaysa 
 |---|---|---|---|
 | `WAYPOINT` | bacak: önceki öğe yol noktasıysa onun hedefinden, değilse öğe başındaki konumdan hedefe ILOS, hız `p1`; derinlik `depth` (≤ `YUZEY_D` ise yüzey seyri) | yatay uzaklık ≤ `p0` ya da bacağın sonunun dikmesi geçildi | `KAT·(uzaklık/p1 + D(|Δd|, w)) + PAY` |
 | `DIVE_TO` | öğe başındaki konum ve yönde tutma; derinlik `depth`, hız `min(p0, w)` | `|d − depth| ≤ p1`, `BANT_MS` kesintisiz | `KAT·D(|Δd|, min(p0, w)) + BANT_MS + PAY` |
-| `SURFACE` | tutma; yüzeye, hız `min(p0, w)` | `d ≤ YUZEY_D` | `KAT·D(d, min(p0, w)) + PAY` |
+| `SURFACE` | yatay tutma; etkin derinlik kontrolüyle 0 m'ye, hız `min(p0, w)` | geçerli `d ≤ YUZEY_D` ve `d ≤ KES_YUZEY_D − min(0,05 m, KES_YUZEY_D / 2)`; GNSS eşiğinden pozitif pay gerekir | `KAT·D(d, min(p0, w)) + PAY` |
 | `HOLD` | hedef (NONE: öğe başındaki konum) ve `depth`'te tutma | `RUNNING` adımlarında yatay ve dikey `p1` içinde biriken süre ≥ `p0` ve araç o an `p1` içinde (dışarıda ve duraklamada birikim durur, sıfırlanmaz) | `p0 + KAT·(uzaklık/LIM_V + D(|Δd|, w)) + PAY` |
 | `WAIT_GNSS` | tutma; yüzeye, `YUKSELME_HIZI` | yüzeyde, GNSS konumu taze (kestirimin mutlak başvuru koşulu) ve `p1` ≤ 3D | yükselme `KAT·D(d, v_asc) + PAY`; bekleme yüzeye çıkıştan `p0` |
 | `SCAN_LINES`, `SCAN_POINT` | — | — | başlangıcında iptal (bu dilimde yürütülmez) |
+
+`SURFACE`, varsayılanlarla geçerli derinlik 0,15 m veya daha sığken tamamlanır. Son öğeyse `DEPTH_HOLD` bitiş anındaki derinliği tutma hedefi olarak yakalar. GNSS fix koşulları §11'deki gibidir.
 
 `WAIT_GNSS`'te `p1` = DGPS (3) ya da RTK (4) doğrulanamaz: kestirim yalnız 3D ve üstünü füzyonlar ve fix türünü görev modülüne taşımaz; öğe `p0`'da zaman aşımına uğrar (okuma kararı; çerçeveye ya da kestirime GNSS fix türü aktarımı sonraki iştir). `GLOBAL` hedefler kestirimin yerel düzlem dönüşümüyle (`ida_kes_gnss_ne`, nav orijini) çözülür; çözülemezse iptal.
 
@@ -628,5 +630,7 @@ Kaynak: `docs/gorevler/W5-cekirdek-sol.md`; ayrıntılı değişiklik ve derleme
 - **SCAN_POINT:** konum/derinlik toleransı içinde istasyon tutma ve saat yönünde tam araç yönü turu. A1'in p0 süresi asgari süre olarak okunur; tur daha yavaşsa uzar. Gerçek sarılmış yön değişimi ayrıca sayılır. Sonar girdisi/algılama kararı ve atış kontrol bağlantısı yoktur; A4'te bulunmayan `scan_leg_active` eklenmez; TARGET_ALIGN=8 reddi sürer.
 - **Tarama sabitleri tahmindir:** hat/istasyon 0,25 m/s; dönüş en çok 0,15 m/s, ayrıca `sqrt(0,1 × yarıçap)` ve `0,20 × yarıçap` ile sınırlı; nokta yön hızı en çok 0,20 rad/s. Yarıçap aralık/2; düz hat toleransı min(0,20 m, aralık/5), yayda min(0,20 m, aralık/20); derinlik bandı 0,20 m, tur sonu yön bandı 0,05 rad. Sonar kapsaması ve sektör süresine göre hız yeterliliği ölçülmedi.
 - **MANUAL:** A4-K49'un MANUAL, STABILIZE ve DEPTH_HOLD eksen anlamları uygulanır. Kuvvet/moment, açısal hız ve dikey hız ölçekleri 0x0560–0x0569 B sınıfı parametrelerdir, genel LIM_* sınırları ayrıca uygulanır. Saklı eksenler silahsızlanma, kip daraltması/değişimi, oturum yenilemesi ve HOLD veya üstü arızada bırakılır. W5-K72 uyarınca `GCS_1` koşulu (`gor_gcs1_ms`) sağlandığında kipten ve arıza düzeyinden bağımsız olarak komutlar işlenmeden önce saklı eksenler bırakılır. Bağlantının geri gelmesiyle birlikte eksenlerin tekrar uygulanabilmesi için yeni bir MANUAL komutunun kabulü gerekir. Salt acil durdurmada eksenler saklı kalır.
+
+- **S3:** `GCS_1` etkinken geçerli `MANUAL` komutu `ACCEPTED / NONE` sonucunu alır ve eksenleri saklanmaz. Aynı çağrıda daha önce kabul edilen `HEARTBEAT` yeni komut için canlılığı yeniler. Arıza eylemi olağan sırasıyla değerlendirilir.
 
 **Şema (kaynak metninden bağımsız hesap):** 219 parametre, 3 436 B kanonik metin, `0xF24875938272D9BB`, 1 776 B blok. Önceki değerler 209 / 3 260 / `0xB8BE4410EC316B66` / 1 696 idi. Eski kalıcı blok yeni şemayla uyuşmaz; mevcut A4 parametre yükleme/varsayılana dönme kuralı geçerlidir. Test altın değerleri K35 gereği güncellenmedi.
