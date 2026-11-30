@@ -10,7 +10,7 @@ import { calismaDenetimi } from './denetim';
 import { buyuk, durumAdi, kipAdi, sayi, simZamani, sure_ns, tamsayi } from './bicim';
 import { el, sinifSec, yaz } from './dom';
 
-export type PanelAdi = 'durum' | 'grafik' | 'harita' | 'sonar' | 'atis' | 'emniyet' | 'senaryo';
+export type PanelAdi = 'durum' | 'grafik' | 'harita' | 'sonar' | 'atis' | 'emniyet' | 'senaryo' | 'ariza';
 
 export const PANELLER: readonly { ad: PanelAdi; baslik: string; kisa: string; aciklama: string }[] = [
   { ad: 'durum', baslik: 'Araç ve sistem', kisa: 'Durum', aciklama: 'Araç durumu, güç ve iticiler, kart sağlığı, gerçek zaman sayaçları, olay günlüğü' },
@@ -20,6 +20,7 @@ export const PANELLER: readonly { ad: PanelAdi; baslik: string; kisa: string; ac
   { ad: 'atis', baslik: 'Atış kontrol ve emniyet', kisa: 'Emniyet', aciklama: 'Emniyet zinciri durumu, sanal girdiler ve kart geri okuması (yalnız gösterim)' },
   { ad: 'emniyet', baslik: 'Emniyet girdileri ve yer istasyonu', kisa: 'Girdiler', aciklama: 'Sanal acil durdurma, silahlandırma fişi ve emniyet pimi (gevşetme iki adımlı); yer istasyonu komutu' },
   { ad: 'senaryo', baslik: 'Senaryo', kisa: 'Senaryo', aciklama: 'Senaryo dosyaları: listele, doğrula, yükle; yüklü senaryo ve ön denetim raporu' },
+  { ad: 'ariza', baslik: 'Arızalar', kisa: 'Arızalar', aciklama: 'Basınç, batarya ve sızıntı sensörleri ile itici ve güç sistemi arızaları' },
 ];
 
 export const MARKA_SVG = `<svg class="marka-simge" viewBox="0 0 24 24" fill="none" aria-hidden="true">
