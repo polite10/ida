@@ -19,7 +19,7 @@ import type { OlayKaydi } from './olay';
 
 export type KomutAsamasi = 'gonderiliyor' | 'kuyrukta' | 'uygulandi' | 'reddedildi' | 'bilinmiyor';
 
-export type KomutAdi = CalistirmaKomutu | 'senaryo_yukle' | 'emniyet_degistir' | 'yer_istasyonu_komut';
+export type KomutAdi = CalistirmaKomutu | 'senaryo_yukle' | 'emniyet_degistir' | 'yer_istasyonu_komut' | 'ariza_ekle' | 'ariza_kaldir';
 
 export interface KomutKaydi {
   /** Bu istemci içinde artan yerel numara. */
@@ -68,6 +68,8 @@ export const KOMUT_ETIKETLERI: Readonly<Record<KomutAdi, string>> = {
   senaryo_yukle: 'Senaryo yükle',
   emniyet_degistir: 'Emniyet girdisi',
   yer_istasyonu_komut: 'Yer istasyonu komutu',
+  ariza_ekle: 'Arıza ekle',
+  ariza_kaldir: 'Arıza kaldır',
 };
 
 const SONUC_ARABELLEGI = 256;

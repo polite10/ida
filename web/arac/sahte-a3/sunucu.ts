@@ -866,6 +866,9 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     if (y === 'GET' && yol === '/yer_istasyonu/komutlar') return json(res, 200, yerKatalogu);
     if (y === 'POST' && (yol === '/emniyet/onay_jetonu' || yol === '/yer_istasyonu/onay_jetonu')) return jetonIsle(req, res, yol);
     if (y === 'POST' && (yol === '/emniyet/degistir' || yol === '/yer_istasyonu/komut')) return emniyetKomutIsle(req, res, yol);
+    if (y === 'GET' && yol === '/arizalar/katalog') {
+      return json(res, 200, ARIZA_KATALOGU);
+    }
     if (y === 'GET' && yol === '/arizalar/etkin') {
       const sinif = ['sensor', 'aktuator', 'guc', 'baglanti', 'protokol', 'sistem'];
       return json(res, 200, {
@@ -880,6 +883,17 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
           bitis_adimi: f.bitis_adimi,
         })),
       });
+    }
+    if (y === 'POST' && yol === '/arizalar') return arizaEkleIsle(req, res);
+    const kaldirEs = /^\/arizalar\/([^/]+)\/kaldir$/.exec(yol);
+    if (y === 'POST' && kaldirEs?.[1] !== undefined) {
+      let faultId: string;
+      try {
+        faultId = decodeURIComponent(kaldirEs[1]);
+      } catch {
+        return json(res, 400, { sonuc: 'ret', komut_no: null, hata: { kod: 'gecersiz_istek', ileti: 'geçersiz arıza kimliği' } });
+      }
+      return arizaKaldirIsle(req, res, faultId, yol);
     }
 
     // ---- Senaryo uçları (A3 §4.9) ----
@@ -1160,6 +1174,217 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     return sonuc(202, { sonuc: 'kuyrukta', komut_no: no });
   }
 
+  // ---- Sahte arıza kataloğu ve enjeksiyon uçları (W5-ariza-enjeksiyon; A3-K81…K88) ----
+  const SAHTE_SAYISAL_SENSORLER = ['imu0', 'mag0', 'baro0', 'gnss0', 'dvl0', 'batarya0'];
+  const SAHTE_TUM_SENSORLER = [...SAHTE_SAYISAL_SENSORLER, 'sizinti0', 'ping1d0', 'ping360_0'];
+  const SAHTE_ITICILER = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 'tumu'];
+  const sensorSema = (hedefler: string[], siddet?: Record<string, unknown>, siraBoz = false): Record<string, unknown> => ({
+    type: 'object',
+    required: siddet === undefined ? ['hedef'] : ['hedef', 'siddet'],
+    properties: {
+      hedef: { type: 'string', enum: hedefler },
+      sure_ns: { type: 'integer', minimum: 0, default: 0 },
+      ...(siddet === undefined ? {} : { siddet }),
+      ...(siraBoz ? { sira_boz: { type: 'boolean', default: false } } : {}),
+    },
+  });
+  const ARIZA_KATALOGU = {
+    sonuc: 'kabul',
+    turler: [
+      { sinif: 'sensor', tur: 'ofset', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_SAYISAL_SENSORLER, { type: 'object', required: ['ofset'], properties: { ofset: { type: 'number', default: 0 } } }) },
+      { sinif: 'sensor', tur: 'olcek', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_SAYISAL_SENSORLER, { type: 'object', required: ['olcek'], properties: { olcek: { type: 'number', default: 1 } } }) },
+      { sinif: 'sensor', tur: 'suruklenme_dogrusal', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_SAYISAL_SENSORLER, { type: 'object', required: ['oran'], properties: { oran: { type: 'number', default: 0 } } }) },
+      { sinif: 'sensor', tur: 'suruklenme_ustel', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_SAYISAL_SENSORLER, { type: 'object', required: ['son_deger', 'tau_ns'], properties: { son_deger: { type: 'number', default: 0 }, tau_ns: { type: 'integer', minimum: 1, default: 1_000_000_000 } } }) },
+      { sinif: 'sensor', tur: 'gurultu_artisi', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_SAYISAL_SENSORLER, { type: 'object', required: ['k'], properties: { k: { type: 'number', minimum: 1, default: 2 } } }) },
+      { sinif: 'sensor', tur: 'sicrama', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_SAYISAL_SENSORLER, { type: 'object', required: ['p', 'genlik'], properties: { p: { type: 'number', minimum: 0, maximum: 1, default: 0.1 }, genlik: { type: 'number', minimum: 0, default: 1 } } }) },
+      { sinif: 'sensor', tur: 'donma', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_TUM_SENSORLER) },
+      { sinif: 'sensor', tur: 'donma_zaman_damgasi', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_TUM_SENSORLER) },
+      { sinif: 'sensor', tur: 'yanlis_gecerlilik', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_TUM_SENSORLER) },
+      { sinif: 'sensor', tur: 'kendini_bildiren', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_TUM_SENSORLER) },
+      { sinif: 'sensor', tur: 'kayip', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_TUM_SENSORLER) },
+      { sinif: 'sensor', tur: 'gec_teslim', hedef_turu: 'sensor', parametre_semasi: sensorSema(SAHTE_TUM_SENSORLER, { type: 'object', required: ['gecikme_ns'], properties: { gecikme_ns: { type: 'integer', minimum: 0, default: 100_000_000 }, titresim_ns: { type: 'integer', minimum: 0, default: 0 } } }, true) },
+      { sinif: 'aktuator', tur: 'itki_carpani', hedef_turu: 'itici', parametre_semasi: { type: 'object', required: ['hedef', 'siddet'], properties: { hedef: { type: 'string', enum: SAHTE_ITICILER }, sure_ns: { type: 'integer', minimum: 0, default: 0 }, siddet: { type: 'object', required: ['carpan'], properties: { carpan: { type: 'number', minimum: 0, maximum: 1, default: 0.5 } } } } } },
+      { sinif: 'aktuator', tur: 'esc_sinyal_kaybi', hedef_turu: 'itici', parametre_semasi: { type: 'object', required: ['hedef'], properties: { hedef: { type: 'string', enum: SAHTE_ITICILER }, sure_ns: { type: 'integer', minimum: 0, default: 0 } } } },
+      { sinif: 'guc', tur: 'ic_direnc_artisi', hedef_turu: 'yok', parametre_semasi: { type: 'object', required: ['siddet'], properties: { sure_ns: { type: 'integer', minimum: 0, default: 0 }, siddet: { type: 'object', required: ['carpan'], properties: { carpan: { type: 'number', minimum: 1, default: 2 } } } } } },
+      { sinif: 'guc', tur: 'bara_kopmasi', hedef_turu: 'yok', parametre_semasi: { type: 'object', properties: { sure_ns: { type: 'integer', minimum: 0, default: 0 } } } },
+    ],
+  };
+
+  const ARIZA_DURUMLARI = ['kosuyor', 'duraklatildi'];
+  const YASAK_HEDEFLER = new Set(['acil_durdurma', 'fis', 'f1', 'f2', 'pim', 'silahlandirma', 'silahlandirma_fisi', 'emniyet_pimi', 'emniyet', 'atis', 'atis_izni', 'firlatici', 'firlatici0', 'firlatici1', 'firlatici_geri_okuma']);
+
+  function arizaHedefiYasak(hedef: string): boolean {
+    const ad = hedef.toLowerCase();
+    return YASAK_HEDEFLER.has(ad) ||
+      ['firlatici', 'acil_durdurma', 'silahlandirma', 'atis_izni', 'emniyet_pimi', 'emniyet_girdi'].some((p) => ad.includes(p));
+  }
+
+  async function arizaEkleIsle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const c = await onHazirlik(req, res, '/arizalar', 'istek_ariza');
+    if (c === null) return;
+    const b = c.b;
+    const anahtar = `${c.istemciId}|POST|/arizalar|${String(b.istek_kimligi)}`;
+    const ham = JSON.stringify(b);
+    const eski = yinelemeler.get(anahtar);
+    if (eski !== undefined) {
+      if (eski.govde !== ham) return c.reddet(409, 'kimlik_cakismasi', 'aynı istek kimliği farklı gövdeyle');
+      return c.yanitla(eski.http, { ...(eski.yanit as Record<string, unknown>), yineleme: true });
+    }
+    const no = ++komutNo;
+    const sonuc = (http: number, nesne: unknown): void => {
+      yinelemeler.set(anahtar, { govde: ham, http, yanit: nesne });
+      c.yanitla(http, nesne);
+    };
+    const red = (http: number, kod: string, ileti: string, ayrinti?: Record<string, unknown>): void =>
+      sonuc(http, { sonuc: 'ret', komut_no: no, hata: ayrinti ? { kod, ileti, ayrinti } : { kod, ileti } });
+
+    const oz = dunya.ozet();
+    if (!ARIZA_DURUMLARI.includes(oz.durum) || oz.run_id === null || b.beklenen_run_id === null) {
+      return red(409, 'canli_calistirma_yok', 'arıza yalnız kosuyor ya da duraklatildi durumunda eklenir (A3-K82)');
+    }
+    if (b.beklenen_run_id !== oz.run_id) {
+      return red(409, 'beklenen_durum_uyusmuyor', 'beklenen_run_id güncel değil', { guncel_run_id: oz.run_id, guncel_durum: oz.durum, guncel_durum_rev: oz.durum_rev });
+    }
+    const tanim = b.tanim as Record<string, unknown>;
+    const sinif = typeof tanim.sinif === 'string' ? tanim.sinif : '';
+    const tur = typeof tanim.tur === 'string' ? tanim.tur : '';
+    const hedefHam = typeof tanim.hedef === 'string' ? tanim.hedef : '';
+    const redFid = (typeof tanim.kimlik === 'string' && tanim.kimlik !== '' ? tanim.kimlik : tur !== '' ? tur : sinif !== '' ? sinif : 'elle_red').slice(0, 32);
+    const redOlay = (neden: string): void => {
+      olayiIsle({ tur: 6, onem: 1, kaynak: 1, adim_no: dunya.adim_no, komut_no: no, istemci_id: c.istemciId, ayrinti: { fault_id: redFid, islem: 'reddedildi', kaynak: 'elle', neden } });
+    };
+
+    const sinifKucuk = sinif.toLowerCase();
+    if (sinifKucuk === 'emniyet_girdisi' || sinifKucuk === 'gcs_komutu') {
+      const ileti = 'emniyet girdisi ve yer istasyonu komutları elle arıza enjeksiyonunda yasaktır';
+      redOlay(ileti);
+      return red(422, 'gecersiz_deger', ileti);
+    }
+    if (sinifKucuk === 'baglanti' || sinifKucuk === 'protokol' || sinifKucuk === 'sistem') {
+      const ileti = 'bu sınıf henüz uygulanmadı';
+      redOlay(ileti);
+      return red(422, 'gecersiz_deger', ileti);
+    }
+    if (arizaHedefiYasak(hedefHam)) {
+      const ileti = 'emniyet girdisi, silahlandırma, atış izni ya da fırlatıcı hedefi elle arıza enjeksiyonunda yasaktır';
+      redOlay(ileti);
+      return red(422, 'gecersiz_deger', ileti);
+    }
+    if ('kosul' in tanim || tanim.baslangic === 'kosul' || (typeof tanim.baslangic === 'object' && tanim.baslangic !== null && (tanim.baslangic as Record<string, unknown>).tur === 'kosul')) {
+      const ileti = 'koşullu başlangıç elle arıza enjeksiyonunda kabul edilmez (A3-K83)';
+      redOlay(ileti);
+      return red(422, 'gecersiz_deger', ileti);
+    }
+    const bsl = tanim.baslangic;
+    let baslangic: unknown = null;
+    let zamanli = false;
+    const baslangicReddi = (ileti: string): void => {
+      redOlay(ileti);
+      red(422, 'gecersiz_deger', ileti);
+    };
+    if ('baslangic' in tanim && 'zaman_ns' in tanim) {
+      return baslangicReddi('baslangic ve zaman_ns birlikte verilemez (A3-K83)');
+    }
+    if ('zaman_ns' in tanim) {
+      zamanli = true;
+      baslangic = tanim.zaman_ns;
+    } else if (bsl !== undefined && bsl !== 'hemen') {
+      if (bsl === null || typeof bsl !== 'object' || Array.isArray(bsl)) {
+        return baslangicReddi('baslangic yalnız hemen ya da sim_zamani olabilir (A3-K83)');
+      }
+      const bs = bsl as Record<string, unknown>;
+      const alanlar = Object.keys(bs);
+      if (bs.tur === 'sim_zamani' && alanlar.length === 2) {
+        zamanli = true;
+        baslangic = bs.zaman_ns;
+      } else if (bs.tur !== 'hemen' || alanlar.length !== 1) {
+        return baslangicReddi('baslangic yalnız hemen ya da sim_zamani olabilir (A3-K83)');
+      }
+    }
+    let baslangicNs: number | null = null;
+    if (zamanli) {
+      if (typeof baslangic !== 'number' || !Number.isSafeInteger(baslangic) || baslangic <= oz.t_ns) {
+        return baslangicReddi('sim_zamani gelecekteki bir zaman olmalıdır (A3-K83)');
+      }
+      baslangicNs = baslangic;
+    }
+
+    const a5Reddi = (yol: string, ileti: string): void => {
+      redOlay(ileti);
+      red(422, 'senaryo_gecersiz', ileti, {
+        rapor: {
+          gecerli: false,
+          davranis_ozeti: null,
+          kaynak_ozetleri: {},
+          bulgular: [{ kural: 'A5-K65', onem: 'hata', asama: 2, dosya: 'a3_istek', yol, satir: null, ileti }],
+        },
+      });
+    };
+    const katOge = ARIZA_KATALOGU.turler.find((k) => k.sinif === sinif && k.tur === tur);
+    if (katOge === undefined) return a5Reddi('tanim.tur', 'arıza sınıfı ya da türü geçersiz');
+    const parametreSema = katOge.parametre_semasi as {
+      required?: string[];
+      properties: Record<string, Record<string, unknown>>;
+    };
+    const alanlar = parametreSema.properties;
+    const parametreler = Object.fromEntries(Object.entries(tanim).filter(([ad]) => Object.hasOwn(alanlar, ad)));
+    const hatalar = semaDogrula(sema, parametreSema, parametreler, 'tanim');
+    if (hatalar.length > 0) return a5Reddi('tanim', hatalar.join(', '));
+    if (sinif === 'guc' && 'hedef' in tanim) return a5Reddi('tanim.hedef', 'güç arızasında hedef verilmez');
+    const sureNs = tanim.sure_ns === undefined ? 0 : Number(tanim.sure_ns);
+    if (!Number.isSafeInteger(sureNs)) return a5Reddi('tanim.sure_ns', 'süre A5 tamsayı aralığını aşıyor');
+    const hedef = sinif === 'guc' ? (tur === 'bara_kopmasi' ? 'bara' : 'batarya') : hedefHam;
+    const sinifKod = sinif === 'sensor' ? 0 : sinif === 'aktuator' ? 1 : 2;
+    const faultId = dunya.yeniElleArizaId();
+    komutSonuclari.set(no, { durum: 'kuyrukta' });
+    komutKuyrugu.push({
+      no,
+      istemci: c.istemciId,
+      komut: 'ariza_ekle',
+      govde: { beklenen_run_id: b.beklenen_run_id, fault_id: faultId, sinifKod, hedef, tur, sureNs, baslangicNs },
+    });
+    return sonuc(202, { sonuc: 'kuyrukta', komut_no: no, fault_id: faultId });
+  }
+
+  async function arizaKaldirIsle(req: IncomingMessage, res: ServerResponse, faultId: string, yol: string): Promise<void> {
+    const c = await onHazirlik(req, res, yol, 'istek_ariza_kaldir');
+    if (c === null) return;
+    const b = c.b;
+    const anahtar = `${c.istemciId}|POST|${yol}|${String(b.istek_kimligi)}`;
+    const ham = JSON.stringify(b);
+    const eski = yinelemeler.get(anahtar);
+    if (eski !== undefined) {
+      if (eski.govde !== ham) return c.reddet(409, 'kimlik_cakismasi', 'aynı istek kimliği farklı gövdeyle');
+      return c.yanitla(eski.http, { ...(eski.yanit as Record<string, unknown>), yineleme: true });
+    }
+    const no = ++komutNo;
+    const sonuc = (http: number, nesne: unknown): void => {
+      yinelemeler.set(anahtar, { govde: ham, http, yanit: nesne });
+      c.yanitla(http, nesne);
+    };
+    const red = (http: number, kod: string, ileti: string, ayrinti?: Record<string, unknown>): void =>
+      sonuc(http, { sonuc: 'ret', komut_no: no, hata: ayrinti ? { kod, ileti, ayrinti } : { kod, ileti } });
+
+    const oz = dunya.ozet();
+    if (!ARIZA_DURUMLARI.includes(oz.durum) || oz.run_id === null || b.beklenen_run_id === null) {
+      return red(409, 'canli_calistirma_yok', 'arıza yalnız kosuyor ya da duraklatildi durumunda kaldırılır (A3-K82)');
+    }
+    if (b.beklenen_run_id !== oz.run_id) {
+      return red(409, 'beklenen_durum_uyusmuyor', 'beklenen_run_id güncel değil', { guncel_run_id: oz.run_id, guncel_durum: oz.durum, guncel_durum_rev: oz.durum_rev });
+    }
+    const etkin = dunya.etkinArizalar().find((f) => f.fault_id === faultId);
+    if (etkin === undefined) return red(404, 'bulunamadi', 'etkin arıza bulunamadı (A3-K87)');
+    if (arizaHedefiYasak(etkin.hedef) || etkin.sinif > 2) {
+      const ileti = 'bu hedefin arızası elle kaldırılamaz';
+      olayiIsle({ tur: 6, onem: 1, kaynak: 1, adim_no: dunya.adim_no, komut_no: no, istemci_id: c.istemciId,
+        ayrinti: { fault_id: faultId, islem: 'reddedildi', kaynak: 'elle', neden: ileti } });
+      return red(422, 'gecersiz_deger', ileti);
+    }
+    komutSonuclari.set(no, { durum: 'kuyrukta' });
+    komutKuyrugu.push({ no, istemci: c.istemciId, komut: 'ariza_kaldir', govde: { beklenen_run_id: b.beklenen_run_id, fault_id: faultId } });
+    return sonuc(202, { sonuc: 'kuyrukta', komut_no: no });
+  }
+
   /** Adım sınırında emniyet ve yer istasyonu komutları (A3-K95: kısıtlayanlar önce, gevşetmeler revizyon artmadıysa). */
   function emniyetKomutUygula(k: BekleyenKomut, buSinirdaKisitlama: boolean): void {
     const b = k.govde;
@@ -1198,6 +1423,34 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
       if (k.komut === 'emniyet' || k.komut === 'yer_istasyonu') {
         emniyetKomutUygula(k, buSinirdaKisitlama);
         if (kisitlayanMi(k)) buSinirdaKisitlama = true;
+        continue;
+      }
+      if (k.komut === 'ariza_ekle' || k.komut === 'ariza_kaldir') {
+        const oz = dunya.ozet();
+        const sonuc = (kod: string | null): void => {
+          const ayrinti = kod === null
+            ? { komut_no: k.no, sonuc: 'uygulandi', uygulama_adimi: dunya.adim_no }
+            : { komut_no: k.no, sonuc: 'reddedildi', hata_kodu: kod };
+          komutSonuclari.set(k.no, kod === null
+            ? { durum: 'uygulandi', uygulama_adimi: dunya.adim_no }
+            : { durum: 'reddedildi', hata: { kod, ileti: kod } });
+          olayiIsle({ tur: 5, onem: 0, kaynak: 1, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti });
+        };
+        if (k.govde.beklenen_run_id !== oz.run_id) sonuc('beklenen_durum_uyusmuyor');
+        else if (!ARIZA_DURUMLARI.includes(oz.durum) || oz.run_id === null) sonuc('canli_calistirma_yok');
+        else if (k.komut === 'ariza_ekle') {
+          dunya.arizaElleEkle(
+            String(k.govde.fault_id),
+            Number(k.govde.sinifKod),
+            String(k.govde.hedef),
+            String(k.govde.tur),
+            Number(k.govde.sureNs),
+            typeof k.govde.baslangicNs === 'number' ? k.govde.baslangicNs : null,
+            sonuc,
+          );
+        } else {
+          sonuc(dunya.arizaKaldir(String(k.govde.fault_id)) ? null : 'bulunamadi');
+        }
         continue;
       }
       const oz = dunya.ozet();

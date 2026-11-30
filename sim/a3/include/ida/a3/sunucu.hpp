@@ -7,6 +7,7 @@
 // kaynağını bekletmez (A3-K38, K39).
 #pragma once
 
+#include "ida/a3/ariza.hpp"
 #include "ida/a3/kaynak.hpp"
 #include "ida/a3/komut.hpp"
 #include "ida/a3/senaryo.hpp"
@@ -31,6 +32,9 @@ struct SunucuAyari {
     // Senaryo ve ön denetim uçlarının veri kaynağı (W5-a3-senaryo); sunucudan uzun yaşamalıdır. Boşsa
     // bu uçlar 404 `bulunamadi` döner (sahte dünya ve eski sınamalar).
     SenaryoHizmeti* senaryo = nullptr;
+    // Arıza kataloğu, etkin liste ve elle arıza enjeksiyonu hizmeti (W5-ariza-enjeksiyon); sunucudan
+    // uzun yaşamalıdır. Boşsa `/api/v1/arizalar*` uçları 404 `bulunamadi` döner.
+    ArizaHizmeti* ariza = nullptr;
     // Dünya → A3 halkaları (bayt).
     std::size_t telemetri_halkasi = std::size_t{8} << 20u;
     std::size_t olay_halkasi = std::size_t{2} << 20u;

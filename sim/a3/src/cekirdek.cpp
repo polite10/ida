@@ -1648,11 +1648,57 @@ struct Cekirdek::Ic {
             on_denetim_ucu(b, {});
         } else if (yol == "/api/v1/on_denetim/{rapor_kimligi}") {
             on_denetim_ucu(b, p[0]);
+        } else if (yol == "/api/v1/arizalar/katalog") {
+            ariza_katalogu_ucu(b);
+        } else if (yol == "/api/v1/arizalar/etkin") {
+            ariza_etkin_ucu(b);
         } else {
-            // Bu dilimin kapsamı dışında (W4-a3 "Kapsam dışı"): arıza, kayıt, izleme, süreçler.
+            // Bu dilimin kapsamı dışında: kayıt, izleme, süreçler.
             // Sözleşmede "uygulanmadı" yanıtı yok; kısıtlayan seçim 404.
             yaz(b, ret("bulunamadi", "bu uç bu sürümde uygulanmadı (W4-a3 dilim 1)"));
         }
+    }
+
+    // ---- arıza okuma uçları (W5-ariza-enjeksiyon; A3 §3.6, A3-K81…K88) --------------------------
+
+    static std::string denetimsiz_kirp(std::string_view s, std::size_t azami)
+    {
+        std::string temiz;
+        temiz.reserve(s.size());
+        for (const char c : s) {
+            if (static_cast<unsigned char>(c) >= 0x20u) {
+                temiz.push_back(c);
+            }
+        }
+        return kirp_utf8(temiz, azami);
+    }
+
+    void ariza_katalogu_ucu(Baglanti& b)
+    {
+        if (ayar.ariza == nullptr) {
+            yaz(b, ret("bulunamadi", "bu uç bu sürümde uygulanmadı (arıza hizmeti yok)"));
+            return;
+        }
+        const std::string j = ayar.ariza->katalog_json();
+        if (!json_nesne_gibi(j)) {
+            yaz(b, ret("sunucu_hatasi", "arıza kataloğu JSON nesnesi değil"));
+            return;
+        }
+        yaz_ham(b, 200, "application/json", j);
+    }
+
+    void ariza_etkin_ucu(Baglanti& b)
+    {
+        if (ayar.ariza == nullptr) {
+            yaz(b, ret("bulunamadi", "bu uç bu sürümde uygulanmadı (arıza hizmeti yok)"));
+            return;
+        }
+        const std::string j = ayar.ariza->etkin_json();
+        if (!json_nesne_gibi(j)) {
+            yaz(b, ret("sunucu_hatasi", "etkin arıza listesi JSON nesnesi değil"));
+            return;
+        }
+        yaz_ham(b, 200, "application/json", j);
     }
 
     // ---- senaryo ve ön denetim uçları (W5-a3-senaryo; A3 §3.6, §3.8, §4.9) -----------------------
@@ -2337,7 +2383,8 @@ struct Cekirdek::Ic {
         return yol.rfind("/api/v1/calistirma/", 0) == 0 ? yol != "/api/v1/calistirma/yeniden_kostur"
                                                          : (yol == "/api/v1/emniyet/degistir" ||
                                                             yol == "/api/v1/yer_istasyonu/komut" || yol == "/api/v1/yayin" ||
-                                                            yol == "/api/v1/senaryo/yukle");
+                                                            yol == "/api/v1/senaryo/yukle" || yol == "/api/v1/arizalar" ||
+                                                            yol == "/api/v1/arizalar/{fault_id}/kaldir");
     }
 
     // Doğrulanmamış gövdede biçimden kısıtlayan mı (jeton tüketimi için; alan yoksa ya da tipi
@@ -2382,7 +2429,6 @@ struct Cekirdek::Ic {
 
     void komut_isle(Baglanti& b, const UcTanimi& uc, const std::vector<std::string>& p, Zaman simdi)
     {
-        (void)p;
         const http::Istek& r = b.istek;
         std::uint32_t istemci = 0;
         auto erken_ret = [&](std::string_view kod, std::string_view ileti, bool kapat = false) {
@@ -2478,6 +2524,10 @@ struct Cekirdek::Ic {
                 return;   // AB-260: işçi iş parçacığı tamamlayınca yanıtlanacak ve kaydedilecek
             }
             y = std::move(*sy);
+        } else if (uc.yol == "/api/v1/arizalar") {
+            y = ariza_ekle(g, istemci, no);
+        } else if (uc.yol == "/api/v1/arizalar/{fault_id}/kaldir") {
+            y = ariza_kaldir(g, p.empty() ? std::string_view{} : std::string_view(p[0]), istemci, no);
         } else if (uc.yol == "/api/v1/yayin") {
             tavan = static_cast<std::uint8_t>(g.bul("yayin_tavani_hz")->sayi);
             komut_kaydet(no, istemci, KomutDurum::uygulandi);
@@ -2766,6 +2816,125 @@ struct Cekirdek::Ic {
                 k.beklenen_emniyet_rev = beklenen;
             }
         }
+        return alici_gonder(k, no);
+    }
+
+    // ---- arıza enjeksiyonu ve kaldırma (W5-ariza-enjeksiyon; A3 §3.6, A3-K81…K88) ---------------
+
+    std::optional<Yanit> ariza_on_kosulu(const json::Deger& g, const AnlikDurum& a, std::uint32_t no)
+    {
+        if (ayar.ariza == nullptr) {
+            return ret("bulunamadi", "bu uç bu sürümde uygulanmadı (arıza hizmeti yok)", {}, no);
+        }
+        if (a.durum == CalistirmaDurumu::izleme) {
+            return ret("izleme_etkin", "izleme kipinde arıza değiştirilemez (A3-K69)", {}, no);
+        }
+        if (a.kip == ZamanKipi::tekrar_girdi_sil || a.kip == ZamanKipi::tekrar_yeniden_kurma) {
+            return ret("tekrar_kipinde_yasak", "tekrar kipinde arıza değiştirilemez (A3-K69, K82)", {}, no);
+        }
+        const std::optional<std::string> beklenen = run_id_al(g);
+        if (!beklenen) {
+            return ret("canli_calistirma_yok", "beklenen_run_id null; canlı çalıştırma gerekli (A3-K54, K82)", {}, no);
+        }
+        if (!a.run_id || (a.durum != CalistirmaDurumu::kosuyor && a.durum != CalistirmaDurumu::duraklatildi)) {
+            return ret("canli_calistirma_yok", "arıza yalnız kosuyor ya da duraklatildi durumunda değiştirilir (A3-K82)",
+                       {}, no);
+        }
+        if (*beklenen != *a.run_id) {
+            json::Nesne ay;
+            ay.metin("guncel_run_id", *a.run_id)
+                .metin("guncel_durum", deger_adi("yuk_calistirma_durum", "durum", static_cast<std::uint32_t>(a.durum)))
+                .sayi_u("guncel_durum_rev", a.durum_rev);
+            return ret("beklenen_durum_uyusmuyor", "beklenen_run_id güncel değil (A3-K54)", ay.bitir(), no);
+        }
+        return std::nullopt;
+    }
+
+    void ariza_reddi_bildir(const AnlikDurum& a, std::string_view fault_id, std::string_view neden,
+                            std::uint32_t istemci, std::uint32_t no)
+    {
+        const std::string fid = denetimsiz_kirp(fault_id, 32);
+        const std::string ned = denetimsiz_kirp(neden, 256);
+        const auto kimlik = fid.empty() ? std::string_view("elle_red") : std::string_view(fid);
+        json::Nesne ay;
+        ay.metin("fault_id", kimlik).metin("islem", "reddedildi").metin("kaynak", "elle");
+        if (!ned.empty()) {
+            ay.metin("neden", ned);
+        }
+        olay_yayinla(a.sim_t_ns, 6, 1, 1, a.adim_no, no, istemci, ay.bitir());
+        ayar.ariza->red_olayi_bildir(kimlik, ned, no, istemci, a.sim_t_ns, a.adim_no, *a.run_id);
+    }
+
+    Yanit ariza_ekle(const json::Deger& g, std::uint32_t istemci, std::uint32_t no)
+    {
+        const AnlikDurum a = alici.anlik();
+        if (auto r = ariza_on_kosulu(g, a, no)) {
+            return *r;
+        }
+        std::string tanim_json;
+        json::yaz(*g.bul("tanim"), tanim_json);
+        const ArizaHazirlik hz = ayar.ariza->hazirla(tanim_json, a.sim_t_ns, *a.run_id);
+        if (hz.sonuc != ArizaHazirlik::Sonuc::hazir) {
+            if (hz.olay_yayinla) {
+                ariza_reddi_bildir(a, hz.fault_id,
+                    hz.ileti.empty() ? std::string_view("arıza isteği reddedildi") : std::string_view(hz.ileti),
+                    istemci, no);
+            }
+            switch (hz.sonuc) {
+            case ArizaHazirlik::Sonuc::senaryo_gecersiz: {
+                const std::string ay =
+                    json_nesne_gibi(hz.rapor_json) ? ("{\"rapor\":" + hz.rapor_json + "}") : std::string();
+                return ret("senaryo_gecersiz",
+                           hz.ileti.empty() ? "arıza tanımı A5 kurallarına uymuyor (A3-K81)" : hz.ileti, ay, no);
+            }
+            case ArizaHazirlik::Sonuc::gecersiz_deger:
+                return ret("gecersiz_deger", hz.ileti.empty() ? "arıza tanımı geçersiz" : hz.ileti, {}, no);
+            case ArizaHazirlik::Sonuc::bulunamadi:
+                return ret("bulunamadi", hz.ileti.empty() ? "arıza hedefi bulunamadı" : hz.ileti, {}, no);
+            case ArizaHazirlik::Sonuc::mesgul:
+                return ret("mesgul", hz.ileti.empty() ? "arıza kuyruğu ya da etkin arıza sınırı dolu" : hz.ileti, {}, no);
+            case ArizaHazirlik::Sonuc::hazir: break;
+            }
+        }
+        Komut k;
+        k.tur = KomutTuru::ariza_ekle;
+        k.istemci_id = istemci;
+        k.beklenen_run_id = run_id_al(g);
+        k.ariza_aday = hz.aday_id;
+        k.ariza_id = hz.fault_id;
+        Yanit y = alici_gonder(k, no);
+        if (y.http != 202) {
+            ayar.ariza->aday_birak(hz.aday_id);
+            return y;
+        }
+        ayar.ariza->aday_kabul_et();
+        json::Nesne n;
+        n.metin("sonuc", "kuyrukta").sayi_u("komut_no", no).metin("fault_id", hz.fault_id);
+        y.govde = n.bitir();
+        return y;
+    }
+
+    Yanit ariza_kaldir(const json::Deger& g, std::string_view fault_id, std::uint32_t istemci, std::uint32_t no)
+    {
+        const AnlikDurum a = alici.anlik();
+        if (auto r = ariza_on_kosulu(g, a, no)) {
+            return *r;
+        }
+        const auto kaldirma = fault_id.empty() || fault_id.size() > 32u
+            ? ArizaKaldirma::bulunamadi : ayar.ariza->kaldirma_durumu(fault_id);
+        if (kaldirma == ArizaKaldirma::bulunamadi) {
+            return ret("bulunamadi", "etkin arıza bulunamadı (A3-K87)", {}, no);
+        }
+        if (kaldirma == ArizaKaldirma::yasak) {
+            constexpr std::string_view neden = "emniyet ya da fırlatıcı hedefli arıza elle kaldırılamaz";
+            ariza_reddi_bildir(a, fault_id, neden, istemci, no);
+            return ret("gecersiz_deger", neden, {}, no);
+        }
+        Komut k;
+        k.tur = KomutTuru::ariza_kaldir;
+        k.istemci_id = istemci;
+        k.beklenen_run_id = run_id_al(g);
+        k.ariza_id = std::string(fault_id);
         return alici_gonder(k, no);
     }
 
