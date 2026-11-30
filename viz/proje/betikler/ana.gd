@@ -37,7 +37,7 @@ const GORSEL_ORTAM_ISIGI := [0.32, 0.42, 0.56]
 @onready var hud = $HUD
 
 var sahte := false
-var kademe := 2
+var kademe := 1
 var sim_kipi := 1
 var yukleyici = Yukleyici.new()  # A7 kümesi: doğrulama, şablonlar, örnekler, malzemeler
 var govdeler := {}               # kimlik → Node3D
@@ -52,6 +52,7 @@ var son_islem_malzeme: ShaderMaterial
 var su_altinda := false
 var gunes_enerjisi := 1.2
 var isik_olcegi := 1.0
+var _sis_yogunlugu := 0.0
 var _kare_ms := 0.0
 var _varsayilan_notu := ""
 
@@ -82,7 +83,9 @@ func _ready() -> void:
 			_olcum_dosyasi = a.get_slice("=", 1)
 		elif a.begins_with("--max-fps="):
 			Engine.max_fps = maxi(0, int(a.get_slice("=", 1)))
+	kamera.konum_guncellendi.connect(_su_alti_guncelle)
 	hud.sahte(sahte)
+	su.kur(a2, kademe)
 	_ortami_hazirla()
 	a2.sahne_kurulmali.connect(_sahne_kur)
 	a2.govde_olustur.connect(_govde_olustur)
@@ -91,7 +94,6 @@ func _ready() -> void:
 	a2.sifirlandi.connect(func(_n): gostergeler.izi_temizle())
 	a2.malzeme_degisti.connect(_malzeme_degisti)
 	a2.baglanti_degisti.connect(func(d, ayr): print("ida-viz: bağlantı: ", d, " ", ayr))
-	su.kur(a2, kademe)
 	_kademe_uygula()
 	if _goruntu_dizini != "" or _olcum_dosyasi != "" or _plan_arg != "":
 		_plan_hazirla()
@@ -128,10 +130,10 @@ func _ortami_hazirla() -> void:
 	var gok := ProceduralSkyMaterial.new()
 	gok.sky_top_color = GOK_TEPE
 	gok.sky_horizon_color = GOK_UFUK
-	gok.sky_curve = 0.12
+	gok.sky_curve = 0.22
 	gok.ground_horizon_color = GOK_UFUK.darkened(0.15)
 	gok.ground_bottom_color = Color(0.03, 0.12, 0.18)
-	gok.sun_angle_max = 18.0
+	gok.sun_angle_max = 8.0
 	gok.sun_curve = 0.08
 	var sky := Sky.new()
 	sky.sky_material = gok
@@ -149,11 +151,12 @@ func _ortami_hazirla() -> void:
 	env_ust.fog_sky_affect = 0.0
 
 	env_alt = Environment.new()
-	env_alt.background_mode = Environment.BG_COLOR
+	env_alt.background_mode = Environment.BG_SKY
+	env_alt.sky = sky
 	env_alt.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env_alt.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env_alt.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env_alt.tonemap_exposure = 1.15
+	env_alt.tonemap_exposure = env_ust.tonemap_exposure
 
 	son_islem = MeshInstance3D.new()
 	son_islem.name = "SuAltıSonİşlem"
@@ -242,25 +245,28 @@ func _ortam_uygula(o: Dictionary) -> void:
 	gunes.light_energy = gunes_enerjisi
 	var yukari := Vector3.UP if absf(yon.dot(Vector3.UP)) < 0.99 else Vector3.FORWARD
 	gunes.global_transform = Transform3D(Basis.looking_at(-yon, yukari), Vector3.ZERO)
-	var amb: Array = e.get("ortam_isigi", GORSEL_ORTAM_ISIGI)
-	var amb_renk := Color(float(amb[0]), float(amb[1]), float(amb[2]))
-	var amb_enerji := maxf(amb_renk.r, maxf(amb_renk.g, amb_renk.b))
-	env_ust.ambient_light_color = (amb_renk / maxf(amb_enerji, 1e-6)).linear_to_srgb()
+	var amb: Vector3 = su._v3(e.get("ortam_isigi", GORSEL_ORTAM_ISIGI))
+	var amb_enerji := maxf(amb.x, maxf(amb.y, amb.z))
+	var amb_payda := maxf(amb_enerji, 1e-6)
+	env_ust.ambient_light_color = Color(amb.x / amb_payda, amb.y / amb_payda, amb.z / amb_payda).linear_to_srgb()
 	env_ust.ambient_light_energy = amb_enerji
-	var bs: Array = e.get("b_sonsuz", GORSEL_B_SONSUZ)
-	var bsr := Color(float(bs[0]), float(bs[1]), float(bs[2]))
-	env_alt.background_color = (bsr * isik_olcegi).linear_to_srgb()
-	env_alt.ambient_light_color = Color(0.45, 0.75, 0.85)
-	env_alt.ambient_light_energy = amb_enerji * 0.8
-	var bb: Array = e.get("beta_b", GORSEL_BETA_B)
-	env_alt.fog_light_color = (bsr * isik_olcegi).linear_to_srgb()
-	env_alt.fog_density = (float(bb[0]) + float(bb[1]) + float(bb[2])) / 3.0
+	var bs: Vector3 = su._v3(e.get("b_sonsuz", GORSEL_B_SONSUZ))
+	env_ust.background_energy_multiplier = isik_olcegi
+	env_alt.background_energy_multiplier = isik_olcegi
+	env_alt.ambient_light_color = env_ust.ambient_light_color
+	env_alt.ambient_light_energy = amb_enerji
+	env_alt.ambient_light_sky_contribution = 0.0
+	env_ust.ambient_light_sky_contribution = 0.0
+	var bb: Vector3 = su._v3(e.get("beta_b", GORSEL_BETA_B))
+	env_alt.fog_light_color = Color(bs.x * isik_olcegi, bs.y * isik_olcegi, bs.z * isik_olcegi).linear_to_srgb()
+	_sis_yogunlugu = (bb.x + bb.y + bb.z) / 3.0
+	env_alt.fog_density = _sis_yogunlugu
 	env_alt.fog_sky_affect = 1.0
 	su.optik(e, isik_olcegi, GOK_UFUK, GOK_TEPE, yon)
 	if son_islem_malzeme:
 		son_islem_malzeme.set_shader_parameter("beta_d", su._v3(e.get("beta_d", GORSEL_BETA_D)))
-		son_islem_malzeme.set_shader_parameter("beta_b", su._v3(bb))
-		son_islem_malzeme.set_shader_parameter("b_sonsuz", su._v3(bs))
+		son_islem_malzeme.set_shader_parameter("beta_b", bb)
+		son_islem_malzeme.set_shader_parameter("b_sonsuz", bs)
 		son_islem_malzeme.set_shader_parameter("isik_olcegi", isik_olcegi)
 	_statik_kur()
 
@@ -268,22 +274,35 @@ func _ortam_uygula(o: Dictionary) -> void:
 func _su_alti_guncelle() -> void:
 	var k: Vector3 = kamera.global_position
 	var yuzey := a2.su_yuksekligi(k.x, k.z) if kademe == 2 else 0.0
-	var alt := k.y < yuzey
+	var alt: bool = k.y < yuzey and su.su_alaninda(k)
 	if alt != su_altinda:
 		su_altinda = alt
 		kamera.environment = env_alt if alt else env_ust
-		son_islem.visible = alt and kademe == 2
+	son_islem.visible = alt and kademe == 2
 	var d := maxf(0.0, yuzey - k.y)
 	su.kamerayi_izle(k, su_altinda)
 	if su_altinda:
 		son_islem_malzeme.set_shader_parameter("kamera_derinligi", d)
 		if kademe != 2:
 			# Sade: aşağı inen güneş ışığının soğurulması kameranın derinliğiyle (yaklaşım).
-			var bd: Array = etkin.get("beta_d", GORSEL_BETA_D)
-			gunes.light_color = Color(exp(-float(bd[0]) * d), exp(-float(bd[1]) * d), exp(-float(bd[2]) * d))
-			su.alt_malzeme.set_shader_parameter("sonum_rengi", Vector3(gunes.light_color.r, gunes.light_color.g, gunes.light_color.b))
+			var bd: Vector3 = su._v3(etkin.get("beta_d", GORSEL_BETA_D))
+			var bs: Vector3 = su._v3(etkin.get("b_sonsuz", GORSEL_B_SONSUZ))
+			# Yakın kırpma aralığında ufuk ve sis süreklidir. Uzakta su rengi baskın olur.
+			var oran: float = smoothstep(0.0, kamera.near, d)
+			env_alt.fog_sky_affect = oran
+			env_alt.fog_density = lerpf(env_ust.fog_density, _sis_yogunlugu, oran)
+			env_alt.fog_light_color = Color(
+				bs.x * isik_olcegi * exp(-bd.x * d * 0.6),
+				bs.y * isik_olcegi * exp(-bd.y * d * 0.6),
+				bs.z * isik_olcegi * exp(-bd.z * d * 0.6)
+			).linear_to_srgb()
+			var gecis := Vector3(exp(-bd.x * d), exp(-bd.y * d), exp(-bd.z * d))
+			gunes.light_color = Color(gecis.x, gecis.y, gecis.z).linear_to_srgb()
+			su.alt_malzeme.set_shader_parameter("sonum_rengi", gecis)
+		else:
+			gunes.light_color = Color.WHITE
 	else:
-		gunes.light_color = Color(1.0, 0.97, 0.92)
+		gunes.light_color = Color.WHITE
 
 
 # ------------------------------------------------------------------------------------
@@ -357,12 +376,15 @@ func _statik_kur() -> void:
 	statik = null
 	var i := int(ortam.get("statik_varlik", 0xFFFF))
 	if i == 0xFFFF or i < 0 or i >= yukleyici.varliklar.size():
+		su.havuzu_ayarla(null)
 		return
 	statik = Node3D.new()
 	statik.name = "Statik"
 	statik.transform = IdaA2Istemci.ned_donusum(ortam["statik_p_n"], ortam["statik_q_nb"])
-	statik.add_child(yukleyici.ornek(i)["model"])
+	var ornek: Dictionary = yukleyici.ornek(i)
+	statik.add_child(ornek["model"])
 	dunya.add_child(statik)
+	su.havuzu_ayarla(ornek["havuz_tabani"])
 
 
 # ------------------------------------------------------------------------------------
@@ -384,7 +406,6 @@ func _process(delta: float) -> void:
 		bilgi["yon"] = fposmod(rad_to_deg(atan2(ileri.x, -ileri.z)), 360.0)
 		if a2.bagli():
 			gostergeler.iz_ekle(n.global_position, delta)
-	_su_alti_guncelle()
 	var kipler := {1: "SIL", 2: "HIL 1x", 3: "HIL 1x + bariyer", 4: "tekrar izleme"}
 	bilgi["kip"] = "%s · 3B %s · kamera %s" % [kipler.get(a2.sim_kipi(), "?"), "tam" if kademe == 2 else "sade", kamera.kip_adi()]
 	var uyari := ""

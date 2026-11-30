@@ -3,7 +3,7 @@ extends Node3D
 ##
 ## Tam: kameranın çevresinde yoğun, dışa doğru seyrekleşen ızgara (yakın halkada 0,12 m;
 ## 07 §2.7: Δx ≤ λ_min/16, en kısa dalga 1,6 m), dalga geometrisi gölgelendiricide.
-## Sade: tek düz düzlem (A2 §6), ekran/derinlik dokusu okumayan hafif gölgelendirici.
+## Sade: tek düz düzlem (A2 §6), üstten bakışta tek derinlik örneği, alttan bakışta Godot sisi.
 ## Ağ, ince aralığın katlarıyla kamerayı izler; böylece yakın köşeler dünyada aynı noktalara
 ## düşer (yüzey "yüzmez").
 
@@ -17,6 +17,9 @@ var alt: MeshInstance3D
 var ust_malzeme: ShaderMaterial
 var alt_malzeme: ShaderMaterial
 var kademe := 0
+var _deniz_agi: Mesh
+var _havuz_agi: PlaneMesh
+var _havuz_taban_y := -INF
 var _baslangic_ms := 0
 
 
@@ -25,6 +28,7 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 		return
 	kademe = yeni_kademe
 	for c in get_children():
+		remove_child(c)
 		c.queue_free()
 	ust = MeshInstance3D.new()
 	ust.name = "Üst"
@@ -32,13 +36,14 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 	alt.name = "Alt"
 	ust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	alt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_havuz_agi = null
+	_havuz_taban_y = -INF
+	transform = Transform3D.IDENTITY
 	var ag: Mesh
 	if kademe == 2:
 		ag = _izgara()
 		ust_malzeme = ShaderMaterial.new()
 		ust_malzeme.shader = load("res://golgelendiriciler/su_ust_tam.gdshader")
-		ust_malzeme.set_shader_parameter("ayrinti_1", _ayrinti_dokusu(7, 0.9))
-		ust_malzeme.set_shader_parameter("ayrinti_2", _ayrinti_dokusu(13, 0.6))
 	else:
 		var p := PlaneMesh.new()
 		p.size = Vector2(8000.0, 8000.0)
@@ -47,6 +52,14 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 		ust_malzeme.shader = load("res://golgelendiriciler/su_ust_sade.gdshader")
 	alt_malzeme = ShaderMaterial.new()
 	alt_malzeme.shader = load("res://golgelendiriciler/su_alt.gdshader")
+	if kademe == 2:
+		var d1 := _ayrinti_dokusu(7, 0.9)
+		var d2 := _ayrinti_dokusu(13, 0.6)
+		for yuz in [ust_malzeme, alt_malzeme]:
+			yuz.set_shader_parameter("ayrinti_1", d1)
+			yuz.set_shader_parameter("ayrinti_2", d2)
+		alt_malzeme.set_shader_parameter("ayrinti_acik", true)
+	_deniz_agi = ag
 	ust.mesh = ag
 	alt.mesh = ag
 	ust.material_override = ust_malzeme
@@ -86,17 +99,53 @@ func optik(o: Dictionary, isik_olcegi: float, gok_ufuk: Color, gok_tepe: Color, 
 	alt_malzeme.set_shader_parameter("parlaklik", isik_olcegi)
 
 
+## Havuz düzlemini A7 örneğinin tabanından türet; uzunluk, genişlik ve yönelim modele aittir.
+func havuzu_ayarla(taban: MeshInstance3D) -> void:
+	if ust == null:
+		return
+	if taban == null:
+		_havuz_agi = null
+		_havuz_taban_y = -INF
+		transform = Transform3D.IDENTITY
+		ust.mesh = _deniz_agi
+		alt.mesh = _deniz_agi
+		return
+	var kutu := taban.get_aabb()
+	var merkez := taban.to_global(kutu.get_center())
+	_havuz_taban_y = minf(taban.to_global(kutu.position).y, taban.to_global(kutu.end).y)
+	transform = Transform3D(taban.global_basis, Vector3(merkez.x, 0.0, merkez.z))
+	_havuz_agi = PlaneMesh.new()
+	_havuz_agi.size = Vector2(kutu.size.x, kutu.size.z)
+	if kademe == 2:
+		_havuz_agi.subdivide_width = ceili(kutu.size.x / INCE)
+		_havuz_agi.subdivide_depth = ceili(kutu.size.z / INCE)
+	ust.position = Vector3.ZERO
+	alt.position = Vector3.ZERO
+	ust.mesh = _havuz_agi
+	alt.mesh = _havuz_agi
+
+
+func su_alaninda(kamera: Vector3) -> bool:
+	if _havuz_agi == null:
+		return true
+	if kamera.y < _havuz_taban_y:
+		return false
+	var p := to_local(kamera)
+	return absf(p.x) <= _havuz_agi.size.x * 0.5 and absf(p.z) <= _havuz_agi.size.y * 0.5
+
+
 func kamerayi_izle(kamera: Vector3, su_altinda: bool) -> void:
 	if ust == null:
 		return
-	var adim := INCE if kademe == 2 else 50.0
-	var p := Vector3(snappedf(kamera.x, adim), 0.0, snappedf(kamera.z, adim))
-	ust.position = p
-	alt.position = p
+	if _havuz_agi == null:
+		var adim := INCE if kademe == 2 else 50.0
+		ust.position = Vector3(snappedf(kamera.x, adim), 0.0, snappedf(kamera.z, adim))
+		alt.position = ust.position
 	ust.visible = not su_altinda
 	alt.visible = su_altinda
 	if kademe == 2:
-		ust_malzeme.set_shader_parameter("zaman", float(Time.get_ticks_msec() - _baslangic_ms) * 0.001)
+		var yuz := alt_malzeme if su_altinda else ust_malzeme
+		yuz.set_shader_parameter("zaman", float(Time.get_ticks_msec() - _baslangic_ms) * 0.001)
 
 
 static func _v3(a) -> Vector3:

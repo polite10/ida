@@ -51,8 +51,10 @@ dokusunu değil, A2 değerlerini aynen kullanmalı. A2 `Ortam` "verildi" ile "ka
 taşımaz: açıkça verilen 0 (berrak su, karanlık sahne) da "verilmedi" sayılır ve görsel varsayılan
 kullanılır (günlük: "sıfır geldi; verilmemiş sayıldı"). Sahne kurulunca günlüğe
 A2'den gelen `ortam` değerleri de yazılır (`ida-viz: ortam (A2): ...`). Kademe ayrımı 07 §5'tedir:
-sade = Godot sisi (geri saçılım rengi + zayıflama yoğunluğu), ekran/derinlik dokusu okumaz; tam = son
-işlem gölgelendirici (`su_alti_son`) ve dalga geometrili yüzey. `havuz_ornek` varlığının `havuz_beton`
+sade kademede su altında Godot sisi, üstten bakışta saydamlık için tek derinlik örneği kullanılır.
+Tam kademede su içindeki görüş yolu piksel başına hesaplanır. Üstten ve alttan bakış aynı ince
+yüzey normallerini paylaşır. Havuz suyu, statik poz uygulanmış `havuz_ornek` tabanının iç
+ölçülerinde çizilir. Serbest kamerayla duvar dışına çıkıldığında su altı rengi kalkar. `havuz_ornek` varlığının `havuz_beton`
 malzemesine (havuz tabanı ve duvarları) görselleştirici dünya uzayında 0,5 m karolu üç düzlemli bir doku
 giydirir (`varlik_yukleyici.gd` `KAPLAMALAR`; doku çalışma zamanında bir kez üretilir ve paylaşılır, depoda
 ikili dosya yok): düz renkli yüzey su altında ölçek ve derinlik hissi vermiyordu. Aynı malzemeyi kullanan
@@ -94,7 +96,9 @@ viz/test/yeniden_baglanma_godot.sh          # sahte kaynak öldürülüp yeniden
 
 Varlıklar yeniden üretilirse (`python3 -I viz/arac/model-uret/uret.py`) manifest özeti değişir;
 `--denetle` depodakiyle bayt bayt karşılaştırır. Aynı betik `viz/test/varlik/` altındaki sınama
-kümelerini de üretir.
+kümelerini de üretir. Yalnız ürün dosyalarını işlemek için açık deniz üreticisine
+`--yalniz-urun` verilir, ardından `python3 -IB viz/arac/model-uret/havuz.py` çalıştırılır.
+Her iki komut da `--denetle` ile dosyaları yazmadan karşılaştırır.
 
 ## Otomasyon seçenekleri (Godot'da `--` sonrası)
 

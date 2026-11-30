@@ -5,7 +5,7 @@
 A7 sözleşmesine göre kaynak .glb dosyaları ve manifest depoda durur (A7 §3.1, K47: üretim
 derlemenin parçası değildir). Yalnız Python standart kitaplığı kullanılır.
 
-Kullanım:  python3 -I viz/arac/model-uret/uret.py [--cikti assets/acik_su] [--denetle]
+Kullanım:  python3 -I viz/arac/model-uret/uret.py [--cikti assets/acik_su] [--yalniz-urun] [--denetle]
   --denetle  dosya yazmaz; üretilenin depodakiyle bayt bayt aynı olduğunu denetler.
 
 Geometri gövde çerçevesinde yazılır (x ileri, y sancak, z aşağı; iskelet §3.1) ve glTF'e
@@ -17,10 +17,8 @@ Oranlar: BlueROV2 Heavy sınıfı açık çerçeve (uzunluk 457 mm, genişlik 57
 (scenarios/ida0.toml) itici, tüp ve sensör konumları. A5 konumları yer tutucu [T]/[MV]
 değerlerdir; çakıştıkları yerde (yatay iticiler ile torpido tüpleri) tüp boyu kısaltıldı.
 
-Okunurluk (W5-viz-gorsel): çerçeve üzerinde akış biçimli bir kabuk (kabuk_yuzeyi) durur: üst yüz sarı,
-baş beyaz, kıç kırmızı (dikey kuyruk dümeni ve iki yatay dengeleyici kıç dilimindedir), karın lacivert; çerçeve
-ve itici nozulları açık gri. Bu yalnız görseldir: yüzerlik (BUOY_*), çarpışma (COL_govde), düğüm tablosu, montaj
-noktaları ve sınır kutusu değişmez; kabuk COL_govde'nin içinde kalır. `torpido_ida0` (A5-K19) aynı kümeye eklidir.
+İDA-0 görselinde iki yan yüzdürücü, açık merkez güverte, batarya tüpü ve sekiz itici yer alır.
+Kabuğun A7 rolleri, REF ve boyutları araç tanımına bağlıdır.
 """
 
 from __future__ import annotations
@@ -427,20 +425,45 @@ def disbukey_mu(parca):
 
 def png_yaz(gen, yuk, pikseller):
     """8 bit RGB PNG; filtre 0. pikseller: satır satır (r, g, b) baytları."""
+    # Kum dokusunun sınırlı renklerini ilk görünme sırasıyla indeksle (kayıpsız).
+    palet = {}
+    indeksler = bytearray()
+    for i in range(0, len(pikseller), 3):
+        renk = pikseller[i:i + 3]
+        indeks = palet.setdefault(renk, len(palet))
+        if indeks == 256:
+            break
+        indeksler.append(indeks)
+    indeksli = len(palet) <= 256
+    satir = gen if indeksli else gen * 3
+    veri = indeksler if indeksli else pikseller
     ham = bytearray()
     for y in range(yuk):
         ham.append(0)
-        ham.extend(pikseller[y * gen * 3:(y + 1) * gen * 3])
+        ham.extend(veri[y * satir:(y + 1) * satir])
 
     def obek(tur, veri):
         return struct.pack(">I", len(veri)) + tur + veri + struct.pack(">I", zlib.crc32(tur + veri) & 0xFFFFFFFF)
 
-    return (b"\x89PNG\r\n\x1a\n" + obek(b"IHDR", struct.pack(">IIBBBBB", gen, yuk, 8, 2, 0, 0, 0)) +
-            obek(b"IDAT", zlib.compress(bytes(ham), 9)) + obek(b"IEND", b""))
+    # RFC 1950/1951: sabit boyutlu sıkıştırmasız bloklar. Aynı RGB verisinin
+    # GLB özeti, platformun zlib sürümünün seçtiği sıkıştırma stratejisine bağlı kalmaz.
+    akis = bytearray(b"\x78\x01")
+    for i in range(0, len(ham), 65535):
+        blok = ham[i:i + 65535]
+        son = i + len(blok) == len(ham)
+        akis.extend(struct.pack("<BHH", son, len(blok), len(blok) ^ 0xFFFF))
+        akis.extend(blok)
+    akis.extend(struct.pack(">I", zlib.adler32(ham)))
+
+    baslik = struct.pack(">IIBBBBB", gen, yuk, 8, 3 if indeksli else 2, 0, 0, 0)
+    renkler = obek(b"PLTE", b"".join(palet)) if indeksli else b""
+    return (b"\x89PNG\r\n\x1a\n" + obek(b"IHDR", baslik) + renkler +
+            obek(b"IDAT", bytes(akis)) + obek(b"IEND", b""))
 
 
 class Glb:
-    def __init__(self):
+    def __init__(self, sabit_hassasiyet=False):
+        self.sabit_hassasiyet = sabit_hassasiyet
         self.ikili = bytearray()
         self.gorunumler = []
         self.erisimciler = []
@@ -506,6 +529,11 @@ class Glb:
                 continue
             kon = [govde_gltf(q) for q in p.p]
             nrm = [birim(govde_gltf(q)) if boy(q) > 0 else (0.0, 1.0, 0.0) for q in p.n]
+            # Trigonometrik ağlarda libm'nin son basamak farkları hem BIN'e hem
+            # JSON erişimci sınırlarına sızar. Yuvarlamadan sonra −0'ı da tekilleştir.
+            if self.sabit_hassasiyet:
+                kon = [tuple(round(x, 8) + 0.0 for x in q) for q in kon]
+                nrm = [tuple(round(x, 7) + 0.0 for x in q) for q in nrm]
             mn = [min(q[j] for q in kon) for j in range(3)]
             mx = [max(q[j] for q in kon) for j in range(3)]
             kb = b"".join(struct.pack("<3f", *q) for q in kon)
@@ -589,7 +617,7 @@ PING360 = (0.12, 0.0, -0.20)
 DVL = (0.05, 0.0, 0.14)
 
 
-def kabuk_yuzeyi(profil, x0, x1, n_x=14, n=40, us=0.8):
+def kabuk_yuzeyi(profil, x0, x1, n_x=14, n=24, us=0.8, merkez_y=0.0, aci_araligi=(0.0, 2 * math.pi)):
     """Akış biçimli kabuk dilimi (gövde çerçevesi): x ekseni boyunca profil(x) =
     (yarı genişlik, üst yarı yükseklik, alt yarı yükseklik, merkez z) ve süper-elips kesit
     (|y/w|^(2/us) + |z/h|^(2/us) = 1; z aşağı olduğundan üst −z). Köşe normalleri yüzeyin
@@ -599,7 +627,7 @@ def kabuk_yuzeyi(profil, x0, x1, n_x=14, n=40, us=0.8):
     def P(x, t):
         w, hu, hd, zc = profil(x)
         c, sn = math.cos(t), math.sin(t)
-        return (x, w * math.copysign(abs(c) ** us, c),
+        return (x, merkez_y + w * math.copysign(abs(c) ** us, c),
                 zc - (hu if sn > 0 else hd) * math.copysign(abs(sn) ** us, sn))
 
     def N(x, t):
@@ -614,8 +642,8 @@ def kabuk_yuzeyi(profil, x0, x1, n_x=14, n=40, us=0.8):
     for j in range(n_x + 1):
         x = x0 + (x1 - x0) * (0.5 - 0.5 * math.cos(math.pi * j / n_x))
         halka = []
-        for k in range(n):
-            t = 2.0 * math.pi * k / n
+        for k in range(n + 1):
+            t = aci_araligi[0] + (aci_araligi[1] - aci_araligi[0]) * k / n
             halka.append(parca.kose(P(x, t), N(x, t)))
         halkalar.append(halka)
     # Sarım yönü: ilk üçgenin normali köşe normaliyle aynı yönde olsun.
@@ -624,8 +652,8 @@ def kabuk_yuzeyi(profil, x0, x1, n_x=14, n=40, us=0.8):
     ters = nokta(capraz(cikar(b, a), cikar(c, a)), parca.n[halkalar[j0][k0]]) < 0
     for j in range(n_x):
         for k in range(n):
-            a, b = halkalar[j][k], halkalar[j][(k + 1) % n]
-            c, d = halkalar[j + 1][k], halkalar[j + 1][(k + 1) % n]
+            a, b = halkalar[j][k], halkalar[j][k + 1]
+            c, d = halkalar[j + 1][k], halkalar[j + 1][k + 1]
             for tri in ((a, b, c), (b, d, c)):
                 parca.ucgen(*(tri[::-1] if ters else tri))
     return parca
@@ -662,8 +690,8 @@ def itici(merkez, yon, m):
         aci = math.radians(28.0)
         e2 = ekle(olc(e, math.cos(aci)), olc(a, math.sin(aci)))
         a2 = capraz(d, e2)
-        orta = ekle(merkez, ekle(olc(a, 0.016), olc(d, 0.028)))
-        ps[pervane].birlestir(pahli_kutu(orta, (0.016, 0.011, 0.0012), 0.0, (d, e2, a2)))
+        orta = ekle(merkez, ekle(olc(a, 0.016), olc(d, 0.024)))
+        ps[pervane].birlestir(pahli_kutu(orta, (0.013, 0.007, 0.0012), 0.0, (d, e2, a2)))
     return ps
 
 
@@ -671,9 +699,9 @@ def ida0(glb):
     mat = {
         "cerceve": glb.malzeme("cerceve_hdpe", (0.060, 0.065, 0.072, 1.0), 0.0, 0.55),
         "kopuk": glb.malzeme("yuzdurucu_kopuk", (0.010, 0.085, 0.42, 1.0), 0.0, 0.8),
-        "kabuk_ust": glb.malzeme("kabuk_ust_sari", (0.95, 0.52, 0.01, 1.0), 0.0, 0.42),
-        "kabuk_bas": glb.malzeme("kabuk_bas_beyaz", (0.86, 0.88, 0.90, 1.0), 0.0, 0.38),
-        "kabuk_kic": glb.malzeme("kabuk_kic_kirmizi", (0.72, 0.035, 0.025, 1.0), 0.0, 0.42),
+        "kabuk_ust": glb.malzeme("yuzdurucu_kehribar", (0.98, 0.38, 0.014, 1.0), 0.0, 0.42),
+        "kabuk_bas": glb.malzeme("yuzdurucu_fildisi", (0.81, 0.83, 0.77, 1.0), 0.0, 0.38),
+        "kabuk_kic": glb.malzeme("tampon_grafit", (0.055, 0.071, 0.078, 1.0), 0.0, 0.42),
         "karin": glb.malzeme("karin_lacivert", (0.016, 0.030, 0.075, 1.0), 0.1, 0.5),
         "akrilik": glb.malzeme("akrilik_tup", (0.85, 0.92, 0.95, 0.16), 0.0, 0.04, alfa=True),
         "alu_siyah": glb.malzeme("eloksal_siyah", (0.02, 0.02, 0.022, 1.0), 0.85, 0.32),
@@ -681,7 +709,7 @@ def ida0(glb):
         "kart": glb.malzeme("elektronik_kart", (0.008, 0.10, 0.03, 1.0), 0.1, 0.5),
         "nozul": glb.malzeme("itici_nozul", (0.11, 0.115, 0.125, 1.0), 0.0, 0.42),
         "motor": glb.malzeme("itici_motor", (0.03, 0.03, 0.035, 1.0), 0.3, 0.45),
-        "pervane": glb.malzeme("itici_pervane", (0.04, 0.12, 0.38, 1.0), 0.0, 0.35),
+        "pervane": glb.malzeme("itici_pervane", (0.32, 0.39, 0.40, 1.0), 0.0, 0.35),
         "tup": glb.malzeme("firlatma_tupu", (0.20, 0.22, 0.20, 1.0), 0.6, 0.45),
         "torpido": glb.malzeme("torpido_govde", (0.85, 0.42, 0.02, 1.0), 0.1, 0.35),
         "kanat": glb.malzeme("torpido_kanat", (0.03, 0.03, 0.03, 1.0), 0.2, 0.5),
@@ -718,39 +746,30 @@ def ida0(glb):
     for x in (0.12, -0.05):  # üst köprüler (sonar ve anten taşıyıcı)
         gov["cerceve"].birlestir(kutu_min_max((x - 0.012, -0.062, -0.140), (x + 0.012, 0.062, -0.128), P))
 
-    # ---- akış biçimli kabuk (görsel): üst yüz sarı, baş beyaz, kıç kırmızı; karın lacivert ----
-    # Yüzdürücü köpük blokları yerine tek kabuk: uç yuvarlak, kıça doğru incelir. Yüzerlik ve
-    # çarpışma ağları (BUOY_*, COL_govde) ve sınır kutusu değişmez; kabuk COL_govde'nin içindedir.
-    L = 0.215
-
-    def ust_profil(x):
-        if x > 0.095:
-            u = min(1.0, (x - 0.095) / (L - 0.095))
-            f = math.sqrt(max(0.0, 1.0 - u * u))
-        elif x < -0.03:
-            u = min(1.0, (-0.03 - x) / (L - 0.03))
-            f = max(0.0, 1.0 - u * u) ** 0.65
-        else:
-            f = 1.0
-        return (0.130 * f, 0.045 * f, 0.030 * f, -0.105)
-
-    gov["kabuk_bas"].birlestir(kabuk_yuzeyi(ust_profil, 0.150, L, 6))
-    gov["kabuk_ust"].birlestir(kabuk_yuzeyi(ust_profil, -0.170, 0.150, 14))
-    gov["kabuk_kic"].birlestir(kabuk_yuzeyi(ust_profil, -L, -0.170, 6))
-
-    def karin_profil(x):
-        u = abs(x) / 0.185
+    # Üst raylar boyunca iki kapalı yüzdürücü. Omuz hattının altında koyu kaplama,
+    # üstte kıç tamponu ve başta açık renkli bir bant var. Orta kanal açık kalır.
+    def yuzdurucu_profil(x):
+        u = min(1.0, abs((x + 0.002) / 0.231))
         f = math.sqrt(max(0.0, 1.0 - u ** 4))
-        return (0.062 * f, 0.050 * f, 0.058 * f, 0.050)
+        bas = max(0.0, x / 0.229)
+        return (0.055 * f, 0.051 * f, 0.046 * f, -0.126 - 0.019 * bas ** 2)
 
-    gov["karin"].birlestir(kabuk_yuzeyi(karin_profil, -0.185, 0.185, 14))
-    # Kıç kanatçıkları: dikey kuyruk dümeni ve iki yatay dengeleyici (kırmızı; baş-kıç ayrımı).
-    a_s = math.radians(-28.0)  # dikey kanadın geriye eğimi
-    ex = (math.cos(a_s), 0.0, math.sin(a_s))
-    ez = (-math.sin(a_s), 0.0, math.cos(a_s))
-    gov["kabuk_kic"].birlestir(pahli_kutu((-0.168, 0.0, -0.170), (0.050, 0.0030, 0.028), 0.0, (ex, (0.0, 1.0, 0.0), ez)))
-    for s_ in (1, -1):
-        gov["kabuk_kic"].birlestir(pahli_kutu((-0.197, 0.085 * s_, -0.103), (0.034, 0.052, 0.0030), 0.0))
+    for y in (-0.146, 0.146):
+        dilimler = ((-0.233, -0.194, "kabuk_kic"), (-0.194, 0.110, "kabuk_ust"),
+                    (0.110, 0.137, "kabuk_bas"), (0.137, 0.229, "kabuk_ust"))
+        for x0, x1, renk in dilimler:
+            for koseler, malzeme in (((0, math.pi), renk), ((math.pi, 2 * math.pi), "karin")):
+                gov[malzeme].birlestir(kabuk_yuzeyi(yuzdurucu_profil, x0, x1, n_x=10, n=14,
+                                                    merkez_y=y, aci_araligi=koseler))
+    # Enine taşıyıcılar yükü yan raylara aktarır. Açık güverte içindeki bakım kapağı
+    # ve köşelerindeki tutucular modelin ölçeğini yakından okumayı kolaylaştırır.
+    for x in (-0.100, 0.082):
+        gov["alu_siyah"].birlestir(pahli_kutu((x, 0, -0.123), (0.015, 0.153, 0.012), 0.004))
+    gov["karin"].birlestir(pahli_kutu((0.0, 0.0, -0.132), (0.153, 0.087, 0.011), 0.005))
+    gov["kabuk_bas"].birlestir(pahli_kutu((0.0, 0.0, -0.144), (0.148, 0.083, 0.007), 0.003))
+    for x in (-0.130, 0.130):
+        for y in (-0.067, 0.067):
+            gov["alu_siyah"].birlestir(silindir((x, y, -0.151), (x, y, -0.153), 0.004, 8))
 
     # ---- elektronik tüpü (4"), uç kapaklar, kubbe, içerik ----
     ez = -0.065
@@ -945,6 +964,9 @@ def hedef(glb):
 
 TABAN_YARI = 80.0
 TABAN_HUCRE = 1.6
+# A7-K56 pozitif yerel uzunluk ister. A5-K36 ile sabit sahne pozunun 1 mm
+# toleransı içinde, REF'in hemen altında gerçek bir üst yüzey bırak.
+TABAN_YEREL_DERINLIK = 0.0005
 HEDEF_TABAN_NE = (14.0, 9.0)  # sahte senaryodaki hedefin kuzey/doğu konumu (düz zemin)
 
 
@@ -957,7 +979,10 @@ def taban_yukseklik(x, y):
     d = math.hypot(x - HEDEF_TABAN_NE[0], y - HEDEF_TABAN_NE[1])
     duz = min(1.0, max(0.0, (d - 2.0) / 5.0))
     duz = duz * duz * (3 - 2 * duz)
-    return z * duz
+    # REF ışınının vurduğu merkezde kum ve çarpışma üst yüzeyi çakışır.
+    merkeze = min(1.0, math.hypot(x, y) / (2 * TABAN_HUCRE))
+    merkez_agirligi = merkeze * merkeze * (3 - 2 * merkeze)
+    return TABAN_YEREL_DERINLIK + z * duz * merkez_agirligi
 
 
 def kum_dokusu(n=512):
@@ -1053,7 +1078,7 @@ def deniz_tabani(glb):
         olcek = (rnd.uniform(0.8, 1.4), rnd.uniform(0.8, 1.4), rnd.uniform(0.45, 0.75))
         hedefp = kaya if k % 3 else kaya2
         hedefp.birlestir(ikosfer((x, y, taban_yukseklik(x, y) + 0.25 * r), r, 0.22, rnd, 1, olcek))
-    col = kutu_kapali((-TABAN_YARI, -TABAN_YARI, 0.0), (TABAN_YARI, TABAN_YARI, 2.0))
+    col = kutu_kapali((-TABAN_YARI, -TABAN_YARI, TABAN_YEREL_DERINLIK), (TABAN_YARI, TABAN_YARI, 2.0))
     assert manifold_mu(col) and disbukey_mu(col)
     ref = glb.dugum("REF")
     gv = glb.dugum("taban", glb.ag("taban", [(m_kum, kum)]))
@@ -1061,6 +1086,7 @@ def deniz_tabani(glb):
     cd = glb.dugum("COL_taban", glb.ag("COL_taban", [(m_kum, col)]))
     girdi = {
         "kimlik": "deniz_tabani", "tur": "statik", "dosya": "deniz_tabani.glb",
+        "taban_derinligi_m": TABAN_YEREL_DERINLIK,
         "referans": {"dugum": ref, "ad": "REF"},
         "gorsel": [{"dugum": gv, "ad": "taban", "kosul": "her_zaman"},
                    {"dugum": kv, "ad": "kayalar", "kosul": "her_zaman"}],
@@ -1112,7 +1138,7 @@ def uret():
     varliklar = []
     dosyalar = {}
     for kurucu in (ida0, hedef, deniz_tabani, torpido):
-        glb = Glb()
+        glb = Glb(sabit_hassasiyet=kurucu in (ida0, hedef, deniz_tabani))
         girdi, kutu, atama = kurucu(glb)
         veri = glb.yaz()
         dosyalar[girdi["dosya"]] = veri
@@ -1123,7 +1149,7 @@ def uret():
             "malzeme_atamasi": [{"gltf_malzeme": i, "malzeme": m} for i, m in sorted(atama.items())],
             "gorsel": girdi["gorsel"],
         }
-        for anahtar in ("yuzerlik", "carpisma", "baglanti_noktalari"):
+        for anahtar in ("yuzerlik", "carpisma", "baglanti_noktalari", "taban_derinligi_m"):
             if anahtar in girdi:
                 tam[anahtar] = girdi[anahtar]
         varliklar.append(tam)
@@ -1240,11 +1266,13 @@ def main():
     kok = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
     ap.add_argument("--cikti", default=os.path.join(kok, "assets", "acik_su"))
     ap.add_argument("--deneme-cikti", default=os.path.join(kok, "viz", "test", "varlik"))
+    ap.add_argument("--yalniz-urun", action="store_true", help="yalnız açık su varlık kümesini işle")
     ap.add_argument("--denetle", action="store_true")
     a = ap.parse_args()
     kumeler = {a.cikti: uret()}
-    for ad, dosyalar in deneme_kumeleri().items():
-        kumeler[os.path.join(a.deneme_cikti, ad)] = dosyalar
+    if not a.yalniz_urun:
+        for ad, dosyalar in deneme_kumeleri().items():
+            kumeler[os.path.join(a.deneme_cikti, ad)] = dosyalar
     hata = _yaz_ya_da_denetle(kumeler, a.denetle)
     if a.denetle:
         print("denetim: %s" % ("farklı" if hata else "aynı"))
