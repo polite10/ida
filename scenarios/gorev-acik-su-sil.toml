@@ -64,6 +64,7 @@ sil_azami_hiz = false
 parametreler = [
   { kimlik = 534, tip = "f32", deger = 9.82 },                  # YER_G = ortam.yercekimi
   { kimlik = 532, tip = "f32", deger = 0.04471300408133902 },   # BARO_KAL_D = başlangıç O_b derinliği
+  { kimlik = 533, tip = "f32", deger = 1025.0 },                # SU_RHO = ortam.su.yogunluk (A5-K98)
 ]
 
 [ortam]
