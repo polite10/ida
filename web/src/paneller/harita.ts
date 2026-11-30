@@ -17,6 +17,24 @@ interface YolNoktasi {
   tur: string;
 }
 
+interface YolKumesi {
+  x: number;
+  y: number;
+  ilk: number;
+  nolar: number[];
+  dEnAz: number;
+  dEnCok: number;
+}
+
+const YOL_BIRLES_PX = 14;
+const YOL_ETIKET_ADET = 3;
+const YOL_AZAMI_ETIKET = 24;
+
+function yolEtiketi(nolar: readonly number[]): string {
+  if (nolar.length <= YOL_ETIKET_ADET) return nolar.join(', ');
+  return `${nolar.slice(0, YOL_ETIKET_ADET).join(', ')}… (+${nolar.length - YOL_ETIKET_ADET})`;
+}
+
 interface Hedef {
   ad: string;
   n: number;
@@ -422,27 +440,59 @@ panelBaslat(
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
+        const kumeler: YolKumesi[] = [];
+        const esikKare = YOL_BIRLES_PX * YOL_BIRLES_PX;
         yolNoktalari.forEach((p, i) => {
           const x = X(p.e);
           const yy = Yy(p.n);
+          const no = i + 1;
+          let eslesen: YolKumesi | undefined;
+          for (const k of kumeler) {
+            const dx = x - k.x;
+            const dy = yy - k.y;
+            if (dx * dx + dy * dy <= esikKare) {
+              eslesen = k;
+              break;
+            }
+          }
+          if (eslesen !== undefined) {
+            eslesen.nolar.push(no);
+            if (p.d < eslesen.dEnAz) eslesen.dEnAz = p.d;
+            if (p.d > eslesen.dEnCok) eslesen.dEnCok = p.d;
+          } else {
+            kumeler.push({ x, y: yy, ilk: no, nolar: [no], dEnAz: p.d, dEnCok: p.d });
+          }
+        });
+        let cizilenEtiket = 0;
+        for (const k of kumeler) {
           ctx.fillStyle = '#0b1218';
           ctx.strokeStyle = C.yol;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.arc(x, yy, 9, 0, Math.PI * 2);
+          ctx.arc(k.x, k.y, 9, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
           ctx.fillStyle = C.yol;
           ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(String(i + 1), x, yy + 0.5);
-          ctx.textAlign = 'left';
-          ctx.font = '10.5px ui-monospace, Menlo, Consolas, monospace';
-          ctx.fillStyle = C.metin3;
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(`${sayi(p.d, 1)} m`, x + 11, yy - 9);
-        });
+          ctx.fillText(String(k.ilk), k.x, k.y + 0.5);
+          if (cizilenEtiket < YOL_AZAMI_ETIKET && k.x >= -20 && k.x <= G + 20 && k.y >= -20 && k.y <= Y + 20) {
+            const derinlik =
+              Math.abs(k.dEnCok - k.dEnAz) < 0.05
+                ? `${sayi(k.dEnAz, 1)} m`
+                : `${sayi(k.dEnAz, 1)}–${sayi(k.dEnCok, 1)} m`;
+            const etiket = k.nolar.length > 1 ? `${yolEtiketi(k.nolar)} · ${derinlik}` : derinlik;
+            ctx.textAlign = 'left';
+            ctx.font = '10.5px ui-monospace, Menlo, Consolas, monospace';
+            ctx.fillStyle = C.metin3;
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(etiket, k.x + 11, k.y - 9);
+            cizilenEtiket++;
+          }
+        }
+        ctx.textAlign = 'left';
+        ctx.font = '10.5px ui-monospace, Menlo, Consolas, monospace';
       }
 
       // hedefler (senaryo konumu; canlı gövde konumu varsa onu kullan)

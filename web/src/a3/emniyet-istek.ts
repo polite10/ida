@@ -138,6 +138,8 @@ interface JetonYaniti {
 export class EmniyetIstekleri {
   private jeton_: OnayJetonu | null = null;
   private jetonNedeni_ = '';
+  private jetonNedeniTuru_: OnayJetonu['tur'] | null = null;
+  private jetonNedeniKomut_: string | null = null;
   /** Bekleyen jeton yanıtları kopma, vazgeçme ve yeni istekten sonra kullanılamaz. */
   private jetonNesli = 0;
   private katalog_: KomutTanimi[] | null = null;
@@ -172,6 +174,9 @@ export class EmniyetIstekleri {
     for (const k of this.kaldir) k();
     this.kaldir.length = 0;
     this.jeton_ = null;
+    this.jetonNedeni_ = '';
+    this.jetonNedeniTuru_ = null;
+    this.jetonNedeniKomut_ = null;
   }
 
   dinle(f: () => void): () => void {
@@ -195,8 +200,11 @@ export class EmniyetIstekleri {
     // Neden yalnız gerçekten tutulan bir jeton düştüyse yazılır; ilk bağlantı kurulurken
     // ya da ilk jeton istenirken "jeton düştü" iletisi gösterilmez.
     if (this.jeton_ === null) return;
+    const dusen = this.jeton_;
     this.jeton_ = null;
     this.jetonNedeni_ = neden;
+    this.jetonNedeniTuru_ = dusen.tur;
+    this.jetonNedeniKomut_ = dusen.komut ?? null;
     this.bildir();
   }
 
@@ -207,9 +215,12 @@ export class EmniyetIstekleri {
     return this.jeton_;
   }
 
-  /** Jeton düşünce nedeni (ekranda gösterilir); jeton varken boş. */
-  jetonNedeni(): string {
-    return this.jeton_ === null ? this.jetonNedeni_ : '';
+  /** Jeton düşünce nedeni (ekranda gösterilir); jeton varken ya da başka bölüm/komut için boş. */
+  jetonNedeni(tur?: OnayJetonu['tur'], komut?: string): string {
+    if (this.jeton_ !== null) return '';
+    if (tur !== undefined && this.jetonNedeniTuru_ !== tur) return '';
+    if (komut !== undefined && this.jetonNedeniKomut_ !== komut) return '';
+    return this.jetonNedeni_;
   }
 
   /** Jetonun istemci tarafında kalan süresi (ms); jeton yoksa 0. */
@@ -330,6 +341,8 @@ export class EmniyetIstekleri {
     };
     this.jeton_ = j;
     this.jetonNedeni_ = '';
+    this.jetonNedeniTuru_ = null;
+    this.jetonNedeniKomut_ = null;
     this.bildir();
     return { jeton: j };
   }
