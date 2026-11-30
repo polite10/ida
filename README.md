@@ -156,6 +156,20 @@ IDA_SIM_SECENEKLER="--a3-port 47100 --a3-kok web/dist" viz/calistir.sh --sim sce
 
 Seçeneklerin tamamı ve sınırlar [sim/sunucu/BENIOKU.md](sim/sunucu/BENIOKU.md), [viz/BENIOKU.md](viz/BENIOKU.md) ve [web/BENIOKU.md](web/BENIOKU.md) dosyalarındadır (sahte veriyle panel geliştirme de oradadır).
 
+## Windows paketi
+
+Windows x64 Native Tools ortamında `VCPKG_ROOT` ayarlıyken depo kökünden çalıştırın.
+
+```powershell
+cmake --preset host-release -DIDA_VIZ=ON
+cmake --build --preset host-release --target ida_sim ida_sil ida_viz_eklenti
+npm --prefix web ci
+npm --prefix web run derle
+.\tools\paket.ps1
+```
+
+`out/ida-windows-x64.zip` dosyasını çıkarın. Paketin kökünde `.\calistir.ps1 -Sil -UcBoyutYok` ile kartsız çalıştırın ve panelde **Başlat**'a basın. 3B için `-Godot` ile ayrı hazırladığınız Godot 4.7.2 x64 ikilisinin yolunu verin. Varsayılan 3B kademe `sade` olur. Kartlı kip, ST-LINK sanal seri portunu otomatik arar ve `-Seri COMx` ile elle seçim yapılabilir. Hedef makinede Visual C++ 2015–2022 Redistributable (x64) gerekir. Windows'ta doğrulanmadı. [Paketleme raporu](docs/gorevler/inceleme/W5-paket-windows-rapor.md)
+
 ## Çalışma yöntemi
 
 Araştırma, bağımsız doğrulama, düzeltme belgesi, mimari ve uygulama sırasıyla ilerler. Araştırma ve uygulama işlerini yapay zeka agent'ları yürütür; kural, her çıktının yazandan farklı bir model tarafından denetlenmesidir (ertelenen kod incelemeleri `docs/gorevler/W5-ortak.md`'deki inceleme borcu listesindedir). Web araştırmasıyla kapanmayan sorular kart üzerinde ya da prototiple ölçülür. Ayrıntılar [AGENTS.md](AGENTS.md) dosyasında.

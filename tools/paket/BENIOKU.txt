@@ -1,0 +1,20 @@
+﻿İDA Windows x64
+
+ZIP'i yazılabilir bir klasöre bütünüyle çıkarın. PowerShell 5.1 veya 7 kullanın.
+Microsoft Visual C++ 2015–2022 Redistributable (x64) sistemde kurulu olmalıdır.
+3B için Godot 4.7.2 Windows x64 ikilisini ayrı hazırlayın ve GODOT ortam
+değişkenine veya -Godot parametresine çalıştırılabilir dosyanın yolunu verin.
+
+Kartsız, 3B ile    .\calistir.ps1 -Sil -Godot 'C:\Godot\Godot_v4.7.2-stable_win64.exe'
+Kartsız, 3B'siz    .\calistir.ps1 -Sil -UcBoyutYok
+Kartlı, 3B'siz     .\calistir.ps1 -Seri COM5 -UcBoyutYok
+
+Kartlı kip için STM32 kartını ST-LINK portundan bağlayın. -Seri verilmezse
+başlatıcı ST-LINK sanal seri portunu arar. Panelde Başlat'a basın. Tarayıcıyı
+elle açmak için -TarayiciYok kullanın ve terminaldeki panel adresini kopyalayın.
+
+-Senaryo ile scenarios/ altından veya mutlak yolla bir .toml dosyası seçin.
+Varsayılanlar kartsız kipte sonar-havuz.toml, kartlı kipte sonar-havuz-hil.toml.
+3B başlangıç kademesi sade (1280x720, 30 FPS sınırı). Tam için -Kademe tam verin.
+Simülatörü ve 3B pencereyi kapatmak için terminalde Ctrl-C'ye basın.
+Dosya özetleri manifest.txt içindedir.
