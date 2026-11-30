@@ -917,4 +917,15 @@ bool SensorKumesi::kuruldu() const { return ic_->kuruldu; }
 std::int64_t SensorKumesi::zaman_ns() const { return ic_->t_son; }
 Sayaclar SensorKumesi::sayaclar() const { return ic_->say; }
 
+double SensorKumesi::sabit_gerilim_itici_akimi(double itki_istegi) const
+{
+    const GucParametreleri& g = ic_->ayar.guc;
+    return ic::itici_akimi(g, g.v_sabit, itki_istegi);
+}
+
+double SensorKumesi::sabit_gerilim_paket_akimi(const fizik::DurumAnlik& d) const
+{
+    return ic::paket_akimi(ic_->ayar.guc, d);
+}
+
 }  // namespace ida::sensor

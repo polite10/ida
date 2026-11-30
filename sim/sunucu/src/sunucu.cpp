@@ -4508,7 +4508,23 @@ void Calistirici::fizik_yayinla(std::uint64_t b)
                                          : std::numeric_limits<float>::quiet_NaN();
     f.soc = d.guc_modeli_etkin ? static_cast<float>(d.batarya_soc) : std::numeric_limits<float>::quiet_NaN();
     if (a3_sira) {
-        a3_olc([&] { (void)yay_->yayinla<a3::Kanal::fizik_durum>(t, f); });
+        // A6 kendi yükünü kullanır. Sabit gerilim hesabı yalnız canlı A3 yüküne uygulanır.
+        auto a3_f = f;
+        auto a3_itici = itici;
+        if (!d.guc_modeli_etkin) {
+            const auto akim_f32 = [](double akim) {
+                constexpr double azami = static_cast<double>(std::numeric_limits<float>::max());
+                return static_cast<float>(std::isnan(akim) ? 0.0 : std::clamp(akim, 0.0, azami));
+            };
+            for (std::size_t i = 0; i < a3_itici.size(); ++i) {
+                a3_itici[i].akim_a = akim_f32(kume_.sabit_gerilim_itici_akimi(d.itki_istegi[i]));
+            }
+            a3_f.iticiler = a3_itici;
+            a3_f.paket_akimi_a = akim_f32(kume_.sabit_gerilim_paket_akimi(d));
+            // Fizik güç modeli kapalıyken anlıktaki SoC başlangıç değeridir.
+            a3_f.soc = static_cast<float>(std::clamp(d.batarya_soc, 0.0, 1.0));
+        }
+        a3_olc([&] { (void)yay_->yayinla<a3::Kanal::fizik_durum>(t, a3_f); });
     }
     if (kayit_sira) {
         kayit_yaz<kayit::Kanal::fizik_durum>(t, b, f);
