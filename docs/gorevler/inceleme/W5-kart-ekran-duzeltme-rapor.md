@@ -6,7 +6,7 @@ Kapsam: `docs/gorevler/inceleme/W5-kart-ekran-2-sol.md` bulguları (#1–#11), k
 
 ## 1. Özet
 
-- Kartta çizim dilimi en kötü **462 µs → 152 µs** (yapay standart akış) ve **154 µs** (gerçek sime yakın geniş akış); 200 µs üstü dilim **6 823 / 31 800 → 0 / 25 800** ve **0 / 25 000**. Atlanan satır 0, ızgara kaçırması 0, CRC 0. Tek koşuluk ön değerlerdir.
+- Kartta çizim dilimi en kötü **462 µs → 152 µs** (yapay standart akış) ve **155 µs** (gerçek sime yakın geniş akış); 200 µs üstü dilim **6 823 / 31 800 → 0** (dört koşuda toplam 101 800 dilim). Atlanan satır 0, ızgara kaçırması 0, CRC 0. Akış başına iki koşuluk ön değerlerdir.
 - İnceleme bulgularının on biri de koddan doğrulandı; inceleyicinin yanıldığı bulgu çıkmadı. #1–#10 düzeltildi, #11 test beklentisidir (testlere dokunulmadı; Bölüm 7).
 - Veri yokken alt bant `DIP --` gösteriyor (kartta görüldü). Otomatik görüntü ölçeği eklendi: kartta cihaz menzili 49,9 m, havuz 25 m iken harita ilk turdan sonra 20 m ölçeğine geçti (kartta görüldü).
 - Bedel: `.bss` 183 400 → 268 072 B (+84,7 KB; harita gölgesi 88 629 B). Gerekçe Bölüm 2.1.
@@ -52,7 +52,7 @@ Eşikler (64, 5/8, %97, %90) **ayarlanmadı; ilk tahmindir**. Gerçek `ida_sim` 
 | # | Doğrulandı mı | Ne değişti | Nasıl doğrulandı |
 |---|---|---|---|
 | 1 (kritik) | Evet. `SAT:100/S ATL:1000000000` 24 karakter; `alt_yazi[1]` 24 bayt: sonlandırıcı komşu alana yazılıyordu. | Bütün bant/etiket metinleri tampon boyunu bilen sınırlı yazıcıdan (`yazici_t`) geçer; taşma yapısal olarak olanaksız. Alt satır 19 karakter (`ALT_GENISLIK_2`); en uzun hâl `SAT:999+/S ATL:999K`. Satır hızı 999 üstünde `999+`; sayaç 0–9999 olduğu gibi, 10 000–999 999 `NNNK`, üstü `>1M` (kesme yok, açık gösterim). | Önizleme `7_sayac_tasma`: incelemedeki örnek ve türlerin en büyükleri (65 535; 4 294 967 295; 655 m; 900 m); araç bant metinlerinin uzunluklarını yazar (16/13/11/19). UBSan'lı koşu temiz. Görüntüye bakıldı. |
-| 2 (kritik) | Evet. `satir_basla` kopya + 1 200 örnek kutulama + tarama + kayma + 168 bölmeyi tek parçada koşuyor, 120 birim sonradan düşülüyordu; boş kesit bütçe tüketmiyordu; piksel başına bölme vardı; `main.c` aşımı çağrı bitince sayıyordu. | Bölüm 2.2: evrelere bölünmüş hazırlık, boş kesit dahil her kesit 4 birim, bölmesiz açısal oran, zaman sınırlı dilim. | **Kartta ölçüldü** (Bölüm 4): en kötü dilim 152 / 154 µs, 200 µs üstü 0. PC'de aynı satır dizisi 1, 3, 7, 24, 250 birimlik dilimlerle ve tek çağrıyla çizildi: son görüntü piksel piksel aynı. |
+| 2 (kritik) | Evet. `satir_basla` kopya + 1 200 örnek kutulama + tarama + kayma + 168 bölmeyi tek parçada koşuyor, 120 birim sonradan düşülüyordu; boş kesit bütçe tüketmiyordu; piksel başına bölme vardı; `main.c` aşımı çağrı bitince sayıyordu. | Bölüm 2.2: evrelere bölünmüş hazırlık, boş kesit dahil her kesit 4 birim, bölmesiz açısal oran, zaman sınırlı dilim. | **Kartta ölçüldü** (Bölüm 4): en kötü dilim 152 / 155 µs, 200 µs üstü 0. PC'de aynı satır dizisi 1, 3, 7, 24, 250 birimlik dilimlerle ve tek çağrıyla çizildi: son görüntü piksel piksel aynı. |
 | 3 | Evet. Daire adımı kalan bütçe 1 iken 8 piksel yazıyor, temizlik bir birimde 2 piksel yazıyordu. | Orta nokta dairesi kalktı. Dış çerçeve halkası piksel piksel sürdürülebilen bir yarıçap bandı (`halka_adim`: her piksel 1 birim, kesit kurulumu 1 birim; durum kesit/x/taraf olarak saklanır). Temizleme ve yeniden boyamanın birim karşılıkları tabloda açık yazılı; `harcanan_piksel` harcanan birimin tamamıdır. | Rastgele zorlama koşusunda (60 000 satır, 1–600 birimlik rastgele dilimler) her çağrıda harcanan ≤ verilen bütçe. 1 birimlik dilimlerle çizim bitiyor ve görüntü aynı. |
 | 4 (kritik) | Evet. `iz_gercek_arka_plan` koordinat eşleşince eski yuvanın yedeğini, o kayıt hâlâ ekrandaki pikseli temsil ediyor mu diye bakmadan alıyordu. | Bölüm 2.1. İz yuvası yalnız uç noktasını ve kademesini tutar; piksel dizisi aynı Bresenham'la yeniden yürünür. Yeni çizgi eski iz yuvalarından pikseli devralır; soldurma ve geri alma yalnız hâlâ o yuvanın olan piksele dokunur ve rengi güncel gölgeden üretir. | İncelemedeki `0 → 1 → 0 → 399` dizisi (devamıyla) 7 birimlik dilimlerle çizildi: sahibi yankı olan her piksel gölgedeki seviyenin rengini gösteriyor (uyumsuz 0). Aynı değişmez önizlemenin her sahnesinde ve rastgele koşuda denetlendi. |
 | 5 | Evet. 250 birim × 200 çağrı/s = 50 000 birim/s, 20 gradyanlık kamaların 15 satır/s'de istediği ≈ 66 500 pikselin altındaydı; rapordaki tablo iki bandın birlikte yenilenmesini eksik sayıyordu. | Dilim zamanla sınırlı; kapasite ölçülen sürelerle hesaplandı (Bölüm 5). Bantlar karakter hücresi düzeyinde karşılaştırılır, yalnız değişen hücre çizilir (iki bandın tam yenilenmesi 5 502 birim; `DIP` değişiminde 1–2 hücre ≈ 170–340 birim). Menzil etiketleri sahipli olduğu için her geçişte yeniden çizilmez. Halkada satır birikirken çerçeve, bantlar ve yeniden boyama satırlara yol verir (aç kalmaz: bantlar en geç 2 s'de, yeniden boyama 8 dönüşte bir). | Kartta iki akışta atlanan satır 0 (Bölüm 4). Sınır değerler hesaptır, ölçülen birim sürelerine dayanır. |
@@ -63,24 +63,25 @@ Eşikler (64, 5/8, %97, %90) **ayarlanmadı; ilk tahmindir**. Gerçek `ida_sim` 
 | 10 | Evet. Temas izleme açı farkını ve aday genişliğini saat yönünde ölçüyor; ters taramada fark 395 sayılıyor, aday her satırda kapanıyordu. | İnceleyicinin önerdiği yol: ters taramada (kama saat yönünün tersineyse) temas katmanı bilerek gizlenir (`temas_gizle`: aday ve temaslar silinir, açı toplamı ilerletilmez). | Koddan izlendi; bütçe bağımsızlığı koşusu ters tarama bölümü içerir. Ters yönde temas izleme **yazılmadı** (açık). |
 | 11 (test) | Evet (okuyarak; test koşturulmadı). | Testlere dokunulmadı (K35). | Bölüm 7. |
 
-## 4. Kart ölçümü (STM32U5A9J-DK; tek koşuluk ön değerler)
+## 4. Kart ölçümü (STM32U5A9J-DK; akış başına iki koşu, ön değerler)
 
-"Önce" sütunu mimarın `f87af87` ile bildirdiği değerlerdir. "Sonra" koşuları yüklemeyle sıfırlanmış karttan, oturum kapandıktan sonra okunan ölçüm bloğundandır; koşu sırasında SWD okuması yapılmadı. `fw_git` ölçüm sırasında `0xF87AF870` idi (değişiklikler henüz commit edilmemişti).
+"Önce" sütunu mimarın `f87af87` ile bildirdiği değerlerdir. "Sonra" koşularının her biri yüklemeyle sıfırlanmış karttan, oturum kapandıktan sonra okunan ölçüm bloğundandır; koşu sırasında SWD okuması yapılmadı. İlk üç "sonra" koşusu commit'ten önceki çalışma ağacından derlenen imajladır (`fw_git` = `0xF87AF870`; kaynak, commit `1e704ee` ile aynı); son koşu commit'ten derlenen imajladır (`fw_git` = `0x1E704EEF`) ve kartta bu imaj çalışır bırakıldı.
 
-| Ölçüm | Önce: `ekran --sure 120` | Sonra: `ekran --sure 120` | Sonra: `ekran --genis --sure 120` |
-|---|---|---|---|
-| Akış | 600 örnek, 5 gradyan, 10 satır/s | aynı | 1 200 örnek, 2 gradyan, ≈ 14,4 satır/s, cihaz menzili 49,9 m |
-| Sonar satırı: gönderilen / alınan | 1 212 / 1 212 | 1 212 / 1 212 | 1 732 / 1 732 |
-| Atlanan satır | 0 | 0 | 0 |
-| Çizim dilimi en kötü | 462 µs | **151,6 µs** | **154,4 µs** |
-| 200 µs üstü dilim / toplam | 6 823 / 31 800 (%21,5) | **0 / 25 800** | **0 / 25 000** |
-| 200 Hz ızgara kaçırması | 0 | 0 | 0 |
-| CRC hatası | 0 | 0 | 0 |
-| `S_kart` en kötü | 1 822 µs | 2 254 µs (24 240 partinin 1'i 2 000 µs üstünde) | 1 906 µs |
-| Ana döngü turu en kötü | 1 706 µs | 1 440 µs | 1 908 µs |
-| Çekirdek adımı en kötü | (bildirilmedi) | 1 169 µs | (okunmadı) |
+Standart akış: `sahte_sim.py ekran --sure 120` (600 örnek, 5 gradyan, 10 satır/s). Geniş akış: `sahte_sim.py ekran --genis --sure 120` (1 200 örnek, 2 gradyan, ≈ 14,4 satır/s, cihaz menzili 49,9 m).
 
-`S_kart` en kötü değeri standart koşuda öncekinden büyük, geniş koşuda yakın. Ekran dilimi en çok 152 µs olduğundan farkın tamamı ekrana bağlanamaz; tek örnekli uç değerdir, nedeni incelenmedi.
+| Ölçüm | Önce (standart) | Standart, 1. koşu | Standart, 2. koşu | Geniş, 1. koşu | Geniş, 2. koşu |
+|---|---|---|---|---|---|
+| Sonar satırı: gönderilen / alınan | 1 212 / 1 212 | 1 212 / 1 212 | 1 212 / 1 212 | 1 732 / 1 732 | 1 732 / 1 732 |
+| Atlanan satır | 0 | 0 | 0 | 0 | 0 |
+| Çizim dilimi en kötü | 462 µs | **151,6 µs** | **151,3 µs** | **154,4 µs** | **154,5 µs** |
+| 200 µs üstü dilim / toplam | 6 823 / 31 800 (%21,5) | **0 / 25 800** | **0 / 25 000** | **0 / 25 000** | **0 / 26 000** |
+| 200 Hz ızgara kaçırması | 0 | 0 | 0 | 0 | 0 |
+| CRC hatası | 0 | 0 | 0 | 0 | 0 |
+| `S_kart` en kötü | 1 822 µs | 2 254 µs | 1 806 µs | 1 906 µs | 2 165 µs |
+| Ana döngü turu en kötü | 1 706 µs | 1 440 µs | 2 059 µs | 1 908 µs | 1 532 µs |
+| Çekirdek adımı en kötü | (bildirilmedi) | 1 169 µs | 1 495 µs | (okunmadı) | 1 170 µs |
+
+Çizim dilimi dört koşuda da 151–155 µs aralığında ve 200 µs üstü dilim yok. `S_kart` ve ana döngü turu en kötü değerleri koşudan koşuya 1,4–2,3 ms arasında değişiyor (2 000 µs üstü örnek iki koşuda 24 240 partinin 1'i, iki koşuda yok); aynı imajın iki koşusu arasındaki fark, "önce" ile "sonra" arasındaki farktan büyük. 2. standart koşuda en kötü döngü turu, en kötü çekirdek adımıyla (1 495 µs) birlikte büyüdü. Ekran dilimi en çok 155 µs olduğundan bu değişimin tamamı ekrana bağlanamaz; nedeni incelenmedi.
 
 Boyut (`fw-release`, `IDA_DISPLAY=ON`, Berkeley): `text` 182 712 → 185 048 B; `bss` 183 400 → 268 072 B (SRAM3'teki çerçeve tamponu hariç). `IDA_DISPLAY=OFF`: `text` 158 532, `bss` 168 608 B. `sizeof(ida_ekran_resim_t)` = 99 264 B (PC'de); modülde en büyük yığın çerçevesi 112 B.
 
@@ -134,7 +135,7 @@ Dilim başına ≈ 134 µs × 200 dilim/s ≈ 26,8 ms/s çizim süresi (geçici 
 - **1-2-5 basamakları:** en uzak yankı 19,4–48,4 m arasındaysa ölçek 50 m'ye (ya da cihaz menziline) çıkar; havuz haritanın yarısından azını kaplayabilir. Basamak dizisinin doğası.
 - **#10:** ters taramada temas katmanı gizli; ters yönde temas izleme yazılmadı.
 - **#9:** bağlantı katmanının da sayamadığı art arda iki eşit kayıp olağan adım sayılabilir.
-- **`S_kart` uç değeri** (standart koşuda 2 254 µs, tek örnek): nedeni incelenmedi.
+- **`S_kart` ve döngü turu uç değerleri** (dört koşuda 1,4–2,3 ms; Bölüm 4): koşudan koşuya değişiyor, nedeni incelenmedi.
 - **Tarama izi maliyeti:** satır başına çizim süresinin ≈ %35'i (≈ 0,32 ms) tarama çizgisi ve iki kademeli sönen izdir (satır başına dört çizgi yürüyüşü). Görsel kalite düşmesin diye korundu; iz tek kademeye indirilirse ≈ %20, kaldırılırsa ≈ %45 kısalır. Karar mimarın.
 - **Menzil etiketleri** artık altlarındaki yankıyı kalıcı olarak örter (eskiden kama geçince geçici olarak siliniyor, sonra yeniden çiziliyordu); kararlı durum görünümü aynıdır.
 - **Ortam notu:** kart derlemelerinin yapılandırması, projenin sabitlenmiş (SHA-256 denetimli) üçüncü taraf kaynaklarını (CMSIS, STM32U5 HAL, Unity, pymavlink, CPM.cmake) projenin kendi CPM düzeneğiyle indirdi; komşu derleme dizinlerindeki kopyaları gösterme denemesi (`FETCHCONTENT_SOURCE_DIR_*`, `CPM_*_SOURCE`) düzenek tarafından kullanılmadı.
