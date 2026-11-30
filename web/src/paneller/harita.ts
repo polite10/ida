@@ -5,16 +5,18 @@
 // Yol noktaları ve hedefler yüklü çözümlenmiş senaryodan (`GET
 // /senaryo/cozumlenmis`, A3-K80; A5 `gorev.ogeler`, `hedefler`) okunur;
 // hedeflerin anlık konumu `fizik/durum` gövdelerinden (tür = hedef) gelir.
+// A3 tipli telemetrisi kartın görev durumunu ve etkin öğe sırasını taşımaz.
 
-import { aracNedHizi, euler, sayi, simZamani, yonDerece } from '../ortak/bicim';
+import { A3Hatasi } from '../a3/http';
+import { aracNedHizi, euler, sayi, simZamani, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kanvasBoyutla, kart, okuma, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
 
 interface YolNoktasi {
+  no: number;
   n: number;
   e: number;
   d: number;
-  tur: string;
 }
 
 interface YolKumesi {
@@ -108,9 +110,10 @@ function lejantSvg(tur: 'gercek' | 'kestirim' | 'yol' | 'hedef'): SVGSVGElement 
 panelBaslat(
   'harita',
   ({ baglanti: b, icerik }) => {
+    const gorevOzeti = el('div', { class: 'harita-gorev-ozeti', role: 'status' }, 'Görev planı · Bağlantı yok');
     const kanvas = el('canvas', { class: 'harita-kanvas', 'aria-label': 'NED yerel düzlem haritası' });
     const kok = el('div', { class: 'harita-kok' }, kanvas);
-    icerik.append(kok);
+    icerik.append(gorevOzeti, kok);
 
     // ---- Denetimler ----
     const arti = el('button', { class: 'dugme', type: 'button', title: 'Yakınlaştır' }, '+');
@@ -157,6 +160,8 @@ panelBaslat(
     const kestirimIz = new Iz();
     let yolNoktalari: YolNoktasi[] = [];
     let hedefler: Hedef[] = [];
+    let bagli = false;
+    let senaryoIstekNo = 0;
     const canliHedef = new Map<number, { n: number; e: number; d: number }>();
     let arac: { n: number; e: number; d: number; yon: number; hiz: number } | null = null;
     let kestirim: { n: number; e: number; yon: number | null } | null = null;
@@ -178,26 +183,65 @@ panelBaslat(
       vurgu: renk('--vurgu'),
     };
 
-    async function senaryoYukle(): Promise<void> {
+    function senaryoGosteriminiTemizle(ileti: string): void {
+      yolNoktalari = [];
+      hedefler = [];
+      yaz(gorevOzeti, ileti);
+      kirli = true;
+    }
+
+    async function senaryoyuOku(): Promise<void> {
+      const istekNo = ++senaryoIstekNo;
+      senaryoGosteriminiTemizle('Görev planı alınıyor…');
       try {
         const s = await b.http.cozumlenmisSenaryo();
+        if (istekNo !== senaryoIstekNo) return;
         const gorev = s['gorev'] as { ogeler?: Record<string, unknown>[] } | undefined;
-        yolNoktalari = (gorev?.ogeler ?? [])
-          .filter((o) => o['frame'] === 'LOCAL' && typeof o['north_m'] === 'number' && typeof o['east_m'] === 'number')
-          .map((o) => ({ n: o['north_m'] as number, e: o['east_m'] as number, d: Number(o['depth'] ?? 0), tur: String(o['item_type'] ?? '') }));
+        const ogeler = Array.isArray(gorev?.ogeler) ? gorev.ogeler : [];
+        const noktalar: YolNoktasi[] = [];
+        // Öğe numarası, LOCAL süzgecinden önceki A5 sırasından alınır.
+        for (const [i, oge] of ogeler.entries()) {
+          if (oge?.['frame'] !== 'LOCAL') continue;
+          const { north_m: n, east_m: e, depth: d } = oge;
+          if (
+            typeof n === 'number' && Number.isFinite(n) &&
+            typeof e === 'number' && Number.isFinite(e) &&
+            typeof d === 'number' && Number.isFinite(d)
+          ) {
+            noktalar.push({ no: i + 1, n, e, d });
+          }
+        }
         const h = (s['hedefler'] ?? {}) as Record<string, { konum?: number[] }>;
         hedefler = Object.entries(h)
           .filter(([, v]) => Array.isArray(v.konum) && v.konum.length === 3)
           .map(([ad, v]) => ({ ad, n: v.konum![0]!, e: v.konum![1]!, d: v.konum![2]! }));
+        yolNoktalari = noktalar;
+        yaz(gorevOzeti, ogeler.length > 0
+          ? `Senaryoda görev planı yüklü · ${tamsayi(ogeler.length)} öğe · İlerleme verisi yok`
+          : 'Görev planı yok');
         if (ilkSigdirma) sigdirAyarla();
         kirli = true;
-      } catch {
-        /* senaryo yoksa yol noktası çizilmez */
+      } catch (h) {
+        if (istekNo !== senaryoIstekNo) return;
+        senaryoGosteriminiTemizle(h instanceof A3Hatasi && h.http === 404
+          ? 'Görev planı bulunamadı'
+          : 'Görev planı alınamadı');
       }
     }
 
     b.durumDinle((bi) => {
-      if (bi.durum === 'bagli') void senaryoYukle();
+      const yeniBagli = bi.durum === 'bagli';
+      if (yeniBagli === bagli) return;
+      bagli = yeniBagli;
+      if (bagli) void senaryoyuOku();
+      else {
+        senaryoIstekNo++;
+        senaryoGosteriminiTemizle('Görev planı · Bağlantı yok');
+      }
+    });
+
+    b.olaylar((o) => {
+      if (bagli && !o.gecmisten && o.tur === 'senaryo_yuklendi') void senaryoyuOku();
     });
 
     b.abone('calistirma/durum', (c) => {
@@ -207,7 +251,7 @@ panelBaslat(
         gercekIz.temizle();
         kestirimIz.temizle();
         kirli = true;
-        if (sonRun !== '') void senaryoYukle();
+        if (bagli && sonRun !== '') void senaryoyuOku();
       }
     });
 
@@ -442,10 +486,10 @@ panelBaslat(
         ctx.globalAlpha = 1;
         const kumeler: YolKumesi[] = [];
         const esikKare = YOL_BIRLES_PX * YOL_BIRLES_PX;
-        yolNoktalari.forEach((p, i) => {
+        for (const p of yolNoktalari) {
           const x = X(p.e);
           const yy = Yy(p.n);
-          const no = i + 1;
+          const { no } = p;
           let eslesen: YolKumesi | undefined;
           for (const k of kumeler) {
             const dx = x - k.x;
@@ -462,7 +506,7 @@ panelBaslat(
           } else {
             kumeler.push({ x, y: yy, ilk: no, nolar: [no], dEnAz: p.d, dEnCok: p.d });
           }
-        });
+        }
         let cizilenEtiket = 0;
         for (const k of kumeler) {
           ctx.fillStyle = '#0b1218';
@@ -658,5 +702,5 @@ panelBaslat(
       kirli = true;
     }).observe(kanvas);
   },
-  { icerikSinifi: 'tam' },
+  { icerikSinifi: 'tam harita-panel' },
 );

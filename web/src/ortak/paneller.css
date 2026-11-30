@@ -332,9 +332,21 @@
   position: relative;
 }
 
+.harita-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.harita-gorev-ozeti {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cizgi);
+  background: var(--yuzey);
+  color: var(--metin-2);
+  font-size: 12px;
+}
+
 .harita-kok {
-  position: absolute;
-  inset: 0;
+  position: relative;
 }
 
 .harita-kanvas {
