@@ -129,17 +129,25 @@ static uint64_t kal_kayit_bas_us;
 
 #if defined(IDA_DISPLAY)
 /* Ekran (W5-kart-ekran; 01 §2.12): çizim B dilimindedir ve küçük parçalara bölünür.
-   Bütçe 250 piksel (tahmin: 600 pikselde kartta en uzun parça 462 µs ölçüldü; 250 pikselin
-   200 µs altında kalacağı kartta henüz ölçülmedi). Parça süresi DWT ile ölçülür ve 200 µs üstü
-   sayılır. Ekran hiçbir modüle çıktı vermez; satırlar çekirdek çağrısı dönünce kopyalanır. */
-#define EKRAN_BUTCE_PIKSEL 250u
+   Dilim zamanla sınırlanır: çizim modülü EKRAN_ALT_BUTCE iş birimlik kısa alt çağrılarla
+   ilerletilir ve dilimin başından EKRAN_DILIM_CEVRIM geçince yeni alt çağrı başlatılmaz.
+   Dilimin en uzun süresi = sınır + bir alt çağrı (+ araya giren kesmeler); hedef ≤ 200 µs.
+   Alt çağrı sayısı ayrıca EKRAN_ALT_AZAMI ile yapısal olarak sınırlıdır. Dilim süresi DWT ile
+   ölçülür ve 200 µs üstü sayılır. Ekran hiçbir modüle çıktı vermez; satırlar çekirdek çağrısı
+   dönünce kopyalanır. */
+#define EKRAN_ALT_BUTCE 32u
+#define EKRAN_ALT_AZAMI 64u
+#define EKRAN_DILIM_CEVRIM (125u * (IDA_BSP_SYSCLK_HZ / 1000000u))
 #define EKRAN_BUTCE_CEVRIM (200u * (IDA_BSP_SYSCLK_HZ / 1000000u))
+/* Ping1D örneği bu süreden eskiyse dip mesafesi gösterilmez (oturum kapanınca "DIP --"). */
+#define EKRAN_PING1D_GECERLI_US 2000000u
 static ida_ekran_resim_t ekran_resim;
 static uint32_t ekran_baslatma;
 static uint32_t ekran_cizim_sayisi, ekran_cizim_en_kotu, ekran_butce_asimi;
 static uint32_t ekran_satir_sayaci, ekran_satir_onceki, ekran_satir_hz;
 static bool ekran_ping1d_var;
 static uint16_t ekran_ping1d_cm;
+static uint64_t ekran_ping1d_us;
 static ida_ekran_durum_t ekran_durum;
 #endif
 
@@ -760,6 +768,7 @@ static ida_rc_t cekirdek_cagir(void *ctx, ida_link_cagri_t tur, ida_in_t *in, id
                     d < 655.0f) {
                     ekran_ping1d_cm = (uint16_t)(d * 100.0f + 0.5f);
                     ekran_ping1d_var = true;
+                    ekran_ping1d_us = ida_bsp_zaman_us();
                 } else {
                     ekran_ping1d_var = false;
                 }
@@ -888,17 +897,28 @@ static void ekran_ciz(void)
     if (ekran_baslatma != 0u) {
         return;
     }
+    const uint32_t c0 = ida_bsp_cevrim();
+    const uint64_t simdi = ida_bsp_zaman_us();
     const ida_link_ust_durum_t d = ida_link_ust_durum(&ust);
     ekran_durum.baglanti = d == IDA_LINK_UST_RUNNING ? 2u : (d == IDA_LINK_UST_IDLE ? 1u : 0u);
     ekran_durum.satir_hz = ekran_satir_hz > 0xFFFFu ? 0xFFFFu : (uint16_t)ekran_satir_hz;
     ekran_durum.atlanan = ust.say[IDA_LINK_SAY_PING360_INCOMPLETE];
-    ekran_durum.ping1d_var = ekran_ping1d_var;
+    /* Dip mesafesi yalnız oturum açıkken ve son geçerli Ping1D örneği tazeyken gösterilir. */
+    ekran_durum.ping1d_var = ekran_ping1d_var && d == IDA_LINK_UST_RUNNING &&
+                             simdi - ekran_ping1d_us <= EKRAN_PING1D_GECERLI_US;
     ekran_durum.ping1d_cm = ekran_ping1d_cm;
     ida_ekran_resim_durum(&ekran_resim, &ekran_durum);
 
-    const uint32_t c0 = ida_bsp_cevrim();
-    (void)ida_ekran_resim_adim(&ekran_resim, EKRAN_BUTCE_PIKSEL, ida_bsp_zaman_us());
-    const uint32_t c = ida_bsp_cevrim() - c0;
+    /* Zaman sınırlı dilim: bekleyen iş varken ve sınır aşılmamışken kısa alt çağrılar. */
+    uint32_t c = 0u;
+    for (uint32_t i = 0u; i < EKRAN_ALT_AZAMI; i++) {
+        const uint32_t bekleyen = ida_ekran_resim_adim(&ekran_resim, EKRAN_ALT_BUTCE, simdi);
+        c = ida_bsp_cevrim() - c0;
+        if (bekleyen == 0u || c >= EKRAN_DILIM_CEVRIM) {
+            break;
+        }
+    }
+    c = ida_bsp_cevrim() - c0;
     ekran_cizim_sayisi++;
     if (c > ekran_cizim_en_kotu) {
         ekran_cizim_en_kotu = c;

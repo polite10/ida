@@ -21,7 +21,8 @@ Kipler:
   ekran    W5-kart-ekran: yapay dikdörtgen havuz duvarları ve havuzda yavaşça gezen dar tek
            cisim; Ping1D 8 Hz ve Ping360 satırları (600 örnek, 5 gradyan/satır, 10 satır/s)
            A1 sonar kredisiyle parçalanarak gönderilir. --sure sonunda gönderilen satırlar ve
-           --olcum verilmişse kartın sayaçları yazılır.
+           --olcum verilmişse kartın sayaçları yazılır. --genis: cihaz menzili 49,9 m
+           (1 200 örnek), 25 m havuz, 2 gradyan/satır, ≈ 14 satır/s (otomatik görüntü ölçeği).
 
 Yalnız Python standart kitaplığı; seri port duman.py'nin Seri sınıfıyla. Çıktı: özet ve --json.
 """
@@ -280,8 +281,23 @@ class EkranParti(Parti):
     C_S_MAX = 600
     ACI_ADIM = 5  # gradyan/satır
 
-    def __init__(self, sim, sess):
+    SATIR_PERIYOT = 20  # parti/satır (10 satır/s)
+    CISIM_OLCEK = 1.0
+
+    def __init__(self, sim, sess, genis=False):
         super().__init__(sim, sess)
+        if genis:
+            # W5-kart-ekran-duzeltme: gerçek sim akışına yakın satırlar. Cihaz menzili 49,9 m
+            # (1 200 örnek), havuz 25 m × 25 m, 2 gradyan adım, ≈ 14 satır/s. Kart ekranının
+            # otomatik görüntü ölçeğini (ilk turdan sonra 20 m) ve satır başına işi sınar.
+            self.N_SAMPLES = 1200
+            self.SAMPLE_PERIOD = 2218
+            self.ORNEK_ARALIK_M = self.SAMPLE_PERIOD * 25e-9 * 1500.0 / 2.0  # 41,6 mm
+            self.HAVUZ_SAG = 12.5
+            self.HAVUZ_ILERI = 12.5
+            self.ACI_ADIM = 2
+            self.SATIR_PERIYOT = 14
+            self.CISIM_OLCEK = 8.0
         self.sonar_kuyruk = []  # (ad, alanlar); DATA'lar sonra HEAD
         self.kredi = 0
         self.pencere_bayt = 0
@@ -312,8 +328,8 @@ class EkranParti(Parti):
             for k in (-1, 0, 1):
                 data[di + k] = max(data[di + k], 105 + abs(k) * 5)
         # Havuzun içinde yavaşça gezen dar cisim (0,6–0,9 m).
-        osag = 0.55 * math.sin(t_s / 17.0)
-        oileri = -0.15 + 0.35 * math.cos(t_s / 23.0)
+        osag = self.CISIM_OLCEK * 0.55 * math.sin(t_s / 17.0)
+        oileri = self.CISIM_OLCEK * (-0.15 + 0.35 * math.cos(t_s / 23.0))
         orange = math.hypot(osag, oileri)
         oaci = math.degrees(math.atan2(osag, oileri)) * 400.0 / 360.0 % 400.0
         fark = (aci - oaci + 200.0) % 400.0 - 200.0
@@ -379,7 +395,7 @@ class EkranParti(Parti):
             self.ping_seq += 1
             uye += 1
 
-        if self.n % 20 == 0:
+        if self.n % self.SATIR_PERIYOT == 0:
             self._satir_uret(self.n * P_NS / 1e9)
         self.kredi = min(self.kredi + self.R_S, self.C_S_MAX)
         tf_boy = len(M["IDA_TIME_FRAME"].kodla(t_sim_ns=t, batch_seq=self.n, sess=self.sess,
@@ -743,7 +759,7 @@ def ekran_kipi(arg, sim, ozet):
         return False
     ozet["board_hello"] = hello
     t_bas = time.monotonic()
-    parti = EkranParti(sim, sess)
+    parti = EkranParti(sim, sess, genis=arg.genis)
     kos_parti(sim, parti, arg.sure)
     # Kalan kart çerçeveleri (LINK_STATS 1 Hz) için kısa bir kuyruk koşusu; oturum açık kalır.
     kos_parti(sim, parti, 1.2)
@@ -776,6 +792,9 @@ def main(argv):
     p.add_argument("--deger", type=int, default=25)
     p.add_argument("--kayit-iwdg", action="store_true", dest="kayit_iwdg",
                    help="param: kayıttan sonra yeniden başlatma isteme (IWDG sınaması dışarıdan)")
+    p.add_argument("--genis", action="store_true",
+                   help="ekran: cihaz menzili 49,9 m, 1 200 örnek, 25 m havuz, 2 gradyan adım, "
+                        "≈ 14 satır/s (otomatik görüntü ölçeği ve gerçek sime yakın satır yükü)")
     p.add_argument("--port", default=None)
     p.add_argument("--json", default=None)
     p.add_argument("--olcum", default=None, metavar="ONAYAR",
