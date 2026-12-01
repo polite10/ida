@@ -349,7 +349,9 @@ void IzlemeSurucu::ilerlet(Dunya d)
     if (!siradaki_ || siradaki_->log_time > hedef) {
         konum_ = hedef;
     }
-    if (!siradaki_ && konum_ == son_) {
+    // Kayıt sonu: konum son noktaya ulaştı ve ondan sonra yayınlanacak ileti kalmadı. `son_` ötesinde
+    // damgalı bir ileti (kapanış zamanından sonraki) oynatmayı sonsuza dek "oynuyor" bırakmasın.
+    if (konum_ == son_ && (!siradaki_ || siradaki_->log_time > son_)) {
         sonu_bildir(d);
     } else if (simdi - son_durum_yayini_ >= 100ms) {
         durum_yaz(d);

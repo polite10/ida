@@ -285,8 +285,13 @@ std::int64_t kayit_sonu(const kayit::DosyaOzeti& o)
     std::int64_t t = 0;
     if (!s.empty()) {
         const auto r = std::from_chars(s.data(), s.data() + s.size(), t);
-        if (r.ec == std::errc{} && r.ptr == s.data() + s.size()) {
-            return std::max(t, son);
+        if (r.ec == std::errc{} && r.ptr == s.data() + s.size() && t >= 0) {
+            // Kapanmış, sağlam kayıtta kaydın sonu kapanıştaki son sim zamanıdır. Son günlük zamanı
+            // (`son_log_time`) ile birleştirilmez: durdurulan koşunun "uygulanmadı" senaryo öğeleri
+            // (`senaryo/oge_uygulama`, izlemede yayınlanmaz) planlanan zamanla, yani koşunun ötesinde
+            // damgalanır ve süreyi (ve izleme konumunu) senaryo süresine çıkarırdı (deneme: durdurulan
+            // 1,6 s'lik koşunun kaydı 240 s görünüyordu).
+            return t;
         }
     }
     return son;

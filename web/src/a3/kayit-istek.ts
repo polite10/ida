@@ -674,8 +674,11 @@ export class IzlemeTakipcisi {
         if (runId !== null) g.kayit_run_id = runId;
         break;
       case 'arandi':
-        // Konum değişir; oynatma durumu bu olayla bildirilmez.
+        // Konum değişir; oynatma durumu bu olayla bildirilmez. Kayıt sonundan geri aranınca sunucu
+        // oynatmayı durdurmuş kalır ama "kayıt sonu" artık geçerli değildir: bilinmiyor (kayıt sonuna
+        // aranmışsa ardından gelen `kayit_sonu` olayı durumu yeniden yazar).
         if (runId !== null) g.kayit_run_id = runId;
+        if (g.oynatma === 'kayit_sonu') g.oynatma = 'bilinmiyor';
         break;
       case 'bitti':
         g.kayit_run_id = null;

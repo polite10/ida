@@ -36,7 +36,9 @@ private:
     std::string etkin_run_id_;
 };
 
-// Okunabilir önekin sonu. Sağlam kayıtta kapanış sim zamanı da hesaba katılır.
+// Kaydın sonu (ns): kapanmış, sağlam kayıtta kapanıştaki son sim zamanı (`son_sim_t_ns`); değilse okunabilen
+// önekteki son günlük zamanı. Kapanmış kayıtta son günlük zamanı kullanılmaz: izlemede yayınlanmayan
+// `senaryo/oge_uygulama` iletileri koşunun ötesinde damgalı olabilir (durdurulan koşu).
 std::int64_t kayit_sonu(const kayit::DosyaOzeti& o);
 
 }  // namespace ida::sunucu

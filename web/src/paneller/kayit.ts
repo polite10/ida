@@ -152,8 +152,9 @@ panelBaslat(
     const silDugme = el('button', { class: 'dugme kayit-sil', type: 'button', id: 'kayit-sil' }, 'Sil');
     const eylemIleti = el('div', { class: 'kayit-ileti', role: 'status' });
     const kAyrinti = kart('Seçilen kayıt');
+    // Eylem düğmeleri ve iletisi ayrıntı tablosunun üstünde: kart kaydırılabilir ve tablo uzundur; düğmeler
+    // kaydırmadan erişilebilir kalır (gerçek sim ile denemede alttaki düğmeler görünür alanın dışında kalıyordu).
     kAyrinti.govde.append(
-      ayrintiGovde,
       el('div', { class: 'kayit-eylem' }, indirDugme, izleDugme),
       el(
         'div',
@@ -162,6 +163,7 @@ panelBaslat(
         silDugme,
       ),
       eylemIleti,
+      ayrintiGovde,
     );
 
     // ---- 3. İzleme ----
@@ -384,7 +386,8 @@ panelBaslat(
 
       const neden = izlemeDurumuNedeni(g);
       const etkin = neden === '';
-      ayarla(oynatDugme, etkin && g.oynatma !== 'oynuyor', etkin ? 'kayıt zaten oynuyor' : neden);
+      // Kayıt sonunda sunucu `oynat`ı reddeder (önce daha erken bir konuma gidilmelidir; deneme).
+      ayarla(oynatDugme, etkin && g.oynatma !== 'oynuyor' && g.oynatma !== 'kayit_sonu', etkin ? (g.oynatma === 'kayit_sonu' ? 'kayıt sonuna gelindi; oynatmak için önce daha erken bir konuma gidin' : 'kayıt zaten oynuyor') : neden);
       ayarla(duraklatDugme, etkin && g.oynatma !== 'duraklatildi' && g.oynatma !== 'kayit_sonu', etkin ? (g.oynatma === 'kayit_sonu' ? 'oynatma kayıt sonunda durdu' : 'oynatma zaten duraklatıldı') : neden);
       ayarla(bitirDugme, etkin, neden);
       ayarla(hizDugme, etkin, neden);
@@ -519,7 +522,8 @@ panelBaslat(
           },
           (h: unknown) => {
             if (h instanceof A3Hatasi && h.kod !== 'ag_hatasi' && h.kod !== 'yanit_cozulemedi') {
-              mesaj(eylemIleti, `Silinmedi: ${hatadanIleti(h)}`, 'kotu');
+              // Sunucunun kendi iletisi de gösterilir (ör. "etkin çalıştırmanın kaydı silinemez").
+              mesaj(eylemIleti, `Silinmedi: ${hatadanIleti(h)}${h.message !== '' ? ` Sunucu: ${h.message}` : ''}`, 'kotu');
             } else {
               mesaj(eylemIleti, `SONUÇ BİLİNMİYOR: ${h instanceof A3Hatasi ? hatadanIleti(h) : String(h)} Kayıt silinmiş olabilir; liste sunucudan yenileniyor.`, 'uyari');
             }
@@ -568,8 +572,15 @@ panelBaslat(
     });
 
     // ---- Bağlantı, çerçeve ve olaylar ----
+    let yenileZamani: ReturnType<typeof setTimeout> | undefined;
+    const yenilemeyiPlanla = (): void => {
+      clearTimeout(yenileZamani);
+      yenileZamani = setTimeout(() => void listele(), 500);
+    };
+    const canliDurum = (d: string | null): boolean => d === 'hazirlaniyor' || d === 'kosuyor' || d === 'duraklatildi';
     let oncekiEtkin: boolean | null = null;
     let oncekiImza = '';
+    let oncekiDurum: string | null = null;
     izleme.dinle((g) => {
       if (oncekiEtkin === true && g.etkin === false) uygulananHiz = null;
       oncekiEtkin = g.etkin;
@@ -579,6 +590,13 @@ panelBaslat(
         oncekiImza = imza;
         listeCiz();
       }
+      // Canlı koşu başlayınca kayıt dosyası açılır, bitince kapanır (A3-K108). Sim `kayit_durumu` olayını
+      // yalnız kapanış/hata yollarında üretiyor (açılışta üretmiyor; gerçek sim ile denemede liste bayat
+      // kalıyordu): liste canlı koşuya girişte, çıkışta ve hazırlıktan koşuya geçişte sunucudan yenilenir.
+      if (oncekiDurum !== null && g.durum !== null && g.durum !== oncekiDurum) {
+        if (canliDurum(oncekiDurum) !== canliDurum(g.durum) || oncekiDurum === 'hazirlaniyor') yenilemeyiPlanla();
+      }
+      if (g.durum !== null) oncekiDurum = g.durum;
       izlemeCiz();
     });
 
@@ -590,12 +608,10 @@ panelBaslat(
       dugmeleriGuncelle();
     });
 
-    let yenileZamani: ReturnType<typeof setTimeout> | undefined;
     b.olaylar((o) => {
       // Kayıt açıldı/kapandı/yazılamadı: liste sunucudan yenilenir. Kayıttan yayınlanan olaylar sayılmaz.
       if (o.gecmisten || o.kaynak_kayit || o.tur !== 'kayit_durumu') return;
-      clearTimeout(yenileZamani);
-      yenileZamani = setTimeout(() => void listele(), 500);
+      yenilemeyiPlanla();
     });
 
     ayrintiCiz();

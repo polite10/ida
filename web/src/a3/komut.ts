@@ -433,7 +433,9 @@ export class KomutYoneticisi {
   }
 
   private olay(o: OlayKaydi): void {
-    if (o.tur !== 'komut_sonucu' || o.ayrinti === null) return;
+    // Kayıttan yayınlanan olaylar (izleme; A3-K112) başka bir sim sürecinin komut numaralarını taşır:
+    // bu sürecin komutlarıyla eşlenmez ve arabelleğe girmez (yoksa yeni komut eski sonucu devralırdı).
+    if (o.kaynak_kayit || o.tur !== 'komut_sonucu' || o.ayrinti === null) return;
     const no = o.ayrinti.komut_no;
     if (typeof no !== 'number') return;
     this.sonucArabellegi.set(no, o.ayrinti);

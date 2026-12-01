@@ -4239,7 +4239,10 @@ struct Cekirdek::Ic {
 
     void kayit_indirmelerini_isle(Zaman simdi)
     {
-        constexpr std::size_t kParca = 64u * 1024u;
+        // Her parça bir çekirdek döngüsü turunda (≈ yayın tiki) bir kez istenir; 64 KiB'lık parça indirmeyi
+        // ≈ 4 MB/s'ye sınırlıyordu (deneme: 10,9 MB, 2,5 s; loopback). Parça işçide okunur, dünya
+        // döngüsünde değil; bağlantı başına bekleyen çıkış en çok iki parça kadardır.
+        constexpr std::size_t kParca = 1024u * 1024u;
         for (auto& [id, bp] : bag) {
             Baglanti& b = *bp;
             if (!b.kayit_indirme || b.kapanacak) {
