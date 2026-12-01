@@ -922,7 +922,7 @@ static void test_A4_K119_fc_gecersiz_alanlar(void)
 
 static void test_A4_3_17_bilinmeyen_tur_UNSUPPORTED(void)
 {
-    static const uint8_t turler[4] = {0u, 17u, 128u, 255u};
+    static const uint8_t turler[4] = {0u, 18u, 128u, 255u}; /* tür aralığı 1–17 (A4 1.1; 17 = PARAM_DISCARD) */
     kc_hazirla(3);
     kc_in_step(&g_in, kc_sonraki_seq(), kc_sonraki_t());
     for (unsigned k = 0; k < 4u; ++k) {

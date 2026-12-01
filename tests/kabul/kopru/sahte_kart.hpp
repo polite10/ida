@@ -81,6 +81,8 @@ public:
         std::uint32_t valid_for_ns = 100'000'000u;
         std::uint16_t esc_notr = 1500;
         std::uint32_t apply_by_ns = 20'000'000u;
+        // A1 alt sürümü (AB-277: 1.1); sözleşmeden yazıldı. 0: PARAM_DISCARD'ı bilmeyen eski kart.
+        std::uint8_t proto_minor = 1;
     };
 
     struct Giden {

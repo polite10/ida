@@ -1062,10 +1062,12 @@
       "ad": "param_apply",
       "a1": {
         "mesaj": [
+          "IDA_CMD_SIMPLE",
           "IDA_CMD_PARAM_SET",
           "IDA_CMD_SIMPLE"
         ],
         "tur": [
+          "IDAW_CMD_TYPE_PARAM_DISCARD",
           "IDAW_CMD_TYPE_PARAM_SET",
           "IDAW_CMD_TYPE_PARAM_COMMIT"
         ]
@@ -1189,7 +1191,7 @@
               "null"
             ],
             "minimum": 0,
-            "maximum": 997,
+            "maximum": 998,
             "description": "Ilk ACCEPTED olmayan sonucun bilesik komuttaki adim sirasi (0'dan); hepsi kabul edildiyse null"
           }
         },
@@ -1205,11 +1207,13 @@
       "ad": "param_save",
       "a1": {
         "mesaj": [
+          "IDA_CMD_SIMPLE",
           "IDA_CMD_PARAM_SET",
           "IDA_CMD_SIMPLE",
           "IDA_CMD_SIMPLE"
         ],
         "tur": [
+          "IDAW_CMD_TYPE_PARAM_DISCARD",
           "IDAW_CMD_TYPE_PARAM_SET",
           "IDAW_CMD_TYPE_PARAM_COMMIT",
           "IDAW_CMD_TYPE_PARAM_SAVE"
@@ -1339,7 +1343,7 @@
               "null"
             ],
             "minimum": 0,
-            "maximum": 998,
+            "maximum": 999,
             "description": "Ilk ACCEPTED olmayan sonucun bilesik komuttaki adim sirasi (0'dan); hepsi kabul edildiyse null"
           },
           "save_gen": {

@@ -147,3 +147,22 @@ int test_yanlis_dialect()
     DOGRULA(d, z.periyot() == 0u, "oturumsuz parti gönderilmez");
     return d.hata;
 }
+
+// AB-277 (A1 1.1): PARAM_DISCARD'ı bilmeyen eski kart (proto_minor 0) yeni sim'le çalışamaz; ret AÇIK
+// bir el sıkışma sonucudur (IDAW_SESSION_RESULT_REJECT_PROTO = 2), sessiz bozulma yoktur.
+int test_eski_protokol()
+{
+    Denetci d;
+    SahteDuzenek z;
+    z.sk.proto_minor = 0;
+    DOGRULA(d, !z.el_sikis(), "eski alt sürümlü kartla oturum kurulmaz");
+    DOGRULA(d, z.k.durum() == OturumDurumu::reddedildi, "çalıştırma başlamadı");
+    DOGRULA(d, z.k.kart().son_oturum_reddi == 2u, "köprü REJECT_PROTO (2) gönderdi");
+    DOGRULA(d, z.sk.kabul_reddi && z.sk.son_kabul == 2u, "kart REJECT_PROTO (2) aldı");
+    DOGRULA(d, z.sk.sess == 0u, "kart oturumsuz");
+    DOGRULA(d, z.periyot() == 0u, "oturumsuz parti gönderilmez");
+    // Karşı deneme: 1.1 kart (varsayılan) kabul edilir.
+    SahteDuzenek y;
+    DOGRULA(d, y.el_sikis(), "1.1 kartla oturum kurulur");
+    return d.hata;
+}

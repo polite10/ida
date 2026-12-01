@@ -28,7 +28,7 @@ static void test_info(void)
     (void)memset(&i, 0xA5, sizeof(i));
     ida_core_info(&i);
     TEST_ASSERT_EQUAL_UINT16(1u, i.port_major);
-    TEST_ASSERT_EQUAL_UINT16(0u, i.port_minor);
+    TEST_ASSERT_EQUAL_UINT16(1u, i.port_minor); /* A4 1.1 (AB-277: PARAM_DISCARD) */
     TEST_ASSERT_EQUAL_UINT32((uint32_t)sizeof(ida_core_t), i.core_size);
     TEST_ASSERT_EQUAL_UINT32((uint32_t)_Alignof(ida_core_t), i.core_align);
     TEST_ASSERT_TRUE(i.param_schema_hash == ida_prm_sema_ozeti());
@@ -45,7 +45,11 @@ static void test_init_sirasi(void)
     ds_girdi(&IN, 2000 * DS_MS, 1u, true);
     TEST_ASSERT_EQUAL(IDA_RC_NOT_INIT, ida_core_step(&C, &IN, &OUT));
 
-    ii.port_minor = 1u; /* (3) */
+    ii.port_minor = 0u; /* (3) A4 1.1: tam sürüm eşitliği; PARAM_DISCARD'ı bilmeyen eski alt sürüm */
+    TEST_ASSERT_EQUAL(IDA_RC_VERSION, ida_core_init(&C, &ii));
+    TEST_ASSERT_EQUAL(IDA_RC_NOT_INIT, ida_core_step(&C, &IN, &OUT));
+    ds_init_girdisi(&ii);
+    ii.port_minor = 2u; /* daha yeni alt sürüm de eşit değildir */
     TEST_ASSERT_EQUAL(IDA_RC_VERSION, ida_core_init(&C, &ii));
     TEST_ASSERT_EQUAL(IDA_RC_NOT_INIT, ida_core_step(&C, &IN, &OUT));
     ds_init_girdisi(&ii);

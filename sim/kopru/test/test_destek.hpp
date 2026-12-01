@@ -45,6 +45,9 @@ struct SahteKart {
     std::uint16_t sessions_since_boot = 0;
     std::uint32_t param_blob_crc = 0;
     std::uint64_t dialect_hash = IDA_LINK_DIALECT_HASH;
+    // A1 sürümü 1.1 (AB-277: PARAM_DISCARD); sabit değer sözleşmedendir (kodun sabitinden okunmaz).
+    std::uint8_t proto_major = 1;
+    std::uint8_t proto_minor = 1;
     std::uint32_t out_seq = 0;
     std::uint32_t nonce = 0x1234u;
     std::uint32_t olay_ctr = 1;
@@ -157,7 +160,8 @@ struct SahteKart {
             b.port_minor = static_cast<std::uint16_t>(IDA_PORT_VERSION_MINOR);
             b.det_schema_major = 1;
             b.sessions_since_boot = sessions_since_boot;
-            b.proto_major = 1;
+            b.proto_major = proto_major;
+            b.proto_minor = proto_minor;
             b.role = 2;
             b.boot_count_ok = 1;
             b.init_rc = 0;

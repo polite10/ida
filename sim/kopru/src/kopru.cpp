@@ -129,8 +129,8 @@ void Kopru::Ic::el_sikis(std::int64_t duvar_ns)
     h.nonce = nonce;
     h.run_id = run_id;
     h.ctrl_period_ns = static_cast<std::uint32_t>(kP);
-    h.proto_major = 1;
-    h.proto_minor = 0;
+    h.proto_major = IDA_LINK_PROTO_MAJOR;
+    h.proto_minor = IDA_LINK_PROTO_MINOR;
     cerceve(MAVLINK_MSG_ID_IDA_SIM_HELLO, &h, sizeof h);
     son_hello = duvar_ns;
 }
@@ -280,7 +280,7 @@ void Kopru::Ic::hello_isle(const mavlink_ida_board_hello_t& h)
                            a.hold_ns <= 450 * kMs;
     if (!yap_tamam) {
         sonuc = static_cast<std::uint8_t>(IDAW_SESSION_RESULT_REJECT_CONFIG);
-    } else if (h.proto_major != 1 || h.proto_minor != 0) {
+    } else if (h.proto_major != IDA_LINK_PROTO_MAJOR || h.proto_minor != IDA_LINK_PROTO_MINOR) {
         sonuc = static_cast<std::uint8_t>(IDAW_SESSION_RESULT_REJECT_PROTO);
     } else if (h.dialect_hash != a.dialect_hash) {
         sonuc = static_cast<std::uint8_t>(IDAW_SESSION_RESULT_REJECT_DIALECT);
@@ -810,8 +810,8 @@ void Kopru::zamanla(std::int64_t duvar_ns)
             h.nonce = i.nonce;
             h.run_id = i.run_id;
             h.ctrl_period_ns = static_cast<std::uint32_t>(kP);
-            h.proto_major = 1;
-            h.proto_minor = 0;
+            h.proto_major = IDA_LINK_PROTO_MAJOR;
+            h.proto_minor = IDA_LINK_PROTO_MINOR;
             i.cerceve(MAVLINK_MSG_ID_IDA_SIM_HELLO, &h, sizeof h);
             i.son_hello = duvar_ns;
         }

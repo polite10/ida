@@ -7,6 +7,7 @@ int test_el_sikisma();
 int test_on_bin_parti();
 int test_kopma_yeniden();
 int test_yanlis_dialect();
+int test_eski_protokol();
 int test_yuva_zamanlama();
 int test_eszamansiz_guvenli();
 int test_olay_izin_yok();
@@ -96,6 +97,7 @@ const Test kTestler[] = {
     {"on_bin_parti", test_on_bin_parti},
     {"kopma_yeniden", test_kopma_yeniden},
     {"yanlis_dialect", test_yanlis_dialect},
+    {"eski_protokol", test_eski_protokol},
     {"yuva_zamanlama", test_yuva_zamanlama},
     {"eszamansiz_guvenli", test_eszamansiz_guvenli},
     {"olay_izin_yok", test_olay_izin_yok},

@@ -1,9 +1,9 @@
 {
-  "kaynak": "docs/sozlesmeler/A1-kart-baglantisi.md §3.2 (çapraz uyum turu adayı)",
+  "kaynak": "docs/sozlesmeler/A1-kart-baglantisi.md §3.2 (çapraz uyum turu adayı); AB-277 (A1 1.1): IDAW_CMD_TYPE_PARAM_DISCARD girdisi eklendi (194 -> 195 enum girdisi); sözleşme metni mimarca ayrıca güncellenecek",
   "aciklama": "dialect_hash ve kanonik metnin satır sayılarının sözleşmedeki değerleri. Derleme, değeri protocol/ida.xml'den hesaplar; protokol.dialect.beklenen testi ikisini karşılaştırır. XML bilerek değiştirildiğinde bu dosya sözleşmeyle birlikte bilerek güncellenir.",
-  "dialect_hash": "0x3939788984A5FF80",
+  "dialect_hash": "0x54F6FB66DEE796ED",
   "mesaj_satiri": 37,
   "alan_satiri": 334,
-  "girdi_satiri": 194,
-  "toplam_satir": 565
+  "girdi_satiri": 195,
+  "toplam_satir": 566
 }

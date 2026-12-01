@@ -65,6 +65,7 @@ set(_ida_kopru_testleri
   on_bin_parti           # kabul 1, 2
   kopma_yeniden          # kabul 1
   yanlis_dialect         # kabul 1
+  eski_protokol          # AB-277: proto_minor 0 kart REJECT_PROTO ile reddedilir
   yuva_zamanlama         # kabul 3: L_act, geç yanıt, süre dolumu
   eszamansiz_guvenli     # kabul 3: A1-K78
   eszamansiz_ilk_parti   # W4-K6: ilk parti öncesi eşzamansız çıktı A1-K79'a sayılmaz

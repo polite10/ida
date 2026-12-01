@@ -181,7 +181,8 @@ void BilesikKomut::baslat(const BilesikIstek& istek, const char* ad, std::uint32
 
 std::uint16_t BilesikKomut::son_adim() const
 {
-    return static_cast<std::uint16_t>(istek_.adet + (istek_.gorev_mi() || istek_.kaydet ? 1u : 0u));
+    const bool kaydetme_adimi = !istek_.gorev_mi() && istek_.kaydet;
+    return static_cast<std::uint16_t>(1u + istek_.adet + (kaydetme_adimi ? 1u : 0u));
 }
 
 bool BilesikKomut::siradaki(YiKarsilik& y)
@@ -202,11 +203,14 @@ bool BilesikKomut::siradaki(YiKarsilik& y)
         } else {
             y.a1_tur = IDA_CMD_MISSION_END;
         }
-    } else if (adim_ < istek_.adet) {
+    } else if (adim_ == 0u) {
+        y.a1_tur = IDA_CMD_PARAM_DISCARD;
+        y.arg = 0u;
+    } else if (adim_ <= istek_.adet) {
         y.tur = YiTur::param_set;
-        y.param = std::get<BilesikIstek::Parametreler>(istek_.ogeler)[adim_];
+        y.param = std::get<BilesikIstek::Parametreler>(istek_.ogeler)[adim_ - 1u];
     } else {
-        y.a1_tur = adim_ == istek_.adet ? IDA_CMD_PARAM_COMMIT : IDA_CMD_PARAM_SAVE;
+        y.a1_tur = adim_ == istek_.adet + 1u ? IDA_CMD_PARAM_COMMIT : IDA_CMD_PARAM_SAVE;
     }
     yolda_ = true;
     return true;

@@ -174,6 +174,7 @@ static void sahibine_ver(ida_core_t *c, const ida_in_t *in, const ida_komut_bagl
         break;
     case IDA_CMD_PARAM_SET:
     case IDA_CMD_PARAM_GET:
+    case IDA_CMD_PARAM_DISCARD:
     case IDA_CMD_PARAM_COMMIT:
     case IDA_CMD_PARAM_SAVE: {
         const ida_prm_komut_baglam_t pb = {

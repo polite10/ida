@@ -118,7 +118,9 @@ typedef struct {
 } ida_prm_komut_baglam_t;
 
 void ida_prm_cagri_basi(ida_param_t *p);
-/* PARAM_SET, PARAM_GET hemen; PARAM_COMMIT ve PARAM_SAVE'in sırasından bağımsız kararı
+/* Yalnız PARAM_SET ile kurulmuş bekleyen değer bayraklarını temizler. */
+void ida_prm_bekleyenleri_at(ida_param_t *p);
+/* PARAM_SET, PARAM_GET ve PARAM_DISCARD hemen; PARAM_COMMIT ve PARAM_SAVE'in kararı
    ida_prm_cagri_sonu'dadır (bu işlev yalnız sırayla belirlenen ret nedenlerini — SAVE'de
    ONE_PER_CALL, ARMED, PARAM_BUSY — yazar, diğerlerini geçici ACCEPTED bırakıp indisini
    kaydeder). r->cmd_id ve r->kind çağıranca yazılmıştır. */

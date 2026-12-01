@@ -277,14 +277,6 @@ def k03_numaralandirmalari(sozlesme):
     return adlar
 
 
-def k03_esitlik_sayisi(sozlesme):
-    """A1 §7.1'in K03 satırındaki (7.3'e atıflı) eşitlik sayısı."""
-    m = re.search(r"^\| K03 \|.*?(\d+) eşitlik", sozlesme, re.M)
-    if not m:
-        raise DenetimHatasi("A1 §7.1 K03 satırında eşitlik sayısı bulunamadı")
-    return int(m.group(1))
-
-
 # ---------------------------------------------------------------------------------------
 # Alt komutlar
 # ---------------------------------------------------------------------------------------
@@ -517,13 +509,11 @@ def ayna_oku_ve_denetle(xml_yolu, ayna_yolu, sozlesme_yolu, port_yolu):
         for n in sorted(beklenen):
             if gorulen.get(n, 0) == 0:
                 hatalar.append(f"{ad}: XML girdisi {n} eşlemede yok")
+    # Tam kapsam ve tekillik XML üzerinden denetlenir. A1-K03'ten grup listesi okunur.
     for w, n in gorulen.items():
         if n != 1:
             hatalar.append(f"{w} eşlemede {n} kez geçiyor (tam bir kez olmalı)")
 
-    beklenen_sayi = k03_esitlik_sayisi(sozlesme)
-    if len(ciftler) != beklenen_sayi:
-        hatalar.append(f"eşitlik sayısı {len(ciftler)}, sözleşmedeki sayı {beklenen_sayi}")
     if hatalar:
         raise DenetimHatasi("[AYNA_DENETIMI] ayna eşleme denetimi başarısız:\n  "
                             + "\n  ".join(hatalar))

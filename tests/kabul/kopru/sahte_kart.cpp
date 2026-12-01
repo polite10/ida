@@ -149,7 +149,7 @@ void SahteKart::board_hello_gonder(std::uint32_t peer_nonce, std::int64_t t) {
     h.prev_sess = prev_sess_;
     h.sessions_since_boot = oturum_sayisi_;
     h.proto_major = 1;
-    h.proto_minor = 0;
+    h.proto_minor = ayar_.proto_minor;   // A1 1.1 (AB-277); varsayılan 1
     h.role = ayar_.rol;
     h.boot_count_ok = 1;
     h.init_rc = w::kRcOk;

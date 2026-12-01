@@ -588,6 +588,9 @@ ida_rc_t ida_cer_cagri(ida_core_t *c, const ida_in_t *in, ida_out_t *out, uint8_
                              .arg1 = 0};
         gunluk(c, &g);
     }
+    if (in->plat.link_event == (uint8_t)IDA_LINKEV_SESSION_END) {
+        ida_prm_bekleyenleri_at(&c->prm);
+    }
 
     /* (b3) SESSION_START (A4-K72; 3.11 (b3)'ün kapalı listesi): (b) gibi her çağrıda, out
        NULL olsa da; geri alınmaz. Sıfırlananlar: her (type, inst) için son kabul edilen
