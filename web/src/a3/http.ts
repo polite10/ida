@@ -239,4 +239,35 @@ export class A3Http {
       ...ek,
     });
   }
+
+  /**
+   * İkili gövdeli GET (kayıt dosyası: `GET /kayitlar/{run_id}/dosya`, A3 §3.6). `Authorization`
+   * başlığı gerektiği için düz bağlantıyla indirilemez (A3-K06); gövde `Blob` olarak okunur,
+   * yani bellekte tutulur: büyük dosyaların sınırı çağıranın işidir. Hata yanıtı JSON `yanit_ret`'tir.
+   */
+  async ikiliAl(yol: string): Promise<Blob> {
+    let yanit: Response;
+    try {
+      yanit = await this.fetchIslevi(this.url(yol), { headers: { Authorization: `Bearer ${this.jeton}` }, cache: 'no-store' });
+    } catch (h) {
+      throw new A3Hatasi('ag_hatasi', h instanceof Error ? h.message : String(h), null);
+    }
+    if (!yanit.ok) {
+      const metin = await yanit.text();
+      try {
+        const r = JSON.parse(metin) as Partial<YanitRet> | null;
+        if (r !== null && r.sonuc === 'ret' && r.hata !== undefined) {
+          throw new A3Hatasi(r.hata.kod, r.hata.ileti, yanit.status, r.hata.ayrinti ?? null, r.komut_no ?? null);
+        }
+      } catch (h) {
+        if (h instanceof A3Hatasi) throw h;
+      }
+      throw new A3Hatasi('yanit_cozulemedi', `HTTP ${yanit.status}`, yanit.status);
+    }
+    try {
+      return await yanit.blob();
+    } catch (h) {
+      throw new A3Hatasi('ag_hatasi', h instanceof Error ? h.message : String(h), yanit.status);
+    }
+  }
 }
