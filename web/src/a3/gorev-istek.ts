@@ -268,6 +268,8 @@ export interface YerYaniti {
   saveGen: number | null;
   saveLen: number | null;
   saveCrc: number | null;
+  /** Komuta özgü alanlar (ör. `param_get` türü ve değeri). */
+  veri?: Readonly<Record<string, unknown>> | null;
   sira: number;
 }
 
@@ -339,6 +341,7 @@ export class YerYanitIzleyici {
         saveGen: v !== null && tamsayiMi(v.save_gen) ? v.save_gen : null,
         saveLen: v !== null && tamsayiMi(v.save_len) ? v.save_len : null,
         saveCrc: v !== null && tamsayiMi(v.save_crc) ? v.save_crc : null,
+        veri: v,
         sira: o.sira,
       };
     }
@@ -473,7 +476,7 @@ export function asamaMetni(durum: string): string {
 export function bilesikGorunum(
   kayit: KomutKaydi,
   iz: YerIzi | null,
-  secenek: { komut: string; tanim: Pick<KomutTanimi, 'a1'> | null; tekrar: number; simdi: number },
+  secenek: { komut: string; tanim: Pick<KomutTanimi, 'a1'> | null; tekrar: number; simdi: number; tekil?: boolean; yanitBeklemeMs?: number },
 ): BilesikGorunum {
   const y = iz?.yanit ?? null;
   if (y !== null) {
@@ -532,13 +535,14 @@ export function bilesikGorunum(
   const sonAsama = asamalar[asamalar.length - 1];
   const bekle = kayit.sonuc_zamani === null ? 0 : secenek.simdi - kayit.sonuc_zamani;
   const durum = sonAsama === undefined ? 'sunucu işledi' : asamaMetni(sonAsama.durum);
-  if (bekle > YANIT_BEKLEME_ESIGI_MS) {
+  const esik = secenek.yanitBeklemeMs ?? YANIT_BEKLEME_ESIGI_MS;
+  if (bekle >= esik) {
     return {
       baslik: 'SONUÇ BİLİNMİYOR',
       sinif: 'uyari',
-      ayrinti: `${durum}; kartın yanıtı ${Math.round(bekle / 1000)} s'dir gelmedi (eşik ${YANIT_BEKLEME_ESIGI_MS / 1000} s, ölçülmüş değil). Komut yürütülüyor olabilir; yeniden göndermeden önce olay günlüğüne bakın.`,
+      ayrinti: `${durum}; kartın yanıtı ${Math.round(bekle / 1000)} s'dir gelmedi (eşik ${esik / 1000} s, ölçülmüş değil). Komut yürütülüyor olabilir; yeniden göndermeden önce olay günlüğüne bakın.`,
       nihai: true,
     };
   }
-  return { baslik: 'KARTIN YANITI BEKLENİYOR', sinif: 'vurgu', ayrinti: `${durum}; bileşik komutta iletiler sırayla, her biri ACCEPTED alındıktan sonra gider (A1-K125). Kabul edildi sayılmaz.`, nihai: false };
+  return { baslik: 'KARTIN YANITI BEKLENİYOR', sinif: 'vurgu', ayrinti: secenek.tekil ? `${durum}.` : `${durum}; bileşik komutta iletiler sırayla, her biri ACCEPTED alındıktan sonra gider (A1-K125). Kabul edildi sayılmaz.`, nihai: false };
 }

@@ -10,7 +10,7 @@ import { calismaDenetimi } from './denetim';
 import { buyuk, durumAdi, kipAdi, sayi, simZamani, sure_ns, tamsayi } from './bicim';
 import { el, sinifSec, yaz } from './dom';
 
-export type PanelAdi = 'durum' | 'grafik' | 'harita' | 'sonar' | 'atis' | 'emniyet' | 'senaryo' | 'ariza' | 'kayit';
+export type PanelAdi = 'durum' | 'grafik' | 'harita' | 'sonar' | 'atis' | 'emniyet' | 'senaryo' | 'ariza' | 'kayit' | 'parametreler';
 
 export const PANELLER: readonly { ad: PanelAdi; baslik: string; kisa: string; aciklama: string }[] = [
   { ad: 'durum', baslik: 'Araç ve sistem', kisa: 'Durum', aciklama: 'Araç durumu, güç ve iticiler, kart sağlığı, gerçek zaman sayaçları, olay günlüğü' },
@@ -22,6 +22,7 @@ export const PANELLER: readonly { ad: PanelAdi; baslik: string; kisa: string; ac
   { ad: 'senaryo', baslik: 'Senaryo', kisa: 'Senaryo', aciklama: 'Senaryo dosyaları: listele, doğrula, yükle; yüklü senaryo ve ön denetim raporu' },
   { ad: 'ariza', baslik: 'Arızalar', kisa: 'Arızalar', aciklama: 'Basınç, batarya ve sızıntı sensörleri ile itici ve güç sistemi arızaları' },
   { ad: 'kayit', baslik: 'Kayıtlar ve izleme', kisa: 'Kayıtlar', aciklama: 'Kayıt dosyaları: listele, üst veri, indir, sil; kayıttan izleme (oynat, duraklat, konuma git, hız)' },
+  { ad: 'parametreler', baslik: 'Parametreler', kisa: 'Parametreler', aciklama: 'Kart parametrelerini oku, değişiklikleri uygula ve kalıcı belleğe kaydet' },
 ];
 
 export const MARKA_SVG = `<svg class="marka-simge" viewBox="0 0 24 24" fill="none" aria-hidden="true">

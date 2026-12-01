@@ -26,6 +26,8 @@ import {
   type KodlamaGirdisi,
   type YukBaglantiDurum as YukBaglantiDurumCozulmus,
 } from '../../src/a3/katalog';
+import type { ParamDegisikligi } from '../../src/a3/param-istek';
+import { PARAMETRELER } from '../../src/a3/parametre-tablosu';
 import { ONDENETIM_MADDELERI, SahteDunya, type EmniyetKipi, type Kip, type Uretim } from './dunya';
 import { IZLEME_ENGELLI_KOMUTLAR, IZLEME_KOMUT_DURUMLARI, IZLEME_KOMUT_SEMALARI, SahteKayitDeposu } from './kayit';
 import { semaDogrula, semaOku } from './sema';
@@ -322,6 +324,9 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     govde: Record<string, unknown>;
   }
   const komutKuyrugu: BekleyenKomut[] = [];
+  const paramDegerleri = new Map(PARAMETRELER.map((p) => [p.kimlik, {
+    param_type: p.tip, value: p.tip === 'F32' ? Math.fround(p.varsayilan) : p.varsayilan,
+  }]));
   // ---- Emniyet ve yer istasyonu (W5-web-emniyet): onay jetonları, A3-K91…K95, K100…K104, K118 ----
   interface JetonKaydi {
     istemci: number;
@@ -1456,10 +1461,23 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     olayiIsle({ tur: 5, onem: 0, kaynak: 1, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti });
     if (!emn && ayrinti.sonuc === 'uygulandi') {
       olayiIsle({ tur: 11, onem: 0, kaynak: 6, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti: { komut_no: k.no, komut: b.komut, durum: 'karta_iletildi' } });
+      if (b.komut === 'param_get') {
+        const { param_id } = b.parametreler as { param_id: number };
+        const p = paramDegerleri.get(param_id);
+        const veri = p === undefined ? { ack: 'REJECTED', reason: 5, param_id } : { ack: 'ACCEPTED', reason: 0, param_id, ...p };
+        olayiIsle({ tur: 12, onem: 0, kaynak: 6, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti: { komut_no: k.no, komut: b.komut, sonuc: p === undefined ? 'ret' : 'kabul', veri } });
+      }
       // Bileşik komutun (mission_upload, param_apply, param_save) en yalın SAHTE karşılığı: kart her
       // iletiyi kabul etti. Gerçek ağ geçidi iletileri sırayla yürütür ve ilk başarısızda `adim` bildirir
       // (A1-K125); sahte sunucu hiçbir adımı reddetmez. `save_*` değerleri uydurmadır.
       if (t !== null && t.bilesik) {
+        if (b.komut === 'param_apply' || b.komut === 'param_save') {
+          const { params } = b.parametreler as { params: ParamDegisikligi[] };
+          for (const { param_id, param_type, value } of params) {
+            const p = paramDegerleri.get(param_id);
+            if (p?.param_type === param_type) p.value = param_type === 'F32' ? Math.fround(value) : value;
+          }
+        }
         const veri: Record<string, unknown> = { ack: 'ACCEPTED', reason: 0, adim: null };
         if (b.komut === 'param_save') Object.assign(veri, { save_gen: 1, save_len: 0, save_crc: 0 });
         olayiIsle({ tur: 12, onem: 0, kaynak: 6, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti: { komut_no: k.no, komut: b.komut, sonuc: 'kabul', veri } });
