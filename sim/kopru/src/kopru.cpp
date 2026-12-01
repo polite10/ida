@@ -190,6 +190,12 @@ void Kopru::Ic::oturum_bitti(bool planli, bool yeniden)
         ++say.komut_sonucsuz;
     }
     toplu.clear();
+    if (manual_bekleyen) {
+        yerel_sonuc(manual_bekleyen->cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
+                    static_cast<std::uint16_t>(IDAW_REASON_LINK_SESSION_END));
+        ++say.komut_sonucsuz;
+        manual_bekleyen.reset();
+    }
     for (auto& d : dar_bekleyen) {
         if (d) {
             yerel_sonuc(d->cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
@@ -700,6 +706,8 @@ bool Kopru::Ic::sonuc_al(const mavlink_ida_cmd_result_t& m)
     s.value_bits = m.value_bits;
     s.param_type = m.param_type;
     s.save_crc = m.save_crc;
+    s.save_gen = m.save_gen;
+    s.save_len = m.save_len;
     s.t_ns = tf_var ? tf_zamani(son_seq) : 0;
     sonuclar[m.cmd_id] = s;
     return true;
@@ -918,6 +926,7 @@ std::optional<KomutSonucu> Kopru::komut_sonucu(std::uint32_t cmd_id) const
 std::size_t Kopru::bekleyen_komut() const
 {
     std::size_t n = ic_->toplu.size() + ic_->sonuc_bekleyen.size();
+    n += ic_->manual_bekleyen ? 1u : 0u;
     for (const auto& d : ic_->dar_bekleyen) {
         n += d ? 1u : 0u;
     }

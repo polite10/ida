@@ -447,8 +447,17 @@ void Kopru::Ic::pencere_ac(std::int64_t t_onceki)
     // Toplu komutlar (A1-K36): t_hazır ≤ t_{n−1}; partide ≤ 4, kredi ve kova içinde.
     kredi = std::min<std::int64_t>(kredi + kRc, kCcMax);
     std::size_t yazilan = 0;
-    while (!toplu.empty() && toplu.front().t_hazir <= t_onceki && yazilan < kPartiTopluKomut) {
-        Komut& k = toplu.front();
+    while (yazilan < kPartiTopluKomut) {
+        const bool toplu_hazir = !toplu.empty() && toplu.front().t_hazir <= t_onceki;
+        const bool manual_hazir = manual_bekleyen && manual_bekleyen->t_hazir <= t_onceki &&
+                                  t_onceki - manual_son_t_ns >= Kopru::kManualPeriyotNs;
+        if (!toplu_hazir && !manual_hazir) {
+            break;
+        }
+        // A1-K36: hazır toplu komutların varış sırası, cmd_id sarsa da korunur (A1-K123).
+        const bool manual = manual_hazir &&
+                            (!toplu_hazir || toplu.front().cmd_id - manual_bekleyen->cmd_id < 0x80000000u);
+        Komut& k = manual ? *manual_bekleyen : toplu.front();
         // A1-K129: genişletici, kabul edildiği revizyon değiştiyse gönderilmez.
         if (k.sinif == Sinif::genisletir && k.rev != emn.emniyet_revizyonu) {
             yerel_sonuc(k.cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
@@ -457,7 +466,8 @@ void Kopru::Ic::pencere_ac(std::int64_t t_onceki)
             toplu.pop_front();
             continue;
         }
-        const std::int64_t boy = k.msgid == MAVLINK_MSG_ID_IDA_CMD_GUIDED          ? 56
+        const std::int64_t boy = manual                                             ? Kopru::kBoyKomutManual
+                                 : k.msgid == MAVLINK_MSG_ID_IDA_CMD_GUIDED          ? 56
                                  : k.msgid == MAVLINK_MSG_ID_IDA_CMD_MISSION_ITEM ? 59
                                  : k.msgid == MAVLINK_MSG_ID_IDA_CMD_FC           ? 29
                                  : k.msgid == MAVLINK_MSG_ID_IDA_CMD_PARAM_SET    ? 26
@@ -477,7 +487,12 @@ void Kopru::Ic::pencere_ac(std::int64_t t_onceki)
         kova -= 1.0;
         kredi -= boy;
         pen_bayt += komut_yaz(k);
-        toplu.pop_front();
+        if (manual) {
+            manual_son_t_ns = t_onceki;
+            manual_bekleyen.reset();
+        } else {
+            toplu.pop_front();
+        }
         ++yazilan;
     }
     say.komut_ertelendi += toplu.empty() ? 0u : (toplu.front().t_hazir <= t_onceki ? 1u : 0u);
@@ -816,6 +831,10 @@ std::size_t Kopru::Ic::komut_yaz(Komut& k)
         k.guided.sess = sess_;
         cerceve(k.msgid, &k.guided, sizeof k.guided, &n);
         break;
+    case MAVLINK_MSG_ID_IDA_CMD_MANUAL:
+        k.manual.sess = sess_;
+        cerceve(k.msgid, &k.manual, sizeof k.manual, &n);
+        break;
     case MAVLINK_MSG_ID_IDA_CMD_PARAM_SET:
         k.param.sess = sess_;
         cerceve(k.msgid, &k.param, sizeof k.param, &n);
@@ -870,6 +889,16 @@ std::uint32_t Kopru::Ic::komut_ekle(Komut k)
         yerel_sonuc(k.cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
                     static_cast<std::uint16_t>(IDAW_REASON_LINK_SESSION_END));
         ++say.komut_oturumsuz;
+        return k.cmd_id;
+    }
+    if (k.msgid == MAVLINK_MSG_ID_IDA_CMD_MANUAL) {
+        if (manual_bekleyen) {
+            yerel_sonuc(manual_bekleyen->cmd_id, static_cast<std::uint8_t>(IDAW_ACK_ACCEPTED),
+                        static_cast<std::uint16_t>(IDAW_REASON_COALESCED));
+            ++say.komut_birlestirildi;
+        }
+        k.manual.cmd_id = k.cmd_id;
+        manual_bekleyen = k;
         return k.cmd_id;
     }
     if (k.sinif == Sinif::daraltir) {
@@ -971,6 +1000,18 @@ std::uint32_t Kopru::komut_guided(const GuidedHedef& h, std::int64_t t_ns, std::
     k.guided.source = kaynak;
     return ic_->komut_ekle(k);
 }
+
+std::uint32_t Kopru::komut_manual(const std::array<float, 6>& eksenler, std::int64_t t_ns, std::uint8_t kaynak)
+{
+    Komut k;
+    k.msgid = MAVLINK_MSG_ID_IDA_CMD_MANUAL;
+    k.t_hazir = t_ns;
+    std::copy(eksenler.begin(), eksenler.end(), k.manual.axes);
+    k.manual.source = kaynak;
+    return ic_->komut_ekle(k);
+}
+
+bool Kopru::manual_bekliyor() const { return ic_->manual_bekleyen.has_value(); }
 
 std::uint32_t Kopru::komut_gorev_ogesi(const GorevOgesi& g, std::int64_t t_ns, std::uint8_t kaynak)
 {

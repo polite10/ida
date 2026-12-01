@@ -265,6 +265,8 @@ struct KomutSonucu {
     std::uint32_t save_crc = 0;
     bool yerel = false;
     std::int64_t t_ns = 0;       // sonucun alındığı/verildiği sim zamanı
+    std::uint32_t save_gen = 0;
+    std::uint16_t save_len = 0;
 };
 
 // GUIDED_SP hedefi (A1 §3.6 IDA_CMD_GUIDED; A4-K50).
@@ -548,11 +550,15 @@ public:
     bool daraltici_bekliyor() const;
     // A1 komut çerçevelerinin komut kredisinde sayılan boyları (bayt).
     static constexpr std::uint32_t kBoyKomutBasit = 22, kBoyKomutParam = 26, kBoyKomutFc = 29,
-                                   kBoyKomutGuided = 56, kBoyKomutGorev = 59;
+                                   kBoyKomutGuided = 56, kBoyKomutGorev = 59, kBoyKomutManual = 43;
+    static constexpr std::int64_t kManualPeriyotNs = 20 * kMs;    // A1 §3.9: 50 Hz
     static std::uint32_t durum_cerceve_boyu();   // IDA_STATUS çerçevesi (bayt)
     std::uint32_t komut_basit(std::uint8_t type, std::uint16_t arg, std::int64_t t_ns,
                               std::uint8_t kaynak = 255, bool revizyon_sayildi = false);
     std::uint32_t komut_guided(const GuidedHedef& h, std::int64_t t_ns, std::uint8_t kaynak = 255);
+    std::uint32_t komut_manual(const std::array<float, 6>& eksenler, std::int64_t t_ns,
+                                std::uint8_t kaynak = 255);
+    bool manual_bekliyor() const;
     // Görev yüklemesinin öğesi (A1-K69; toplu sınıf). MISSION_BEGIN/END komut_basit'le gider.
     std::uint32_t komut_gorev_ogesi(const GorevOgesi& g, std::int64_t t_ns, std::uint8_t kaynak = 255);
     std::uint32_t komut_param_set(std::uint16_t param_id, std::uint8_t param_type,

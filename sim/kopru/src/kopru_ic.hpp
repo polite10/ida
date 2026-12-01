@@ -55,6 +55,7 @@ struct Komut {
     mavlink_ida_cmd_param_set_t param{};
     mavlink_ida_cmd_fc_t fc{};
     mavlink_ida_cmd_mission_item_t gorev{};
+    mavlink_ida_cmd_manual_t manual{};
 };
 
 struct Yuva {
@@ -337,6 +338,8 @@ struct Kopru::Ic {
     // ---- Komutlar ----
     std::uint32_t c = 1;                    // A1-K66
     std::deque<Komut> toplu;
+    std::optional<Komut> manual_bekleyen;
+    std::int64_t manual_son_t_ns = -Kopru::kManualPeriyotNs;
     std::array<std::optional<Komut>, kDarTurSayisi> dar_bekleyen{};
     std::array<bool, kDarTurSayisi> dar_bu_pencerede{};
     // A1-K61, K119 (sol #10): daraltıcı tür başına duvar saatli kova (patlama 1, 5 ms'de 1).
