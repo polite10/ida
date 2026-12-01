@@ -4,7 +4,7 @@ Canlı gösterim üç parçadır: simülatör `ida_sim` (fizik, sensörler, sona
 
 ## 1. Bir kez yapılacaklar (ön koşullar)
 
-Komutlar depo kökünden verilir. Betik eksik bir parçayı ve onu üreten komutu söyleyip çıkar; kendiliğinden derlemez.
+Komutlar depo kökünden verilir. Betik eksik bir parçayı ve onu üreten komutu söyleyip çıkar; kendiliğinden derlemez. Windows'ta araç kurulumundan çalıştırmaya sıralı anlatım: [README, "Windows'ta çalıştırma"](../../README.md#windowsta-çalıştırma).
 
 | Parça | Komut | Not |
 |---|---|---|
