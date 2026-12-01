@@ -90,6 +90,8 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 
 **2026-12-01 kullanıcı kararı (K40, K41):** Bir model bir işi yapmazsa (güvenlik koruması, kendi reddi) önce kullanıcıya bildirilir; kullanıcının bu tür işler için talimatı işin Neon'a verilmesidir. Boşalan modele başka iş verilir. Mimar yorumu: bu, atış kontrol kodunu (`core/src/atis`) ve kilitlenme/ateş arayüzünü kapsamaz; onlar hiçbir modele verilmez (K34, K35).
 
+**2026-12-01 öğleden sonra kullanıcı kararları (K42–K46):** Kullanıcı kalan işlerin hızla tamamlanmasını istedi ("bunları hızlı bir şekilde tamamla […]"), 3B görünümün tamamlanmasını, Windows'ta derlenebilirliği ve 16:00 teslimini söyledi; dal GitHub'a gönderilip taslak PR açıldı (polite10/ida#62; `main`'e birleştirilmedi). "Fable'a çok yük biniyorsa bunlardan bazılarını Fable komutanlığında Sonnet agent'lara da verebilirsin" sözüyle kart ölçümü ve doğrulama türü işler Sonnet'e verilebilir. Mimar yorumu (kullanıcı sözü değil): kamera hattı hakkındaki cümle kapsam dışı kararı olarak okundu; kamera sensörü hattı yazılmaz. Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K42–K46.
+
 Agent tanımları `.claude/agents/` altındadır. `max` effort kullanılmaz; `xhigh` yalnız K31'in saydıklarında kullanılır.
 
 | Agent | Model | Effort | Rol |

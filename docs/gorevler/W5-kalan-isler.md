@@ -47,3 +47,20 @@ Kaynak: koda bakılarak yapılan tarama (mimarın bildirdiği; testler duruyor, 
 - **Windows'ta deneme:** AB-274.
 
 Bu oturumda bitenler: panelden arıza enjeksiyonu, tek komut başlatıcı ve kılavuz, Windows paket betikleri (denenmedi), 3B görünüm, kart sonar ekranı, A3 görev alanları.
+
+## Güncelleme (2026-12-01 öğleden sonra)
+
+Kaynak: mimarın bildirdiği; testler duruyor (K35), doğrulamalar elle deneme ve derleme düzeyinde.
+
+**Bitenler:** kayıt uçları ve kayıttan izleme (sim + panel); görev yükleme / parametre / elle kumanda (sim + panel); Parametreler paneli; dalga hızlandırması; 3B tamamlama; kart ekranı tur 2; çekirdek elle kumanda emniyeti (W5-K79…K81); bağlantı emülatörü ikinci dilim (yazıldı, ÇALIŞTIRILMADI).
+
+**Kalanlar:**
+
+- `tekrar_fizik` (yarım, `is/w5-tekrar-fizik` dalında) ve öteki tekrar düzeyleri (AB-287).
+- Emülatörün kalanı (AB-267) ve ikinci dilimin ilk koşusu (AB-281).
+- Sonarın dünya iş parçacığından alınması; önce `0x424` ayrıştırılmalı (AB-278).
+- Windows hedef bilgisayarda deneme (AB-274).
+- Süreç gözetmeni.
+- Hiçbir modele verilmeyenler (K34, K35).
+
+**Kamera hattı:** listeden çıkarıldı (mimar yorumu; kullanıcının K44'teki sözüne dayanır, kullanıcı kararı olarak yazılmadı).

@@ -70,6 +70,15 @@ Kaynak: mimari Bölüm 03'ün dar düzeltme turu (sürüm 0.2; `docs/mimari/03-a
 - **W5-K76 (2026-12-01):** `SURFACE` öğesi `KES_YUZEY_D`'den 5 cm payla türetilen derinlikte biter ve tutar; `GCS_1` etkinken gelen `MANUAL` komutunun eksenleri saklanmaz (S3). Uygulama `a06fb0e`.
 - **W5-K77 (2026-12-01):** Elle arıza enjeksiyonu yalnız sensör, itici ve güç sınıflarında; hedefi sanal emniyet girdisi, silahlandırma, atış izni ya da fırlatıcı olan ve bağlantı/protokol/sistem sınıflı elle arıza 422 ile reddedilir. Elle arıza tanımı A5 doğrulayıcısından önce A5 varsayılanlarıyla tamamlanır. Görev `docs/gorevler/W5-ariza-enjeksiyon.md`.
 - **W5-K78 (2026-12-01):** Kart ekranı yalnız gösterir; otomatik görüntü ölçeği (1-2-5 basamaklı, son tam tura göre) ve harita dairesi için piksel başına bir baytlık gölge (+84,7 KB `.bss`) kabul edildi; çizim dilimi zamanla sınırlıdır (125 µs'den sonra yeni alt çağrı başlamaz). Açık deniz gösterim senaryoları `ortam.dalga` tanımlamaz (AB-269). Açık deniz senaryolarında `SU_RHO` ortam yoğunluğuna eşitlenir.
+- **W5-K79 (2026-12-01; mimar kararı):** Çekirdekte elle kumanda (MANUAL) eksenleri yalnız silahlı, acil kısıtı yok ve arıza < HOLD iken saklanır (`e9e1952`, Sol; Neon bulgusu). Kaynak: `docs/gorevler/inceleme/W5-cekirdek-manual-emniyet-rapor.md`.
+- **W5-K80 (2026-12-01; mimar kararı):** MANUAL eksenleri acil durdurmada bırakılır ve 500 ms içinde yenilenmezse geçersiz olur (`52b31cc`, Fable). 500 ms tahmindir (ölçülmedi); derleme zamanı sabiti, parametre değil. Kaynak: aynı rapor.
+- **W5-K81 (2026-12-01; mimar kararı):** ARM/FAILSAFE_RESET'te MANUAL eksenleri yalnız GERÇEK geçişte bırakılır (`ac4ba0b`; Sol dar denetimi sonrası). Kaynak: `docs/gorevler/inceleme/W5-sol-dar-cekirdek-1201.md`. AB-276'nın öteki yarısı (MANUAL dışı kiplerde acil bırakılınca itkinin yeniden silahlandırma istemeden dönmesi) kullanıcı kararı bekliyor, DEĞİŞMEDİ.
+- **W5-K82 (2026-12-01; mimar kararı):** Panel: izleme sırasında emniyet göstergeleri kayıt çerçevesini canlı durum gibi göstermez; elle kumanda bırakılınca sıfır eksen beklemeden gönderilir; acil durdurma/silahsızlanmada akış sonlanır ve yeniden basış gerekir (`2d4c4b1`).
+- **W5-K83 (2026-12-01; mimar kararı):** Ağ geçidinde genişletici sınıf komutlar ve bütün daraltıcılar süren bileşik komutun arkasında BEKLETİLMEZ; yalnız nötr sınıf sıraya girer; aynı anda en çok 32 bileşik komut (fazlası 503) (`853c2e1`).
+- **W5-K84 (2026-12-01; mimar kararı):** 3B sade kademede su düzlemi aracın bulunduğu noktadaki sim dalga yüksekliğini izler (A2 §6'dan bilinçli sapma) (`c28c998`).
+- **W5-K85 (2026-12-01; mimar kararı):** Bağlantı emülatörünün ikinci dilimi (Sol) Neon incelemesinden (K21 yok) ve Fable'ın çakışma çözümünden sonra dala alındı (`0d1db80`); emülatörlü hiçbir koşu yapılmadı.
+- **W5-K86 (2026-12-01; mimar kararı):** `tekrar_fizik` yarım kaldı, `is/w5-tekrar-fizik` dalında; ana dalda yok, birleştirilmez.
+- **W5-K87 (2026-12-01; mimar kararı):** CI: art arda gönderim süren Windows derlemesini iptal ettiği için gönderimler toplu yapılır.
 
 ## sol inceleme borcu (K25; sol sınırı yenilenince emniyet dilimlerinden başlayarak kapatılır)
 
@@ -97,6 +106,16 @@ Kaynak: mimari Bölüm 03'ün dar düzeltme turu (sürüm 0.2; `docs/mimari/03-a
 | Arıza dağıtıcısı K1 düzeltmesi (elle arıza tanımının A5 varsayılanlarıyla tamamlanması; yazan Claude Sonnet; kod commit'i: bu kaydın birinci commit'i `013dcf1`; W5-K77) | belirtilmedi (mimar sınıflandırmadı; deneme raporuna göre sınıf ve hedef denetimleri A5 çağrısından önce çalışmayı sürdürüyor, değişmedi: `docs/olcumler/W5-ariza-enjeksiyon-deneme.md` 7.2) | henüz hiç incelenmedi | bekliyor |
 | Claude incelemesi bekleyen, Sol'un yazdığı işler: Windows paket betikleri (`2c5ac67`), harita görev özeti (`379a477`) | belirtilmedi (mimar sınıflandırmadı) | henüz Claude incelemesi yok; Windows paket betikleri hiç çalıştırılmadı | bekliyor |
 | Neon'a verilip kota yüzünden YAPILMAYAN inceleme: çekirdek `a06fb0e` (W5-K76) ve `tools/canli.sh`, `tools/canli.ps1`, `tools/paket.ps1` | belirtilmedi (mimar sınıflandırmadı; `a06fb0e` kontrol çekirdeğine ve bağlantı kaybı davranışına dokunur: W5-K72 ile aynı alan) | yapılmadı | bekliyor |
+| Çekirdek MANUAL emniyeti `52b31cc` + `ac4ba0b` (yazan Claude Fable; W5-K80, K81) | evet (acil durdurma ve silahlandırma geçişine dokunur) | Sol dar denetimi yapıldı (`docs/gorevler/inceleme/W5-sol-dar-cekirdek-1201.md`), bulgusu kapatıldı; kapatmanın denetimi yok | kapatmanın denetimi bekliyor |
+| Web düzeltme turu `2d4c4b1` (yazan Claude Fable; W5-K82) | evet (emniyet göstergesine dokunur) | henüz hiç incelenmedi | Sol bekliyor |
+| Ağ geçidi düzeltmesi `853c2e1` (W5-K83) ve kayıt/dalga düzeltmesi `126721e` (yazan Claude Sonnet) | belirtilmedi | henüz hiç incelenmedi | Sol bekliyor |
+| Parametreler paneli `4a46f57`, Windows betik düzeltmesi `4452841`, çekirdek/harita `e9e1952` (yazan Sol; W5-K79) | belirtilmedi (`e9e1952` kontrol çekirdeğine dokunur) | henüz Claude incelemesi yok | Claude tarafı bekliyor |
+| Emülatör ikinci dilim birleşmiş hali `756c207` (Sol + Fable çözümü; W5-K85) | hayır | Neon incelemesi yapıldı; çakışma çözümünün denetimi yok | çözümün denetimi bekliyor |
+| 3B `c28c998`…`7b3acec` (yazan Claude Fable; W5-K84) | hayır | incelenmedi | bekliyor |
+| Kart ekranı tur 2 `000c7c9` (yazan Claude Fable) | belirtilmedi (ekran yalnız gösterir) | incelenmedi | bekliyor |
+| Windows CI düzeltmesi `cc58b22` (yazan Claude Sonnet) | hayır | incelenmedi | bekliyor |
+
+**Bugün kapanan borçlar (2026-12-01 öğleden sonra):** `1e704ee`, `95155b4`, `013dcf1` (Sol inceledi, düzeltme turu yapıldı: `docs/gorevler/inceleme/W5-sol-inceleme-1201.md`); `2c5ac67`, `379a477`, `a06fb0e` (Neon inceledi: `docs/gorevler/inceleme/W5-neon-inceleme-2.md`). Yukarıdaki eski satırlar silinmedi.
 
 ## Sözleşmelerin küçük sürümüne yazılacak notlar
 
@@ -118,6 +137,11 @@ Kaynak: mimari Bölüm 03'ün dar düzeltme turu (sürüm 0.2; `docs/mimari/03-a
 | A6 | A6-K33, Tablo 4.6 | Kip × kademe beklenen düzey tablosu | W5-K39 |
 | A6 | §3.1 | `ida_sim` kaydı yalnız `--kayit-dizini` ile açar | W5-K40 |
 | A3 | A3-K122, K123 | `hiz` komutu anlık görüntüyü sonuç olayından önce yeniler (kusur #50'de düzeltildi) | #50 |
+| A4 | A4-K49 | MANUAL eksenleri acil durdurmada bırakılır ve 500 ms (tahmin) içinde yenilenmezse geçersiz olur; saklama koşulu: silahlı, acil kısıtı yok, arıza < HOLD | W5-K79, K80, K81 |
+| A2 | §6 | Sade kademede su düzlemi aracın bulunduğu noktadaki sim dalga yüksekliğini izler (bilinçli sapma) | W5-K84 |
+| A3 | A3-K111 | İzlenen kayıt da silinemez (409) | `126721e` (kayıt/izleme düzeltme turu) |
+| A3 | bileşik komut | Eşzamanlı en çok 32 bileşik komut (fazlası 503 `mesgul`); ezilen `manual` için `COALESCED` sonucu | W5-K83 |
+| A3 | Tablo 4.8 | Köprünün `Gecersizlik` bit numaraları yalnız bit 0 ve 1'de tabloyla uyuşuyor; hangisinin değişeceği mimar kararı bekliyor | AB-279 |
 
 **2026-11-29 durumu (belge işi; karar günlüğü K35).** Tablodaki satırların tümü sözleşmelere küçük sürüm notu olarak işlendi: A1 1.0.2, A2 1.0.1, A3 1.0.2, A4 1.0.2, A6 1.0.1 (ayrıntı her sözleşmenin "Sürüm geçmişi"ndedir). Tabloda olmayıp aynı turda işlenenler: W5-K57 (A3), W5-K71 (A4), W5-K22 ve W5-K27 (d) (A4), W5-K26'nın çapraz notu (A1-K77); W4-ortak'tan W4-K27, K28 (2), K30 ve K19 (a) daraltması.
 - **Uygulama bekleyen notlar:** W5-K7 (A1-K64; `protocol/ida_link` biçimi bozuk daraltıcıyı hâlâ `LINK_BAD_FIELD` ile reddediyor; "biçim hatası ayrıca bildirilir" için telde alan tanımlı değil), W5-K5 (A1-K88; `sim/kopru` `FIRE` eşleştirmesini yapmıyor; denetim sırasındaki yeri ve "geçerlilik süresi" tanımlı değil), W5-K71 (A4-K55/K56; `core`).
