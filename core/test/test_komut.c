@@ -98,7 +98,7 @@ static void test_317_yer_tutucu_satirlari(void)
 {
     hazirla();
     komut(0u, 1u, 0u);                                 /* bilinmeyen tür */
-    komut(1u, 2u, 17u);
+    komut(1u, 2u, 18u);                                /* tür aralığı 1–17 (A4 1.1): 18 bilinmeyen */
     komut(2u, 3u, (uint8_t)IDA_CMD_HEARTBEAT);
     komut(3u, 4u, (uint8_t)IDA_CMD_MANUAL);
     komut(4u, 5u, (uint8_t)IDA_CMD_GUIDED_SP);
@@ -113,7 +113,9 @@ static void test_317_yer_tutucu_satirlari(void)
        yok: etkisiz) görev modülünce uygulanır (W3-K8): ACCEPTED / NONE. */
     TEST_ASSERT_EQUAL_UINT8(IDA_ACK_ACCEPTED, sonuc_al(3u)->ack);
     TEST_ASSERT_EQUAL_UINT16(IDA_REASON_NONE, sonuc_al(3u)->reason);
-    desteksiz_bekle(4u); /* MANUAL: bu sürümde yok */
+    /* MANUAL kontrol modülünce işlenir (W5-cekirdek-sol madde 5, 8c03769; A4-K49, A4 §3.17): eksenler 0 (sonlu, aralıkta) ama
+       başlangıç kipi MANUAL/STABILIZE/DEPTH_HOLD dışında → BAD_MODE. Eskiden UNSUPPORTED idi. */
+    ret_bekle(4u, (uint16_t)IDA_REASON_BAD_MODE);
     /* GUIDED_SP güdümce uygulanır (W3-zincir): mask = 0 → OUT_OF_RANGE (3.17, A4-K50). */
     ret_bekle(5u, (uint16_t)IDA_REASON_OUT_OF_RANGE);
     ret_bekle(6u, (uint16_t)IDA_REASON_OUT_OF_RANGE); /* MISSION_BEGIN count 0 (W5-gorev) */
@@ -136,6 +138,28 @@ static void test_317_yer_tutucu_satirlari(void)
     /* UNSUPPORTED pencereye girer (A4-K48) */
     IN.n_cmds = 0u;
     komut(0u, 1u, 0u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, step());
+    TEST_ASSERT_EQUAL_UINT8(IDA_ACK_DUPLICATE, sonuc_al(1u)->ack);
+}
+
+/* AB-277 (A4 1.1; karar: docs/gorevler/W5-param-zincir-2.md): tür 17 PARAM_DISCARD'dır; nötr ve
+   yüksüzdür, kendi ret koşulu yoktur (ACCEPTED / NONE, sonuç türü ACK). 18 bilinmeyen kalır. */
+static void test_317_tur_17_param_discard(void)
+{
+    hazirla();
+    TEST_ASSERT_EQUAL_UINT8(17u, (uint8_t)IDA_CMD_PARAM_DISCARD);
+    komut(0u, 1u, 17u);
+    komut(1u, 2u, 18u);
+    komut(2u, 3u, 255u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, step());
+    TEST_ASSERT_EQUAL_UINT8(IDA_RES_ACK, sonuc_al(1u)->kind);
+    TEST_ASSERT_EQUAL_UINT8(IDA_ACK_ACCEPTED, sonuc_al(1u)->ack);
+    TEST_ASSERT_EQUAL_UINT16(IDA_REASON_NONE, sonuc_al(1u)->reason);
+    desteksiz_bekle(2u);
+    desteksiz_bekle(3u);
+    /* Yineleme penceresi öteki nötr komutlar gibi uygulanır (A4-K48). */
+    IN.n_cmds = 0u;
+    komut(0u, 1u, 17u);
     TEST_ASSERT_EQUAL(IDA_RC_OK, step());
     TEST_ASSERT_EQUAL_UINT8(IDA_ACK_DUPLICATE, sonuc_al(1u)->ack);
 }
@@ -315,6 +339,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_k43_sira_ve_sayi);
     RUN_TEST(test_317_yer_tutucu_satirlari);
+    RUN_TEST(test_317_tur_17_param_discard);
     RUN_TEST(test_317_arm_sirasi);
     RUN_TEST(test_317_fc);
     RUN_TEST(test_317_fc_olay_kimligi_yok);

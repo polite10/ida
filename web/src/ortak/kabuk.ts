@@ -7,10 +7,10 @@ import { EmniyetIstekleri } from '../a3/emniyet-istek';
 import { KomutYoneticisi } from '../a3/komut';
 import { acilDurdurmaSeridi } from './acil';
 import { calismaDenetimi } from './denetim';
-import { buyuk, durumAdi, kipAdi, sayi, simZamani, sure_ns, tamsayi } from './bicim';
+import { buyuk, durumAdi, kipAdi, oturumAdi, sayi, simZamani, sure_ns, tamsayi } from './bicim';
 import { el, sinifSec, yaz } from './dom';
 
-export type PanelAdi = 'durum' | 'grafik' | 'harita' | 'sonar' | 'atis' | 'emniyet' | 'senaryo';
+export type PanelAdi = 'durum' | 'grafik' | 'harita' | 'sonar' | 'atis' | 'emniyet' | 'senaryo' | 'ariza' | 'kayit' | 'parametreler';
 
 export const PANELLER: readonly { ad: PanelAdi; baslik: string; kisa: string; aciklama: string }[] = [
   { ad: 'durum', baslik: 'Araç ve sistem', kisa: 'Durum', aciklama: 'Araç durumu, güç ve iticiler, kart sağlığı, gerçek zaman sayaçları, olay günlüğü' },
@@ -20,6 +20,9 @@ export const PANELLER: readonly { ad: PanelAdi; baslik: string; kisa: string; ac
   { ad: 'atis', baslik: 'Atış kontrol ve emniyet', kisa: 'Emniyet', aciklama: 'Emniyet zinciri durumu, sanal girdiler ve kart geri okuması (yalnız gösterim)' },
   { ad: 'emniyet', baslik: 'Emniyet girdileri ve yer istasyonu', kisa: 'Girdiler', aciklama: 'Sanal acil durdurma, silahlandırma fişi ve emniyet pimi (gevşetme iki adımlı); yer istasyonu komutu' },
   { ad: 'senaryo', baslik: 'Senaryo', kisa: 'Senaryo', aciklama: 'Senaryo dosyaları: listele, doğrula, yükle; yüklü senaryo ve ön denetim raporu' },
+  { ad: 'ariza', baslik: 'Arızalar', kisa: 'Arızalar', aciklama: 'Basınç, batarya ve sızıntı sensörleri ile itici ve güç sistemi arızaları' },
+  { ad: 'kayit', baslik: 'Kayıtlar ve izleme', kisa: 'Kayıtlar', aciklama: 'Kayıt dosyaları: listele, üst veri, indir, sil; kayıttan izleme (oynat, duraklat, konuma git, hız)' },
+  { ad: 'parametreler', baslik: 'Parametreler', kisa: 'Parametreler', aciklama: 'Kart parametrelerini oku, değişiklikleri uygula ve kalıcı belleğe kaydet' },
 ];
 
 export const MARKA_SVG = `<svg class="marka-simge" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -156,8 +159,9 @@ function durumSeridi(b: A3Baglanti, sahteRozet: HTMLElement): { kok: HTMLElement
     gecerlilik.kok.title = nedenler.length > 0 ? 'Geçersizlik nedenleri: ' + nedenler.join(', ') : 'Çalıştırma zamanlama bakımından geçerli';
     const ot = OTURUM_ADLARI[y.a1_oturum] ?? String(y.a1_oturum);
     oturum.kok.hidden = y.a1_oturum === 255;
-    yaz(oturum.deger, buyuk(ot.replace('_', ' ')));
+    yaz(oturum.deger, buyuk(oturumAdi(ot)));
     yaz(run.deger, y.run_id === '' ? '—' : y.run_id);
+    if (run.deger.title !== y.run_id) run.deger.title = y.run_id; // kısaltılırsa tam değer ipucunda
   });
 
   b.abone('sayac/gercek_zaman', (c) => {

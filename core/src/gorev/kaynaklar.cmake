@@ -7,4 +7,5 @@ target_sources(ida_core PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/istek.c"
   "${CMAKE_CURRENT_LIST_DIR}/gorev_yukle.c"
   "${CMAKE_CURRENT_LIST_DIR}/gorev_yurut.c"
+  "${CMAKE_CURRENT_LIST_DIR}/gorev_tarama.c"
 )

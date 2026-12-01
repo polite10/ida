@@ -133,11 +133,21 @@ struct Ileti {
     std::span<const std::uint8_t> veri;    // bir sonraki `sonraki()` çağrısına kadar geçerli
 };
 
+// Okuyucunun sahipliğini aldığı, önceden açılmış bayt kaynağı.
+class OkumaKaynagi {
+public:
+    virtual ~OkumaKaynagi() = default;
+    virtual std::uint64_t boyut() const = 0;
+    virtual bool oku(std::uint64_t konum, std::uint8_t* hedef, std::size_t n) = 0;
+};
+
 class Okuyucu {
 public:
     // Dosyayı açar ve tarar. Okunamıyorsa nullptr ve `hata` (A6 §5 ilk satırlar; A6-K48).
     static std::unique_ptr<Okuyucu> ac(const std::filesystem::path& yol, AcmaHatasi& hata,
                                       const OkumaAyari& ayar = {});
+    static std::unique_ptr<Okuyucu> ac_kaynak(std::unique_ptr<OkumaKaynagi> kaynak, AcmaHatasi& hata,
+                                             const OkumaAyari& ayar = {});
     // Aynısı, bellekteki baytlardan (sınamalar). `veri` okuyucu yaşadıkça geçerli kalmalıdır.
     static std::unique_ptr<Okuyucu> ac_bellek(std::span<const std::uint8_t> veri, AcmaHatasi& hata,
                                              const OkumaAyari& ayar = {});

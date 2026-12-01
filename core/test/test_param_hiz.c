@@ -385,10 +385,15 @@ static void test_sema_ozeti_tablodan_turer(void)
    209 parametre. Aynı bağımsız hesap (.def dosyalarının çekirdekten bağımsız ayrıştırılmasıyla
    kurulan kanonik metnin SHA-256'sının ilk 8 baytı, küçük uçlu) iki dalın ayrı değerlerini
    (0x9B82228B17A10955 / 3 039 B; 0xCCBD046F048653C3 / 3 238 B) ve ortak tabanın değerini
-   (0x8F918D01B26C0791 / 3 017 B) yeniden veriyor. */
-#define ALTIN_OZET UINT64_C(0xB8BE4410EC316B66)
-#define ALTIN_METIN 3260u
-#define ALTIN_BLOK 1696u
+   (0x8F918D01B26C0791 / 3 017 B) yeniden veriyor.
+   W5-cekirdek-sol madde 5 / MANUAL, A4-K49 (2026-11-29, çekirdek 8c03769): elle kumanda on parametre ekledi
+   (0x0560–0x0569, MAN_TAU_* ve MAN_OMEGA_*, MAN_W_MAX; hepsi F32); 219 parametre. Önceki
+   değerler 0xB8BE4410EC316B66, 3 260 B, 1 696 B idi; yenileri aynı bağımsız hesapla (.def
+   dosyalarının param_listesi.inc sırasıyla ayrıştırılması, kanonik metnin SHA-256'sı; hesap
+   209 parametreli önceki şemada eski değerleri veriyor). CI ayrıştırması (2026-12-01). */
+#define ALTIN_OZET UINT64_C(0xF24875938272D9BB)
+#define ALTIN_METIN 3436u
+#define ALTIN_BLOK 1776u
 #define ALTIN_ILETI                                                                                \
     "Şema bilerek değiştiyse (parametre eklendi, adı, kimliği ya da tipi değişti) bu altın "       \
     "değerleri yeni şemanın bağımsız hesabıyla güncelleyin; bilerek değişmediyse özet hesabı "     \

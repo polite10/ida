@@ -1,13 +1,13 @@
 // ÜRETİLDİ — elle değiştirme. Üreten: web/arac/uret-katalog.mjs
-// Kaynak: docs/sozlesmeler/sema/a3-kanallar.json (A3 1.0, dondurulmuş)
-// Kaynak özeti: sha256:9195d0f3dae3d19a16b648fa84e1bf968b5d4d8aeb1153573607191713330488
+// Kaynak: docs/sozlesmeler/sema/a3-kanallar.json (A3 1.1, dondurulmuş)
+// Kaynak özeti: sha256:8d3ab1640a2d2e200d74f81949f9fdc31eaeb2c2163e500f8c944c2aba4c6824
 /* eslint-disable */
 
-export const A3_SURUMU = "1.0";
+export const A3_SURUMU = "1.1";
 export const WS_ALT_PROTOKOLU = "ida-a3.v1";
 export const HTTP_TABAN_YOLU = "/api/v1";
 /** İstemcinin derlendiği katalog dosyasının özeti (A3-K16 biçimi). */
-export const KATALOG_OZETI = "sha256:9195d0f3dae3d19a16b648fa84e1bf968b5d4d8aeb1153573607191713330488";
+export const KATALOG_OZETI = "sha256:8d3ab1640a2d2e200d74f81949f9fdc31eaeb2c2163e500f8c944c2aba4c6824";
 export const BASLIK_BAYT = 24;
 
 export type TelTipi = 'u8' | 'u16' | 'u32' | 'u64' | 'i32' | 'i64' | 'f32' | 'f64' | 'metin' | 'bayt_dizisi' | 'dizi';
@@ -177,6 +177,8 @@ export const YUKLER = {
     { ad: "derinlik_m", tip: "f32", yok: "NaN", birim: "m" },
     { ad: "batarya_soc", tip: "f32", yok: "NaN", aralik: [0, 1], birim: "-" },
     { ad: "adim_suresi_us", tip: "u32", yok: "0xFFFFFFFF", birim: "us" },
+    { ad: "gorev_durumu", tip: "u8", yok: "255", degerler: { 0: "IDLE", 1: "LOADED", 2: "RUNNING", 3: "PAUSED", 4: "COMPLETE", 5: "ABORTED" }, birim: "-" },
+    { ad: "gorev_ogesi", tip: "u16", birim: "-" },
   ],
   yuk_atis_durum: [
     { ad: "fc_durumu", tip: "u8", yok: "255", degerler: { 0: "SAFE", 1: "ARMED", 2: "PERMIT_OPEN", 3: "FIRE_PENDING", 4: "TEST", 5: "FAULT_LATCHED" }, birim: "-" },
@@ -890,6 +892,10 @@ export interface YukKartDurum {
   batarya_soc: number | null;
   /** [us] tanısal: kartın son adım süresi; bilinmiyorsa 0xFFFFFFFF Yok: 0xFFFFFFFF → null. */
   adim_suresi_us: number | null;
+  /** görev durumu (A1 `IDA_STATUS.mission_state` = A4 `status.mission_state`, `IDA_MS_*`; dönüşümsüz); bilinmiyorsa (henüz `IDA_STATUS` alınmadıysa) 255 Değerler: 0=IDLE, 1=LOADED, 2=RUNNING, 3=PAUSED, 4=COMPLETE, 5=ABORTED. Yok: 255 → null. */
+  gorev_durumu: number | null;
+  /** yürütülen görev öğesinin sıfır tabanlı sırası (A1 `IDA_STATUS.mission_item` = A4 `status.mission_item`; dönüşümsüz); `gorev_durumu` yok (255) ise anlamsızdır ve 0 yazılır */
+  gorev_ogesi: number;
 }
 
 export interface YukAtisDurum {
@@ -1612,8 +1618,8 @@ export const KANALLAR = [
   { kanal_id: 2, ad: "sayac/gercek_zaman", kanal_surumu: 1, yuk: "yuk_sayac_gercek_zaman", sinif: "durum", azami_hz: 10, varsayilan_hz: 10, kuyruk_siniri: null, zaman_anlami: "sim", anahtar: [], zorunlu_abonelik: true, yer_gercegi: false },
   { kanal_id: 3, ad: "olay", kanal_surumu: 1, yuk: "yuk_olay", sinif: "olay", azami_hz: null, varsayilan_hz: null, kuyruk_siniri: 4096, zaman_anlami: "sim", anahtar: [], zorunlu_abonelik: true, yer_gercegi: false },
   { kanal_id: 10, ad: "fizik/durum", kanal_surumu: 1, yuk: "yuk_fizik_durum", sinif: "durum", azami_hz: 50, varsayilan_hz: 25, kuyruk_siniri: null, zaman_anlami: "olcum", anahtar: [], zorunlu_abonelik: false, yer_gercegi: true },
-  { kanal_id: 11, ad: "kart/durum", kanal_surumu: 1, yuk: "yuk_kart_durum", sinif: "durum", azami_hz: 50, varsayilan_hz: 25, kuyruk_siniri: null, zaman_anlami: "alim", anahtar: [], zorunlu_abonelik: false, yer_gercegi: false },
-  { kanal_id: 12, ad: "yer_istasyonu/durum", kanal_surumu: 1, yuk: "yuk_kart_durum", sinif: "durum", azami_hz: 50, varsayilan_hz: 10, kuyruk_siniri: null, zaman_anlami: "alim", anahtar: [], zorunlu_abonelik: false, yer_gercegi: false },
+  { kanal_id: 11, ad: "kart/durum", kanal_surumu: 2, yuk: "yuk_kart_durum", sinif: "durum", azami_hz: 50, varsayilan_hz: 25, kuyruk_siniri: null, zaman_anlami: "alim", anahtar: [], zorunlu_abonelik: false, yer_gercegi: false },
+  { kanal_id: 12, ad: "yer_istasyonu/durum", kanal_surumu: 2, yuk: "yuk_kart_durum", sinif: "durum", azami_hz: 50, varsayilan_hz: 10, kuyruk_siniri: null, zaman_anlami: "alim", anahtar: [], zorunlu_abonelik: false, yer_gercegi: false },
   { kanal_id: 13, ad: "atis/durum", kanal_surumu: 1, yuk: "yuk_atis_durum", sinif: "durum", azami_hz: 10, varsayilan_hz: 10, kuyruk_siniri: null, zaman_anlami: "sim", anahtar: [], zorunlu_abonelik: false, yer_gercegi: false },
   { kanal_id: 14, ad: "emniyet/girdiler", kanal_surumu: 1, yuk: "yuk_emniyet_girdiler", sinif: "durum", azami_hz: 10, varsayilan_hz: 10, kuyruk_siniri: null, zaman_anlami: "sim", anahtar: [], zorunlu_abonelik: false, yer_gercegi: false },
   { kanal_id: 15, ad: "ariza/etkin", kanal_surumu: 1, yuk: "yuk_ariza_etkin", sinif: "durum", azami_hz: 2, varsayilan_hz: 2, kuyruk_siniri: null, zaman_anlami: "sim", anahtar: [], zorunlu_abonelik: false, yer_gercegi: false },

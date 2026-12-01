@@ -56,6 +56,10 @@ function(ida_fw_st_kur)
 
   # HAL yapılandırması: şablondaki bütün modüller kapatılır, yalnız gerekenler açılır.
   set(_moduller CORTEX RCC GPIO PWR FLASH ICACHE RNG EXTI DMA)
+  if(IDA_DISPLAY)
+    # W5-kart-ekran: panel sürücüsü DSI/LTDC/DMA2D modüllerini kullanır (varsayılan KAPALI).
+    list(APPEND _moduller DSI LTDC DMA2D)
+  endif()
   file(READ "${_hal}/Inc/stm32u5xx_hal_conf_template.h" _conf)
   string(REGEX REPLACE "#define (HAL_[A-Z0-9]+_MODULE_ENABLED)" "/* #define \\1 */" _conf "${_conf}")
   string(REPLACE "/* #define HAL_MODULE_ENABLED */" "#define HAL_MODULE_ENABLED" _conf "${_conf}")
@@ -70,6 +74,9 @@ function(ida_fw_st_kur)
 
   set(_kaynaklar hal hal_cortex hal_rcc hal_rcc_ex hal_gpio hal_pwr hal_pwr_ex hal_flash
                  hal_flash_ex hal_icache hal_rng hal_rng_ex)
+  if(IDA_DISPLAY)
+    list(APPEND _kaynaklar hal_dsi hal_ltdc hal_ltdc_ex hal_dma2d)
+  endif()
   set(_c "")
   foreach(_s IN LISTS _kaynaklar)
     list(APPEND _c "${_hal}/Src/stm32u5xx_${_s}.c")

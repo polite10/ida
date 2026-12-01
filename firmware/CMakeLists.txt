@@ -12,6 +12,7 @@
 # IDA_OLCUM=1: SWD ile tetiklenen gözetim ve hata sınamaları).
 
 include(IdaDenetim)
+option(IDA_DISPLAY "Kart ekranı: MIPI DSI panel, LTDC, DMA2D (W5-kart-ekran)" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/third_party/st.cmake")
 
 option(IDA_OLCUM "Ölçüm derlemesi (fw-measure): IDA_OLCUM=1 tanımı" OFF)
@@ -48,6 +49,11 @@ target_compile_definitions(ida_fw_baslangic PRIVATE
   "$<TARGET_PROPERTY:ida_fw_hal,INTERFACE_COMPILE_DEFINITIONS>")
 
 # ---- Donanımdan bağımsız modüller --------------------------------------------------------
+if(IDA_DISPLAY)
+  set(_ida_saf_ekran app/sonar_resim.c)
+else()
+  set(_ida_saf_ekran "")
+endif()
 add_library(ida_fw_saf STATIC
   link/alim.c
   bsp/acilis_kaydi.c
@@ -57,9 +63,13 @@ add_library(ida_fw_saf STATIC
   app/saglik.c
   app/gonderim.c
   app/kapanis.c
-  app/kalici.c)
+  app/kalici.c
+  ${_ida_saf_ekran})
 ida_ayar_uygula(ida_fw_saf CEKIRDEK)
 target_compile_options(ida_fw_saf PRIVATE -fstack-usage -Wshadow)
+if(IDA_DISPLAY)
+  target_compile_options(ida_fw_saf PRIVATE -Wstack-usage=1024)
+endif()
 target_include_directories(ida_fw_saf PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/link" "${CMAKE_CURRENT_SOURCE_DIR}/bsp"
   "${CMAKE_CURRENT_SOURCE_DIR}/app")
@@ -67,6 +77,11 @@ target_link_libraries(ida_fw_saf PUBLIC ida_link_ust ida_link ida_core)
 target_compile_options(ida_fw_saf PRIVATE -Wimplicit-fallthrough)
 
 # ---- BSP, bağlantı sürücüsü, uygulama ----------------------------------------------------
+if(IDA_DISPLAY)
+  set(_ida_uygulama_ekran bsp/ekran.c)
+else()
+  set(_ida_uygulama_ekran "")
+endif()
 add_library(ida_fw_uygulama STATIC
   bsp/bsp.c
   bsp/zaman.c
@@ -74,10 +89,14 @@ add_library(ida_fw_uygulama STATIC
   bsp/flash.c
   link/seri.c
   app/cagirici.c
-  app/main.c)
+  app/main.c
+  ${_ida_uygulama_ekran})
 _ida_fw_ayar(ida_fw_uygulama)
 target_link_libraries(ida_fw_uygulama PRIVATE ida_fw_saf ida_core ida_link_ust ida_link ida_fw_hal)
 target_compile_definitions(ida_fw_uygulama PRIVATE "IDA_FW_GIT=${IDA_FW_GIT}u")
+if(IDA_DISPLAY)
+  target_compile_definitions(ida_fw_uygulama PRIVATE IDA_DISPLAY=1)
+endif()
 if(IDA_OLCUM)
   target_compile_definitions(ida_fw_uygulama PRIVATE IDA_OLCUM=1)
 endif()

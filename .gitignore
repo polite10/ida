@@ -48,3 +48,6 @@ kare_*.rgb
 kare_*.rgba
 # Ölçüm prototiplerinin derleme dizinleri ve ham verisi (ham veri $IDA_CACHE altında tutulur)
 tools/denetim/test/derleme/
+# Kılavuz üretim ara çıktıları (docs/kilavuz/derle.py her baskıda yeniden yazar)
+docs/kilavuz/kilavuz.html
+docs/kilavuz/ozet.html

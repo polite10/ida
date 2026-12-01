@@ -44,6 +44,10 @@
 #include "olcum.h"
 #include "saglik.h"
 #include "seri.h"
+#if defined(IDA_DISPLAY)
+#include "ekran.h"
+#include "sonar_resim.h"
+#endif
 
 #ifndef IDA_FW_GIT
 #define IDA_FW_GIT 0u
@@ -122,6 +126,38 @@ static uint32_t rx_bekleme_en_uzun, besleme_ret_son;
 static uint32_t stamp_coarse;
 static uint32_t kal_acilis_cevrim, kal_kayit_sure_us, kal_kayit_en_kotu_tur;
 static uint64_t kal_kayit_bas_us;
+
+#if defined(IDA_DISPLAY)
+/* Ekran (W5-kart-ekran; 01 §2.12): çizim B dilimindedir ve küçük parçalara bölünür.
+   Dilim zamanla sınırlanır: çizim modülü EKRAN_ALT_BUTCE iş birimlik kısa alt çağrılarla
+   ilerletilir. İlki dahil HER alt çağrıdan ÖNCE geçen süre denetlenir; periyodun ekran süresi
+   EKRAN_DILIM_CEVRIM'e ulaştıysa yeni alt çağrı başlatılmaz. Kalan pay (EKRAN_BUTCE_CEVRIM −
+   EKRAN_DILIM_CEVRIM = 75 µs) son alt çağrının süresi ve araya giren kesmeler içindir. Alt
+   çağrı verilen bütçeyi aşamaz: EKRAN_ALT_BUTCE, modülün bölünemeyen en büyük adımından
+   (IDA_EKRAN_ASGARI_BUTCE) küçük değildir, bu yüzden kalan bütçeye sığmayan adım o alt çağrıda
+   başlatılmaz. Alt çağrı sayısı ayrıca EKRAN_ALT_AZAMI ile yapısal olarak sınırlıdır.
+   Periyodun ekran süresi = çekirdek çağrısı dönüşündeki satır kopyası (ekran_kopya_cevrim;
+   in->ping360 yalnız put_out'a kadar geçerli olduğu için kopya çağrı yolunda kalmak zorunda)
+   + B dilimi. İkisinin toplamı DWT ile ölçülür, sınıra birlikte sayılır ve 200 µs üstü
+   sayılır. Ekran hiçbir modüle çıktı vermez. */
+#define EKRAN_ALT_BUTCE 32u
+#define EKRAN_ALT_AZAMI 64u
+#define EKRAN_DILIM_CEVRIM (125u * (IDA_BSP_SYSCLK_HZ / 1000000u))
+#define EKRAN_BUTCE_CEVRIM (200u * (IDA_BSP_SYSCLK_HZ / 1000000u))
+_Static_assert(EKRAN_ALT_BUTCE >= IDA_EKRAN_ASGARI_BUTCE,
+               "alt cagri butcesi bolunemeyen en buyuk adimdan kucuk olamaz");
+/* Ping1D örneği bu süreden eskiyse dip mesafesi gösterilmez (oturum kapanınca "DIP --"). */
+#define EKRAN_PING1D_GECERLI_US 2000000u
+static ida_ekran_resim_t ekran_resim;
+static uint32_t ekran_baslatma;
+static uint32_t ekran_cizim_sayisi, ekran_cizim_en_kotu, ekran_butce_asimi;
+static uint32_t ekran_kopya_cevrim; /* son dilimden beri çekirdek dönüşünde harcanan ekran süresi */
+static uint32_t ekran_satir_sayaci, ekran_satir_onceki, ekran_satir_hz;
+static bool ekran_ping1d_var;
+static uint16_t ekran_ping1d_cm;
+static uint64_t ekran_ping1d_us;
+static ida_ekran_durum_t ekran_durum;
+#endif
 
 /* ---- platform işlevleri (ida_link_platform_t) ------------------------------------------- */
 
@@ -496,6 +532,26 @@ static void olcum_guncelle(uint64_t simdi)
     o[IDA_OL_nvic_yeniden] = nvic_yeniden;
     o[IDA_OL_rx_yeniden] = s.rx_yeniden;
     o[IDA_OL_rx_durdu] = s.rx_durdu;
+#if defined(IDA_DISPLAY)
+    o[IDA_OL_ekran_baslatma] = ekran_baslatma;
+    o[IDA_OL_ekran_satir_alinan] = ekran_satir_sayaci;
+    o[IDA_OL_ekran_satir_atlanan] = ida_ekran_resim_atlanan(&ekran_resim);
+    o[IDA_OL_ekran_satir_hz] = ekran_satir_hz;
+    o[IDA_OL_ekran_cizim_sayisi] = ekran_cizim_sayisi;
+    o[IDA_OL_ekran_cizim_en_kotu_cevrim] = ekran_cizim_en_kotu;
+    o[IDA_OL_ekran_butce_asimi] = ekran_butce_asimi;
+    {
+        uint16_t kerteriz = 0u;
+        uint32_t menzil = 0u;
+        if (ekran_baslatma == 0u && ida_ekran_resim_temas(&ekran_resim, &kerteriz, &menzil)) {
+            o[IDA_OL_ekran_temas_kerteriz] = kerteriz;
+            o[IDA_OL_ekran_temas_menzil_mm] = menzil;
+        } else {
+            o[IDA_OL_ekran_temas_kerteriz] = UINT32_MAX;
+            o[IDA_OL_ekran_temas_menzil_mm] = 0u;
+        }
+    }
+#endif
     ida_bsp_bariyer();
     olcum_sira++;
     o[IDA_OL_yayin_sira] = olcum_sira;
@@ -703,7 +759,40 @@ static ida_rc_t cekirdek_cagir(void *ctx, ida_link_cagri_t tur, ida_in_t *in, id
     in->plat.param_fail = kal.fail;
     in->plat.param_gen = kal.store_gen;
     in->plat.tx_stalled = gon.tx_stalled;
+#if defined(IDA_DISPLAY)
+    const ida_rc_t rc = ida_cagirici_cagir(tur == IDA_LINK_CAGRI_STEP, in, out, ida_bsp_zaman_us());
+    /* in->ping360 yalnız put_out'a kadar geçerlidir (ust.h; A4-K99): çekirdek çağrısı döndükten
+       hemen sonra ekranın küçük hazırlık halkasına kopyalanır. Halka doluysa en eski satır
+       düşer ve sayılır; bekleme yoktur. Ekran modülü girdiyi yalnız const okur. Bu blok çağrı
+       yolundadır (put_out'tan önce); sabit sınırlıdır (en çok 1 200 baytlık blok kopyası) ve
+       süresi ölçülüp bir sonraki ekran diliminin süre hesabına eklenir. */
+    if (ekran_baslatma == 0u) {
+        const uint32_t k0 = ida_bsp_cevrim();
+        if (in->ping360 != NULL) {
+            (void)ida_ekran_resim_satir_ekle(&ekran_resim, in->ping360, ida_bsp_zaman_us());
+            ekran_satir_sayaci++;
+        }
+        for (uint32_t i = 0u; i < in->n_samples; i++) {
+            if (in->samples[i].hdr.type == IDA_SENS_PING1D) {
+                const float d = in->samples[i].u.ping1d.distance;
+                if ((in->samples[i].hdr.flags & IDA_HF_VALID) != 0u && d > 0.0f &&
+                    d < 655.0f) {
+                    ekran_ping1d_cm = (uint16_t)(d * 100.0f + 0.5f);
+                    ekran_ping1d_var = true;
+                    ekran_ping1d_us = ida_bsp_zaman_us();
+                } else {
+                    ekran_ping1d_var = false;
+                }
+            }
+        }
+        const uint32_t kd = ida_bsp_cevrim() - k0;
+        ekran_kopya_cevrim =
+            kd > UINT32_MAX - ekran_kopya_cevrim ? UINT32_MAX : ekran_kopya_cevrim + kd;
+    }
+    return rc;
+#else
     return ida_cagirici_cagir(tur == IDA_LINK_CAGRI_STEP, in, out, ida_bsp_zaman_us());
+#endif
 }
 
 /* Güvenli kapanış kararı (app/kapanis.c; A1-K22, K110, K13): çağrı penceresi dışında. */
@@ -814,12 +903,80 @@ static void cagri(void)
 #endif
 }
 
+#if defined(IDA_DISPLAY)
+/* Periyodun ekran süresi (çevrim): çekirdek dönüşündeki kopya (`on`) + dilimin başından
+   (`c0`) beri geçen süre; doygun toplanır. */
+static uint32_t ekran_gecen(uint32_t on, uint32_t c0)
+{
+    const uint32_t d = ida_bsp_cevrim() - c0;
+    return d > UINT32_MAX - on ? UINT32_MAX : on + d;
+}
+
+/* B diliminin ekran parçası: durum alanları (yalnız okuma) ve bütçeli çizim. Ekran hiçbir
+   modüle çıktı vermez; buradaki tek yan etki çerçeve tamponudur. */
+static void ekran_ciz(void)
+{
+    if (ekran_baslatma != 0u) {
+        return;
+    }
+    const uint32_t c0 = ida_bsp_cevrim();
+    /* Son dilimden beri çekirdek dönüşünde harcanan ekran süresi bu dilimin hesabına girer. */
+    const uint32_t on = ekran_kopya_cevrim;
+    ekran_kopya_cevrim = 0u;
+    const uint64_t simdi = ida_bsp_zaman_us();
+    const ida_link_ust_durum_t d = ida_link_ust_durum(&ust);
+    ekran_durum.baglanti = d == IDA_LINK_UST_RUNNING ? 2u : (d == IDA_LINK_UST_IDLE ? 1u : 0u);
+    ekran_durum.satir_hz = ekran_satir_hz > 0xFFFFu ? 0xFFFFu : (uint16_t)ekran_satir_hz;
+    ekran_durum.atlanan = ust.say[IDA_LINK_SAY_PING360_INCOMPLETE];
+    /* Dip mesafesi yalnız oturum açıkken ve son geçerli Ping1D örneği tazeyken gösterilir. */
+    ekran_durum.ping1d_var = ekran_ping1d_var && d == IDA_LINK_UST_RUNNING &&
+                             simdi - ekran_ping1d_us <= EKRAN_PING1D_GECERLI_US;
+    ekran_durum.ping1d_cm = ekran_ping1d_cm;
+    ida_ekran_resim_durum(&ekran_resim, &ekran_durum);
+
+    /* Zaman sınırlı dilim: bekleyen iş varken kısa alt çağrılar. Süre, ilki dahil her alt
+       çağrıdan ÖNCE denetlenir: sınıra ulaşıldıysa alt çağrı başlatılmaz (çekirdek dönüşündeki
+       kopya süresi dahil). Alt çağrı EKRAN_ALT_BUTCE birimi aşamaz. */
+    for (uint32_t i = 0u; i < EKRAN_ALT_AZAMI; i++) {
+        if (ekran_gecen(on, c0) >= EKRAN_DILIM_CEVRIM) {
+            break;
+        }
+        if (ida_ekran_resim_adim(&ekran_resim, EKRAN_ALT_BUTCE, simdi) == 0u) {
+            break;
+        }
+    }
+    const uint32_t c = ekran_gecen(on, c0);
+    ekran_cizim_sayisi++;
+    if (c > ekran_cizim_en_kotu) {
+        ekran_cizim_en_kotu = c;
+    }
+    if (c > EKRAN_BUTCE_CEVRIM) {
+        ekran_butce_asimi++;
+    }
+}
+#endif
+
 int main(void)
 {
     ida_bsp_erken_baslat();
     saat_adim = ida_bsp_saat_kur();
     ida_bsp_cevre_baslat();
     const bool saat_tamam = saat_adim == 0u;
+#if defined(IDA_DISPLAY)
+    /* Panel başlangıcı ana döngüden önce, bir kerelik: bütün beklemeler DWT tabanlıdır ve
+       toplamı 800 ms'yi geçmez (11 + 150 + 120 + 120 ms + PLL/DSI kilitlenmeleri). SysTick bu
+       sırada hâlâ koşar (ida_bsp_calisma_kipi sonra durdurur). Başarısızlıkta kart ekransız,
+       bugünkü davranışıyla çalışır; kod ölçüm bloğunda (ekran_baslatma) tutulur. Saat
+       kurulamadıysa panel denenmez. */
+    if (saat_tamam) {
+        ekran_baslatma = ida_ekran_baslat();
+        if (ekran_baslatma == 0u) {
+            ida_ekran_resim_kur(&ekran_resim, ida_ekran_tampon());
+        }
+    } else {
+        ekran_baslatma = UINT32_MAX;
+    }
+#endif
 
     ida_ist_sifirla(&blok_ist);
     ida_ist_sifirla(&periyot_ist);
@@ -992,6 +1149,10 @@ int main(void)
             ida_gon_periyot(&gon, simdi);
             /* ---- B: periyot başına bir arka plan dilimi ---- */
             ida_cagirici_arka_plan(ida_bsp_zaman_us());
+#if defined(IDA_DISPLAY)
+            /* ---- B: ekran dilimi (hedef ≤ 200 µs; DWT ile ölçülür) ---- */
+            ekran_ciz();
+#endif
         }
 
         /* ---- B: 1 Hz işleri ---- */
@@ -1002,6 +1163,13 @@ int main(void)
                 sonraki_olcum = simdi + OLCUM_ARALIK_US;
             }
             capraz_denetim();
+#if defined(IDA_DISPLAY)
+            {
+                const uint32_t s = ekran_satir_sayaci;
+                ekran_satir_hz = s - ekran_satir_onceki;
+                ekran_satir_onceki = s;
+            }
+#endif
             olcum_guncelle(simdi);
             if (led.yesil && kapanis.neden == IDA_KAPANIS_YOK) {
                 ida_bsp_led_yesil_cevir();

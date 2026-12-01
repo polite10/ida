@@ -41,7 +41,7 @@ test('erişim koruması: jeton, Host, Origin, OPTIONS, CORS (A3-K06…K10)', asy
   assert.equal(iyi.status, 200);
   assert.equal(iyi.headers.get('access-control-allow-origin'), null);
   const y = (await iyi.json()) as { a3_surumu: string; katalog_ozeti: string };
-  assert.equal(y.a3_surumu, '1.0');
+  assert.equal(y.a3_surumu, '1.1'); // A3 1.0.4 (W5-K73): tel sürümü 1.1
   assert.match(y.katalog_ozeti, /^sha256:[0-9a-f]{64}$/);
   assert.equal((await fetch(u, { headers: { Authorization: 'Bearer ' + JETON, Origin: 'http://kotu.example' } })).status, 403);
   assert.equal((await fetch(u, { method: 'OPTIONS', headers: { Authorization: 'Bearer ' + JETON } })).status, 405);
@@ -79,7 +79,7 @@ test('bağlantı, abonelik ve bütün kanalların çözülmesi; kopma ve kendili
   b.olaylar((o) => olaylar.push(o));
   b.baslat();
   await kosul(() => b.bilgi.durum === 'bagli', 3000, 'bagli');
-  assert.equal(b.bilgi.merhaba?.a3_surumu, '1.0');
+  assert.equal(b.bilgi.merhaba?.a3_surumu, '1.1'); // A3 1.0.4 (W5-K73): tel sürümü 1.1
   assert.deepEqual(b.bilgi.uyarilar, [], 'katalog özeti istemcinin derlendiği katalogla aynı olmalı');
   await bekle(2500);
   // abonelik yanıtları: hz 50 isteyen durum kanalında etkin hız min(50, azami, tavan)

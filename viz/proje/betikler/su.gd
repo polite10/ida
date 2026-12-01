@@ -3,10 +3,12 @@ extends Node3D
 ##
 ## Tam: kameranın çevresinde yoğun, dışa doğru seyrekleşen ızgara (yakın halkada 0,12 m;
 ## 07 §2.7: Δx ≤ λ_min/16, en kısa dalga 1,6 m), dalga geometrisi gölgelendiricide.
-## Sade: tek düz düzlem (A2 §6), ekran/derinlik dokusu okumayan hafif gölgelendirici.
+## Sade: tek düz düzlem (A2 §6), üstten bakışta tek derinlik örneği, alttan bakışta Godot sisi.
+## Gök, güneş, zaman ve gürültü dokuları `gorsel_ortak.gd` üzerinden gelir (W5-viz-deniz).
 ## Ağ, ince aralığın katlarıyla kamerayı izler; böylece yakın köşeler dünyada aynı noktalara
 ## düşer (yüzey "yüzmez").
 
+const Ortak := preload("res://betikler/gorsel_ortak.gd")
 const INCE := 0.12          # yakın ağ aralığı (m)
 const INCE_YARICAP := 80    # ince halkanın adım sayısı (≈ 9,6 m)
 const ADIM_SAYISI := 180    # merkezden kenara adım
@@ -17,7 +19,13 @@ var alt: MeshInstance3D
 var ust_malzeme: ShaderMaterial
 var alt_malzeme: ShaderMaterial
 var kademe := 0
-var _baslangic_ms := 0
+## Sade kademede düz yüzeyin yüksekliği (m). A2 §6 sade kademede düz su ister ve dalga kümesi yine gelir; sim
+## aracı dalgayla kaldırıp indirdiği için D = 0'da sabit duran düzlemde gövde suyun içinden geçer. Düzlem düz
+## kalır, yüksekliği aracın bulunduğu noktadaki sim dalga yüksekliğine eşitlenir (ana.gd; W5-viz-son).
+var duzlem_y := 0.0
+var _deniz_agi: Mesh
+var _havuz_agi: PlaneMesh
+var _havuz_taban_y := -INF
 
 
 func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
@@ -25,6 +33,7 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 		return
 	kademe = yeni_kademe
 	for c in get_children():
+		remove_child(c)
 		c.queue_free()
 	ust = MeshInstance3D.new()
 	ust.name = "Üst"
@@ -32,21 +41,29 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 	alt.name = "Alt"
 	ust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	alt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_havuz_agi = null
+	_havuz_taban_y = -INF
+	transform = Transform3D.IDENTITY
 	var ag: Mesh
 	if kademe == 2:
 		ag = _izgara()
 		ust_malzeme = ShaderMaterial.new()
 		ust_malzeme.shader = load("res://golgelendiriciler/su_ust_tam.gdshader")
-		ust_malzeme.set_shader_parameter("ayrinti_1", _ayrinti_dokusu(7, 0.9))
-		ust_malzeme.set_shader_parameter("ayrinti_2", _ayrinti_dokusu(13, 0.6))
 	else:
+		# Sade: tek düz düzlem (A2 §6). Kenarı ufuk pusunun içinde kalır.
 		var p := PlaneMesh.new()
-		p.size = Vector2(8000.0, 8000.0)
+		p.size = Vector2(12000.0, 12000.0)
 		ag = p
 		ust_malzeme = ShaderMaterial.new()
 		ust_malzeme.shader = load("res://golgelendiriciler/su_ust_sade.gdshader")
 	alt_malzeme = ShaderMaterial.new()
 	alt_malzeme.shader = load("res://golgelendiriciler/su_alt.gdshader")
+	alt_malzeme.set_shader_parameter("tam_ayrinti", kademe == 2)
+	# Ortak dokular ve değerler (gök, güneş, zaman) bu kayıtla gelir; yeni kademede yeniden kurulur.
+	Ortak.ayikla()
+	Ortak.kaydet(ust_malzeme)
+	Ortak.kaydet(alt_malzeme)
+	_deniz_agi = ag
 	ust.mesh = ag
 	alt.mesh = ag
 	ust.material_override = ust_malzeme
@@ -60,10 +77,9 @@ func kur(a2: IdaA2Istemci, yeni_kademe: int) -> void:
 	a2.su_malzemesi_ekle(alt_malzeme)
 	if kademe == 2:
 		a2.su_malzemesi_ekle(ust_malzeme)
-	_baslangic_ms = Time.get_ticks_msec()
 
 
-func optik(o: Dictionary, isik_olcegi: float, gok_ufuk: Color, gok_tepe: Color, gunes_g: Vector3) -> void:
+func optik(o: Dictionary, isik_olcegi: float) -> void:
 	if ust_malzeme == null:
 		return
 	var bd := _v3(o.get("beta_d", [0.4, 0.08, 0.07]))
@@ -77,26 +93,71 @@ func optik(o: Dictionary, isik_olcegi: float, gok_ufuk: Color, gok_tepe: Color, 
 	else:
 		ust_malzeme.set_shader_parameter("su_rengi", bs * isik_olcegi)
 		ust_malzeme.set_shader_parameter("sonum", (bd.x + bd.y + bd.z) / 3.0)
-	var gu := gok_ufuk.srgb_to_linear()
-	var gt := gok_tepe.srgb_to_linear()
-	alt_malzeme.set_shader_parameter("gok_ufuk", Vector3(gu.r, gu.g, gu.b))
-	alt_malzeme.set_shader_parameter("gok_tepe", Vector3(gt.r, gt.g, gt.b))
-	alt_malzeme.set_shader_parameter("gunes_yonu", gunes_g)
-	alt_malzeme.set_shader_parameter("yansima_rengi", bs * isik_olcegi * 0.5)
-	alt_malzeme.set_shader_parameter("parlaklik", isik_olcegi)
+		ust_malzeme.set_shader_parameter("sacilim", (bb.x + bb.y + bb.z) / 3.0)
+	alt_malzeme.set_shader_parameter("yansima_rengi", bs * isik_olcegi * 0.55)
 
 
-func kamerayi_izle(kamera: Vector3, su_altinda: bool) -> void:
+## Havuz düzlemini A7 örneğinin tabanından türet; uzunluk, genişlik ve yönelim modele aittir.
+func havuzu_ayarla(taban: MeshInstance3D) -> void:
 	if ust == null:
 		return
-	var adim := INCE if kademe == 2 else 50.0
-	var p := Vector3(snappedf(kamera.x, adim), 0.0, snappedf(kamera.z, adim))
-	ust.position = p
-	alt.position = p
-	ust.visible = not su_altinda
-	alt.visible = su_altinda
+	if taban == null:
+		_havuz_agi = null
+		_havuz_taban_y = -INF
+		transform = Transform3D.IDENTITY
+		ust.mesh = _deniz_agi
+		alt.mesh = _deniz_agi
+		return
+	var kutu := taban.get_aabb()
+	var merkez := taban.to_global(kutu.get_center())
+	_havuz_taban_y = minf(taban.to_global(kutu.position).y, taban.to_global(kutu.end).y)
+	transform = Transform3D(taban.global_basis, Vector3(merkez.x, 0.0, merkez.z))
+	_havuz_agi = PlaneMesh.new()
+	_havuz_agi.size = Vector2(kutu.size.x, kutu.size.z)
 	if kademe == 2:
-		ust_malzeme.set_shader_parameter("zaman", float(Time.get_ticks_msec() - _baslangic_ms) * 0.001)
+		_havuz_agi.subdivide_width = ceili(kutu.size.x / INCE)
+		_havuz_agi.subdivide_depth = ceili(kutu.size.z / INCE)
+	ust.position = Vector3.ZERO
+	alt.position = Vector3.ZERO
+	ust.mesh = _havuz_agi
+	alt.mesh = _havuz_agi
+
+
+func su_alaninda(kamera: Vector3) -> bool:
+	if _havuz_agi == null:
+		return true
+	if kamera.y < _havuz_taban_y:
+		return false
+	var p := to_local(kamera)
+	return absf(p.x) <= _havuz_agi.size.x * 0.5 and absf(p.z) <= _havuz_agi.size.y * 0.5
+
+
+## ust_gorunur / alt_gorunur: yüzeyin üstten ve alttan görünüşü. Kamera su çizgisi bandındayken ikisi de açıktır
+## (her pikselde yalnız biri çizilir: yüzler ters yöne bakar).
+func kamerayi_izle(kamera: Vector3, ust_gorunur: bool, alt_gorunur: bool) -> void:
+	if ust == null:
+		return
+	var y := duzlem_y if kademe != 2 else 0.0
+	if _havuz_agi == null:
+		var adim := INCE if kademe == 2 else 50.0
+		ust.position = Vector3(snappedf(kamera.x, adim), y, snappedf(kamera.z, adim))
+	else:
+		ust.position = Vector3(0.0, y, 0.0)
+	alt.position = ust.position
+	ust.visible = ust_gorunur
+	alt.visible = alt_gorunur
+
+
+## Araç–su teması (kopuk.gd): yüzey gölgelendiricisine aracın yeri, yönü ve temas gücü.
+func temas(merkez: Vector3, ileri: Vector2, hiz_yonu: Vector2, yari: Vector2, guc: float, hale: float = 1.0) -> void:
+	if ust_malzeme == null:
+		return
+	ust_malzeme.set_shader_parameter("temas_gucu", guc)
+	if guc > 0.0:
+		ust_malzeme.set_shader_parameter("temas_merkezi", merkez)
+		ust_malzeme.set_shader_parameter("temas_ekseni", Vector4(ileri.x, ileri.y, hiz_yonu.x, hiz_yonu.y))
+		ust_malzeme.set_shader_parameter("temas_yari", yari)
+		ust_malzeme.set_shader_parameter("temas_hale", hale)
 
 
 static func _v3(a) -> Vector3:
@@ -166,20 +227,3 @@ func _izgara() -> ArrayMesh:
 	var ag := ArrayMesh.new()
 	ag.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, diziler)
 	return ag
-
-
-func _ayrinti_dokusu(tohum: int, frekans_olcegi: float) -> NoiseTexture2D:
-	var g := FastNoiseLite.new()
-	g.seed = tohum
-	g.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	g.frequency = 0.018 * frekans_olcegi
-	g.fractal_octaves = 4
-	var d := NoiseTexture2D.new()
-	d.width = 512
-	d.height = 512
-	d.seamless = true
-	d.as_normal_map = true
-	d.bump_strength = 6.0
-	d.generate_mipmaps = true
-	d.noise = g
-	return d

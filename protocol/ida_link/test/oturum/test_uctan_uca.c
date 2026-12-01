@@ -180,10 +180,82 @@ static void test_sil_ok(void)
     TEST_ASSERT_EQUAL_UINT(1u, n_cagri[IDA_LINK_CAGRI_OTURUM_SONU]);
 }
 
+/* AB-277 (A4 1.1): oturum sonu, çekirdekte bekleyen PARAM_SET değerlerini atar. Tel yolu gerçek çekirdekle:
+   oturum 1'de kabul edilen PARAM_SET (COMMIT gelmeden) oturum sonundan sonra yeni oturumdaki DISCARD'sız
+   doğrudan PARAM_COMMIT ile uygulanmaz (HIL'de çekirdek oturumlar arasında yaşar). */
+#define PID_GUD_SP_ASIM_MS 0x0305u   /* U32, A sınıfı, 500–60000, varsayılan 3000 */
+
+static void param_set_gonder(uint32_t cmd_id, uint16_t pid, uint32_t deger)
+{
+    mavlink_ida_cmd_param_set_t m;
+    memset(&m, 0, sizeof m);
+    m.cmd_id = cmd_id;
+    m.sess = DT.sess;
+    m.param_id = pid;
+    m.param_type = (uint8_t)IDA_PT_U32;
+    m.value_bits = deger;
+    m.source = 255u;
+    DT_GONDER(MAVLINK_MSG_ID_IDA_CMD_PARAM_SET, m);
+}
+
+/* Bir parti: IMU + (en çok iki) komut + TF. komut_gonder, komutları DT_GONDER ile yazar. */
+static void komutlu_parti(uint32_t seq, uint8_t n_komut, void (*komut_gonder)(void))
+{
+    const int64_t t = (int64_t)seq * 5 * DT_MS;
+    DT.saat = t;   /* SIL saati sim zamanından (A1-K121) */
+    dt_imu(seq, t);
+    komut_gonder();
+    dt_tf(seq, t, (uint8_t)(1u + n_komut), true);
+}
+
+static void oturum1_komutlari(void)
+{
+    param_set_gonder(101u, PID_GUD_SP_ASIM_MS, 7000u);
+}
+
+static void oturum2_komutlari(void)
+{
+    dt_cmd_simple(201u, (uint8_t)IDA_CMD_PARAM_COMMIT, 0u);
+}
+
+static void test_oturum_sonu_bekleyen_param_atilir(void)
+{
+    ida_core_t *c;
+    ida_param_value_t v;
+    dt_kur(IDA_LINK_UST_ROL_SIL);
+    DT.saat = 0;
+    c = cekirdek_kur();
+    DT.ayar.init_rc = (uint8_t)IDA_RC_PARAM_DEFAULTS;
+    TEST_ASSERT_EQUAL_INT(IDA_LINK_TAMAM, ida_link_ust_kur(&DT.l, &DT.ayar, &DT.plat));
+    memset(n_cagri, 0, sizeof n_cagri);
+    dt_el_sikis(0xC1u, 51u);
+    /* Oturum 1: SET kabul edilir, COMMIT hiç gelmez (yarım zincir). */
+    komutlu_parti(1u, 1u, oturum1_komutlari);
+    cagrilari_yap(c);
+    TEST_ASSERT_EQUAL_UINT(1u, n_cagri[IDA_LINK_CAGRI_STEP]);
+    TEST_ASSERT_NOT_NULL(dt_sonuc(101u));
+    TEST_ASSERT_EQUAL_UINT8(IDA_ACK_ACCEPTED, dt_sonuc(101u)->ack);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, ida_core_param_get(c, PID_GUD_SP_ASIM_MS, &v));
+    TEST_ASSERT_EQUAL_UINT32(3000u, v.v.u32);   /* bekliyor, uygulanmadı */
+    /* Oturum sonu (akış kapandı) ve yeni oturum. */
+    ida_link_ust_akis_kapandi(&DT.l);
+    cagrilari_yap(c);
+    TEST_ASSERT_EQUAL_UINT(1u, n_cagri[IDA_LINK_CAGRI_OTURUM_SONU]);
+    dt_el_sikis(0xC2u, 52u);
+    /* Oturum 2: DISCARD'sız doğrudan COMMIT; eski bekleyen uygulanmamalı. */
+    komutlu_parti(2u, 1u, oturum2_komutlari);
+    cagrilari_yap(c);
+    TEST_ASSERT_NOT_NULL(dt_sonuc(201u));
+    TEST_ASSERT_EQUAL_UINT8(IDA_ACK_ACCEPTED, dt_sonuc(201u)->ack);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, ida_core_param_get(c, PID_GUD_SP_ASIM_MS, &v));
+    TEST_ASSERT_EQUAL_UINT32(3000u, v.v.u32);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_oturum_boyunca_ok);
     RUN_TEST(test_sil_ok);
+    RUN_TEST(test_oturum_sonu_bekleyen_param_atilir);
     return UNITY_END();
 }

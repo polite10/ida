@@ -122,7 +122,8 @@ button {
   display: flex;
   align-items: stretch;
   gap: 0;
-  height: var(--ust-yukseklik);
+  /* Sekmeler sığmazsa ikinci satıra sarılır: üst çubuk uzar, hiçbir sekme kaydırmaya gizlenmez. */
+  min-height: var(--ust-yukseklik);
   background: linear-gradient(180deg, #0f151c, #0b1016);
   border-bottom: 1px solid var(--cizgi);
   min-width: 0;
@@ -159,14 +160,9 @@ button {
 .sekmeler {
   display: flex;
   align-items: stretch;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
   min-width: 0;
   flex: 1;
-}
-
-.sekmeler::-webkit-scrollbar {
-  display: none;
 }
 
 .sekme {
@@ -174,6 +170,7 @@ button {
   align-items: center;
   gap: 8px;
   padding: 0 16px;
+  min-height: var(--ust-yukseklik);
   color: var(--metin-2);
   text-decoration: none;
   font-weight: 500;
@@ -236,7 +233,8 @@ button {
 
 .serit {
   display: flex;
-  flex-wrap: nowrap;
+  /* Hücreler sığmazsa alt satıra geçer; sağ uçtaki hücre (çalıştırma kimliği) kırpılmaz. */
+  flex-wrap: wrap;
   overflow: hidden;
   align-items: stretch;
   background: var(--yuzey);
@@ -259,8 +257,10 @@ button {
   flex: 0 0 auto;
 }
 
+/* Çalıştırma kimliği hücresi: kalan genişliği alır; en az ~140 px'e sığmıyorsa alt satıra geçer, sığdığında
+   uzun değer üç nokta ile kısalır (tam değer hücrenin ipucundadır). */
 .serit-hucre.genis {
-  flex: 1 1 0;
+  flex: 1 1 140px;
 }
 
 .etiket {
@@ -768,6 +768,21 @@ button {
 .u-cursor-x,
 .u-cursor-y {
   border-color: var(--metin-3) !important;
+}
+
+/* Orta genişlik (≈ 1024 px): on sekme numarasız sığar (numaralar geniş pencerede kalır); şerit hücreleri
+   daha dar dolgu alır. */
+@media (max-width: 1200px) {
+  .sekme {
+    padding: 0 11px;
+    gap: 6px;
+  }
+  .sekme-no {
+    display: none;
+  }
+  .serit-hucre {
+    padding: 6px 10px;
+  }
 }
 
 /* Dar pencere */

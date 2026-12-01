@@ -31,6 +31,7 @@
 # adımları (Python, MSVC ortamı, önbellek yolları, vcpkg ikili önbelleğini geri yükleme, vcpkg
 # hazırlığı, sürümler) tek yerde durur.
 #   - `Windows x64` (asan=false): host-debug (+ MSVC /analyze), vcpkg ikili önbelleğini kaydet,
+#     host-release (yalnız derleme, test yok; yalnız bu iş akışında: kullanıcı yolu, aşağıya bak),
 #     fw-debug, fw-release, statik analiz ve kendi testi, rapor. Arm GNU, cppcheck ve clang-tidy
 #     yalnız bu kolda kurulur. host-debug testleri sırayla koşar (zamanlama ölçütleri burada).
 #   - `Windows x64 (ASan)` (asan=true): yalnız host-asan (yapılandırma, derleme, test). Testler
@@ -190,6 +191,21 @@ jobs:
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ steps.vcpkg_onbellek.outputs.cache-primary-key }}
+
+      # Kullanıcı yolu (2026-12-01): README "Windows'ta çalıştırma", tools/canli.ps1 ve tools/paket.ps1
+      # Windows'ta host-release kullanır; /W4 /WX altında yalnız Release'te çıkan bir MSVC uyarısı
+      # kullanıcının kendi makinesindeki derlemeyi durdurabilir. Yalnız derleme (test koşmaz); hedefler
+      # kullanıcının derlediği ida_sim ve ida_sil'dir. vcpkg paketleri host-debug ile aynıdır (aynı
+      # üçlü; CMAKE_BUILD_TYPE ikili önbellek anahtarına girmez: genel vcpkg bilgisi, ilk koşuda
+      # günlükten doğrulanacak), bu yüzden yukarıda geri yüklenen ya da host-debug'ın yazdığı önbellekten
+      # gelir; yeni önbellek anahtarı yoktur. Koşul: yalnız host-debug başarılıysa (düşerse bu adım
+      # atlanır, iş zaten düşmüştür); öteki adımların (cppcheck vb.) sonucuna bağlı değildir. Önbellek
+      # kaydından sonra durur: bu adımın düşmesi vcpkg önbelleğinin kaydedilmesini engellemez.
+      - name: "host-release (yalnız derleme; kullanıcı yolu: ida_sim, ida_sil)"
+        if: ${{ !cancelled() && !matrix.asan && steps.host_debug.outcome == 'success' }}
+        run: |
+          cmake --preset host-release -DIDA_BAGIMLILIK_ZORUNLU=ON
+          cmake --build --preset host-release --target ida_sim ida_sil
 
       - name: host-asan (ASan)
         if: ${{ !cancelled() && matrix.asan && steps.vcpkg.outcome == 'success' && steps.npm.outcome == 'success' }}

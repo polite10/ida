@@ -13,13 +13,13 @@
 
 import type { A3Baglanti } from './baglanti';
 import { hataIletisi } from './hata';
-import { A3Hatasi, type CalistirmaKomutu } from './http';
+import { A3Hatasi, GONDERILEMEDI, type CalistirmaKomutu } from './http';
 import type { YanitKomut, YanitSenaryoYukle } from './iletiler';
 import type { OlayKaydi } from './olay';
 
 export type KomutAsamasi = 'gonderiliyor' | 'kuyrukta' | 'uygulandi' | 'reddedildi' | 'bilinmiyor';
 
-export type KomutAdi = CalistirmaKomutu | 'senaryo_yukle' | 'emniyet_degistir' | 'yer_istasyonu_komut';
+export type KomutAdi = CalistirmaKomutu | 'senaryo_yukle' | 'emniyet_degistir' | 'yer_istasyonu_komut' | 'ariza_ekle' | 'ariza_kaldir';
 
 export interface KomutKaydi {
   /** Bu istemci içinde artan yerel numara. */
@@ -68,6 +68,8 @@ export const KOMUT_ETIKETLERI: Readonly<Record<KomutAdi, string>> = {
   senaryo_yukle: 'Senaryo yükle',
   emniyet_degistir: 'Emniyet girdisi',
   yer_istasyonu_komut: 'Yer istasyonu komutu',
+  ariza_ekle: 'Arıza ekle',
+  ariza_kaldir: 'Arıza kaldır',
 };
 
 const SONUC_ARABELLEGI = 256;
@@ -85,6 +87,11 @@ export class KomutYoneticisi {
   /** `komut_sonucu` olaylarının komut numarasına göre arabelleği (olay 202'den önce gelebilir). */
   private readonly sonucArabellegi = new Map<number, Record<string, unknown>>();
   private readonly dinleyiciler = new Set<(k: readonly KomutKaydi[], son: KomutKaydi | null) => void>();
+  /**
+   * Sonucu WebSocket kopukken de HTTP sorgusuyla (`GET /komutlar/{komut_no}`; A3-K60) izlenen kayıtlar:
+   * kısıtlayan emniyet istekleri (`kopuktaIzle`). Bağlantı kopması bu kayıtların sorgusunu durdurmaz.
+   */
+  private readonly kopuktaIzlenen = new WeakSet<KomutKaydi>();
   private yerelNo = 0;
   private baglantiVardi = false;
   private kapali = false;
@@ -135,7 +142,8 @@ export class KomutYoneticisi {
     return { run_id: c.yuk.run_id === '' ? null : c.yuk.run_id, durum_rev: Number(c.yuk.durum_rev) };
   }
 
-  private yeni(komut: KomutAdi): KomutKaydi {
+  /** `ozet` ilk bildirimden ÖNCE kayda yazılır: şeritler kaydı özetine göre süzer. */
+  private yeni(komut: KomutAdi, ozet = ''): KomutKaydi {
     const k: KomutKaydi = {
       yerel: ++this.yerelNo,
       komut,
@@ -148,7 +156,7 @@ export class KomutYoneticisi {
       gonderildi: Date.now(),
       sonuc_zamani: null,
       gonderildi_mi: true,
-      ozet: '',
+      ozet,
     };
     this.kayitlar_.unshift(k);
     while (this.kayitlar_.length > this.ayar.enCokKayit) {
@@ -174,8 +182,8 @@ export class KomutYoneticisi {
     return this.kayitlar_.some((k) => k.komut === komut && k.asama === 'gonderiliyor');
   }
 
-  private engel(komut: KomutAdi, kod: string, ileti: string): KomutKaydi {
-    const k = this.yeni(komut);
+  private engel(komut: KomutAdi, kod: string, ileti: string, ozet = ''): KomutKaydi {
+    const k = this.yeni(komut, ozet);
     k.asama = 'reddedildi';
     k.hata_kodu = kod;
     k.ileti = ileti;
@@ -222,19 +230,23 @@ export class KomutYoneticisi {
    *  - `istekSureMs` içinde HTTP yanıtı gelmezse kayıt "bilinmiyor"a düşer (komut gitmiş olabilir).
    *  - Gönderim başladıktan sonra ağ hatası "bilinmiyor"dur; uygulanmış olabilir.
    *  - `cifteEngel`: açıksa yanıt beklenirken aynı komut ikinci kez gönderilmez.
+   *  - `kopuktaIzle`: açıksa WebSocket kopukken (ya da beklerken koparsa) kayıt "bilinmiyor"a
+   *    düşürülmez; nihai sonuç süre sınırına kadar `GET /komutlar/{komut_no}` ile sorulur (A3-K60).
+   *    Yalnız kısıtlayan emniyet istekleri için (Sol akşam incelemesi 2026-12-01, bulgu 2): canlı olay
+   *    gelemese de sonuç HTTP'den doğrulanır; doğrulanamazsa kayıt "bilinmiyor" kalır, "uygulandı" yazılmaz.
    * Hiçbir koşulda isteği kendiliğinden yinelemez.
    */
   async gonderGenel(
     komut: KomutAdi,
     gonder: () => Promise<{ komut_no: number }>,
-    secenek: { istekSureMs?: number; cifteEngel?: boolean; ozet?: string } = {},
+    secenek: { istekSureMs?: number; cifteEngel?: boolean; ozet?: string; kopuktaIzle?: boolean } = {},
   ): Promise<KomutKaydi> {
     if (this.kapali) throw new Error('komut yöneticisi kapatıldı');
     if (secenek.cifteEngel === true && this.gonderilirken(komut)) {
-      return this.engel(komut, 'gonderiliyor', 'Aynı komut zaten gönderiliyor; yanıt bekleniyor.');
+      return this.engel(komut, 'gonderiliyor', 'Aynı komut zaten gönderiliyor; yanıt bekleniyor.', secenek.ozet ?? '');
     }
-    const k = this.yeni(komut);
-    k.ozet = secenek.ozet ?? '';
+    const k = this.yeni(komut, secenek.ozet ?? '');
+    if (secenek.kopuktaIzle === true) this.kopuktaIzlenen.add(k);
     const sureMs = secenek.istekSureMs ?? 10_000;
     let zamanlayici: ReturnType<typeof setTimeout> | undefined;
     const sureAsimi = new Promise<'zaman_asimi'>((coz) => {
@@ -253,6 +265,11 @@ export class KomutYoneticisi {
     clearTimeout(zamanlayici);
     if (yanit === 'zaman_asimi') {
       this.bitir(k, 'bilinmiyor', 'zaman_asimi', hataIletisi('zaman_asimi'), null);
+      // İlk isteğin geç yanıtı izlenmeye devam eder; istek YENİDEN GÖNDERİLMEZ (W5-K52).
+      void istek.then(
+        (y) => this.gecYanit(k, y.komut_no),
+        (h: unknown) => this.gecHata(k, h),
+      );
       return k;
     }
     k.komut_no = yanit.komut_no;
@@ -263,17 +280,43 @@ export class KomutYoneticisi {
     return this.sonucuBekle(k, this.ayar.sureMs);
   }
 
+  /**
+   * Süre aşımından sonra gelen 202: komut numarası aynı kayda bağlanır; sonuç arabellekten ya da
+   * salt okuma sorgusundan tamamlanır, sonradan gelen `komut_sonucu` olayı da kaydı bulur.
+   */
+  private gecYanit(k: KomutKaydi, komutNo: number): void {
+    if (this.kapali || k.asama !== 'bilinmiyor' || !this.kayitlar_.includes(k)) return;
+    k.komut_no = komutNo;
+    this.komutNoyaGore.set(komutNo, k);
+    const ara = this.sonucArabellegi.get(komutNo);
+    if (ara !== undefined && this.arabellektenUygula(k, ara)) return;
+    k.ileti = 'geç yanıt: sunucu kabul etti; uygulandığı henüz bildirilmedi';
+    this.bildir(k);
+    void this.baglanti.http.komutDurumu(komutNo).then(
+      (y) => {
+        if (!this.kapali && k.asama === 'bilinmiyor') this.sorguUygula(k, y);
+      },
+      () => undefined,
+    );
+  }
+
+  /** Süre aşımından sonra gelen KESİN ret kaydı düzeltir; ağ hatasında sonuç bilinmez kalır. */
+  private gecHata(k: KomutKaydi, h: unknown): void {
+    if (this.kapali || k.asama !== 'bilinmiyor' || !this.kayitlar_.includes(k)) return;
+    if (h instanceof A3Hatasi && h.kod !== 'ag_hatasi' && h.kod !== 'yanit_cozulemedi') this.gonderimHatasi(k, h);
+  }
+
   /** Hiç istek göndermeden "uygulanmadı" kaydı bırakır (yerel engel; ekranda UYGULANMADI). */
   engelle(komut: KomutAdi, kod: string, ileti: string, ozet = ''): KomutKaydi {
-    const k = this.engel(komut, kod, ileti);
-    k.ozet = ozet;
-    this.bildir(k);
-    return k;
+    return this.engel(komut, kod, ileti, ozet);
   }
 
   /**
    * Senaryo yükleme (A3-K77): senkron uç; 200 yanıtı yüklemenin sonucudur. Doğrulamadan
    * geçmezse 422 `senaryo_gecersiz` ve A5 raporu `A3Hatasi.ayrinti.rapor`'dadır.
+   * 202 `kuyrukta` (A3 1.0.3 notu): sunucu sonucu henüz bilmiyor; nihai sonuç asenkron
+   * komutlardaki gibi `komut_sonucu` ya da `GET /komutlar` ile beklenir. Bu yolda `yanit`
+   * null'dır; sonucu `kayit.asama` söyler.
    */
   async senaryoYukle(girdi: { ad: string } | { icerik: string }): Promise<{ kayit: KomutKaydi; yanit: YanitSenaryoYukle | null; hata: A3Hatasi | null }> {
     if (this.kapali) throw new Error('komut yöneticisi kapatıldı');
@@ -289,6 +332,13 @@ export class KomutYoneticisi {
       const y = await this.baglanti.http.senaryoYukle(girdi, beklenen);
       k.komut_no = y.komut_no;
       this.komutNoyaGore.set(y.komut_no, k);
+      if (y.sonuc === 'kuyrukta') {
+        k.asama = 'kuyrukta';
+        k.ileti = 'sunucu yüklemeyi kuyrukta tutuyor; uygulandığı henüz bildirilmedi';
+        this.bildir(k);
+        await this.sonucuBekle(k, this.ayar.sureMs);
+        return { kayit: k, yanit: null, hata: null };
+      }
       this.bitir(k, 'uygulandi', null, `senaryo yüklendi (${y.senaryo_ozeti.slice(0, 15)}…)`, null);
       return { kayit: k, yanit: y, hata: null };
     } catch (h) {
@@ -298,6 +348,14 @@ export class KomutYoneticisi {
   }
 
   private gonderimHatasi(k: KomutKaydi, h: unknown): void {
+    if (h instanceof A3Hatasi && h.kod === GONDERILEMEDI) {
+      // Asıl istek HİÇ gönderilemedi (istemci kimliği alınamadı; `A3Http.kisitlayanKomut`): bu kesin
+      // bilgidir, "sonuç bilinmiyor" değildir. Kayıt "gönderilmedi" diye kapanır; ekranda
+      // "GÖNDERİLEMEDİ" yazılır (emniyet-istek.ts `sonucMetni`).
+      k.gonderildi_mi = false;
+      this.bitir(k, 'reddedildi', GONDERILEMEDI, h.message, null);
+      return;
+    }
     if (h instanceof A3Hatasi && h.kod !== 'ag_hatasi' && h.kod !== 'yanit_cozulemedi') {
       k.komut_no = h.komut_no;
       if (h.komut_no !== null) this.komutNoyaGore.set(h.komut_no, k);
@@ -366,8 +424,10 @@ export class KomutYoneticisi {
           },
         );
       };
-      // Olay kaçarsa sorgula; olay gelirse `olay()` bekleyeni çözer.
-      b.zamanlayicilar.push(setTimeout(yokla, Math.min(this.ayar.olayBeklemeMs, sureMs)));
+      // Olay kaçarsa sorgula; olay gelirse `olay()` bekleyeni çözer. WebSocket kopukken canlı olay
+      // gelemez: olay beklenmez, sonuç hemen HTTP'den sorulur.
+      const olayBekleme = this.baglanti.bilgi.durum === 'bagli' ? this.ayar.olayBeklemeMs : 0;
+      b.zamanlayicilar.push(setTimeout(yokla, Math.min(olayBekleme, sureMs)));
       // Süre dolunca (sorgu yanıt vermese de) bilinmiyor.
       b.zamanlayicilar.push(
         setTimeout(() => {
@@ -393,7 +453,9 @@ export class KomutYoneticisi {
   }
 
   private olay(o: OlayKaydi): void {
-    if (o.tur !== 'komut_sonucu' || o.ayrinti === null) return;
+    // Kayıttan yayınlanan olaylar (izleme; A3-K112) başka bir sim sürecinin komut numaralarını taşır:
+    // bu sürecin komutlarıyla eşlenmez ve arabelleğe girmez (yoksa yeni komut eski sonucu devralırdı).
+    if (o.kaynak_kayit || o.tur !== 'komut_sonucu' || o.ayrinti === null) return;
     const no = o.ayrinti.komut_no;
     if (typeof no !== 'number') return;
     this.sonucArabellegi.set(no, o.ayrinti);
@@ -407,8 +469,12 @@ export class KomutYoneticisi {
     const bagli = this.baglanti.bilgi.durum === 'bagli';
     if (!bagli && this.baglantiVardi) {
       // Bağlantı koptu: kuyruktaki komutların sonucu bilinmiyor; geç gelen olay/sorgu düzeltir.
+      // İstisna: `kopuktaIzle` kayıtları (kısıtlayan emniyet isteği) HTTP sorgusuyla izlenmeyi sürdürür;
+      // sorgu süre sınırına kadar sonuç vermezse kayıt orada "bilinmiyor"a düşer.
       for (const k of this.kayitlar_) {
-        if (k.asama === 'kuyrukta') this.bitir(k, 'bilinmiyor', 'baglanti_koptu', hataIletisi('baglanti_koptu'), null);
+        if (k.asama !== 'kuyrukta') continue;
+        if (this.kopuktaIzlenen.has(k) && this.bekleyenler.has(k.yerel)) continue;
+        this.bitir(k, 'bilinmiyor', 'baglanti_koptu', hataIletisi('baglanti_koptu'), null);
       }
     }
     if (bagli && this.baglantiVardi === false) this.baglantiVardi = true;

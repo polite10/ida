@@ -332,9 +332,21 @@
   position: relative;
 }
 
+.harita-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.harita-gorev-ozeti {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--cizgi);
+  background: var(--yuzey);
+  color: var(--metin-2);
+  font-size: 12px;
+}
+
 .harita-kok {
-  position: absolute;
-  inset: 0;
+  position: relative;
 }
 
 .harita-kanvas {
@@ -850,6 +862,22 @@
   display: grid;
   gap: 2px;
 }
+/* Dosya listesi kartı: uzun liste kendi içinde kaydırılır; Doğrula / Yükle düğmeleri ve iletiler
+   kartın görünür alanında kalır (liste 12+ dosyada düğmeleri kaydırılmış alana itiyordu). */
+.senaryo-izgara .a-liste .kart-govde {
+  display: flex;
+  flex-direction: column;
+}
+.senaryo-izgara .a-liste .senaryo-liste {
+  flex: 1 1 auto;
+  min-height: 72px;
+  overflow: auto;
+  align-content: start;
+}
+.senaryo-izgara .a-liste .senaryo-eylem,
+.senaryo-izgara .a-liste .senaryo-ileti {
+  flex: none;
+}
 .senaryo-oge {
   display: flex;
   align-items: baseline;
@@ -1141,4 +1169,152 @@
     grid-template-rows: none;
     grid-template-areas: 'girdi' 'onay' 'islem' 'yer' 'olay';
   }
+}
+
+/* ---------------- Kayıtlar ve izleme (W5-kayit-izleme) ---------------- */
+
+.kayit-izgara {
+  display: grid;
+  gap: var(--bosluk);
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  grid-template-rows: minmax(220px, 1fr) auto;
+  grid-template-areas:
+    'liste ayrinti'
+    'sonuc izleme';
+  align-content: start;
+}
+.kayit-izgara .a-liste { grid-area: liste; }
+.kayit-izgara .a-ayrinti { grid-area: ayrinti; }
+.kayit-izgara .a-izleme { grid-area: izleme; }
+.kayit-izgara .a-sonuc { grid-area: sonuc; }
+.kayit-izgara .kart,
+.kayit-izgara .kart-govde {
+  min-height: 0;
+  min-width: 0;
+}
+.kayit-izgara .a-liste .kart-govde,
+.kayit-izgara .a-ayrinti .kart-govde {
+  overflow: auto;
+}
+
+.kayit-satir {
+  cursor: pointer;
+}
+.kayit-satir:hover td {
+  background: var(--yuzey-2);
+}
+.kayit-satir[aria-current='true'] td {
+  background: var(--vurgu-zayif);
+}
+.kayit-satir[aria-current='true'] td:first-child {
+  box-shadow: inset 2px 0 0 var(--vurgu);
+}
+.kayit-satir td small {
+  display: block;
+  color: var(--metin-3);
+}
+
+.kayit-ozet th {
+  width: 9.5em;
+  vertical-align: top;
+}
+.kayit-ozet td small {
+  display: block;
+  color: var(--metin-3);
+}
+.kayit-uzun {
+  word-break: break-all;
+}
+.kayit-ayrinti-tum {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--metin-2);
+}
+.kayit-ayrinti-tum summary {
+  cursor: pointer;
+}
+
+.kayit-eylem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.kayit-etiket {
+  font-size: 12px;
+  color: var(--metin-2);
+}
+.kayit-sil-blok {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cizgi-ince);
+}
+.dugme.kayit-sil {
+  border-color: rgba(248, 81, 73, 0.6);
+}
+.kayit-ileti {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--metin-2);
+}
+.kayit-ileti.iyi { color: var(--iyi); }
+.kayit-ileti.uyari { color: var(--uyari); }
+.kayit-ileti.kotu { color: var(--kotu); }
+
+.kayit-kaydirici {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+.kayit-kaydirici input[type='range'] {
+  width: 100%;
+}
+.kayit-hedef {
+  min-height: 1.3em;
+  font: 500 11px/1.3 var(--yazi-sabit);
+  color: var(--metin-3);
+}
+.kayit-hiz {
+  height: 26px;
+  background: var(--yuzey-2);
+  color: var(--metin);
+  border: 1px solid var(--cizgi-guclu);
+  border-radius: 3px;
+  font-size: 12px;
+}
+
+@media (max-width: 1000px) {
+  .kayit-izgara {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: 'liste' 'ayrinti' 'izleme' 'sonuc';
+  }
+}
+
+/* Kayıttan izleme (A3-K112): kayıttan gelen olay satırı ve değer işaretleri. */
+.kayit-imi {
+  border: 1px solid var(--uyari);
+  border-radius: 3px;
+  color: var(--uyari);
+  font: 600 10px/1.2 var(--yazi);
+  letter-spacing: 0.04em;
+  padding: 0 4px;
+}
+.gunluk li.gunluk-kayittan {
+  opacity: 0.85;
+}
+/* Kaynak rozeti görünürken kart başlığı satır kırabilir: öteki rozetler (fark, revizyon) kesilmesin. */
+.kart-bas:has(.kaynak-cip:not([hidden])) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.kaynak-cip {
+  flex: none;
 }

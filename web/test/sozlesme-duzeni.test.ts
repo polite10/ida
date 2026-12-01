@@ -158,7 +158,10 @@ for (const [yukAdi, alanlar] of md) {
     const b = new Bayt();
     const beklenen = kur(alanlar, b, { no: 0 });
     const c = new Cozucu();
-    const out = c.ileti(cerceve(1_000_000n, 1, kanal.kanal_id, b.bitir()));
+    // Sözleşme metni kanalın GÜNCEL düzenini anlatır: çerçeve, o düzenin sürümüyle
+    // (katalogdaki `kanal_surumu`) etiketlenir. Sürüm 1 etiketli çerçevede sonradan eklenen
+    // alanlar "yok" sayılır (A3-K19; 1.0.4 notu), bu yüzden sabit 1 kullanılamaz.
+    const out = c.ileti(cerceve(1_000_000n, 1, kanal.kanal_id, b.bitir(), kanal.kanal_surumu));
     assert.equal(c.sayaclar.istemci_bozuk_cerceve, 0, 'bozuk sayıldı: düzen uyuşmuyor');
     assert.equal(out.length, 1);
     const cozulen = duz(out[0]!.yuk);

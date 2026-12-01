@@ -1,5 +1,6 @@
 // A3 komut alıcısı ve dönüşümler (a3_baglanti.hpp).
 #include "a3_baglanti.hpp"
+#include "izleme_surucu.hpp"
 
 #include "ida/senaryo/senaryo.hpp"
 
@@ -77,11 +78,17 @@ bool gecis_gecerli(CalistirmaDurumu d, KomutTuru t)
                d == D::durduruldu || d == D::hata;
     // Tablo 4.7a, `senaryo/yukle` sütunu: bos, yuklendi, bitti, durduruldu, hata (bos bu sim'de yoktur).
     case KomutTuru::senaryo_yukle: return d == D::yuklendi || d == D::bitti || d == D::durduruldu || d == D::hata;
+    case KomutTuru::calistirma_yeniden_kostur:
+        return d == D::bos || d == D::yuklendi || d == D::bitti || d == D::durduruldu || d == D::hata;
     default: return false;
     }
 }
 
-bool calistirma_mi(KomutTuru t) { return t != KomutTuru::emniyet_degistir && t != KomutTuru::yer_istasyonu_komut; }
+bool calistirma_mi(KomutTuru t)
+{
+    return t != KomutTuru::emniyet_degistir && t != KomutTuru::yer_istasyonu_komut && t != KomutTuru::ariza_ekle &&
+           t != KomutTuru::ariza_kaldir;
+}
 
 }  // namespace a3b
 
@@ -90,16 +97,41 @@ using a3b::canli;
 using a3b::durum_adi;
 using a3b::gecis_gecerli;
 
-A3Alici::A3Alici(bool hil) : hil_(hil), halka_(kGenelKuyruk + 1u)
+A3Alici::A3Alici(bool hil, bool bariyer) : hil_(hil), halka_(kGenelKuyruk + 1u)
 {
     AnlikPod p;
-    p.kip = static_cast<std::uint8_t>(hil ? a3::ZamanKipi::hil_1x : a3::ZamanKipi::sil);
+    p.kip = static_cast<std::uint8_t>(!hil ? a3::ZamanKipi::sil
+                                           : (bariyer ? a3::ZamanKipi::hil_bariyer : a3::ZamanKipi::hil_1x));
     tampon_.fill(p);
 }
 
 A3Alici::~A3Alici() = default;
 
-void A3Alici::kip_ayarla(bool hil)
+BilesikTutacagi BilesikHavuzu::al(const a3b::BilesikIstek& istek)
+{
+    for (std::size_t i = 0; i < kYuva; ++i) {
+        Yuva& y = yuvalar_[i];
+        // Yuvayı yalnız üretici doldurur; tüketici yalnız (tutacağı yıkarak) boşaltır: acquire, tüketicinin son
+        // okumasından sonra yazmayı garanti eder; doldurma bayrağı, yük halka üzerinden yayınlanmadan okunmaz.
+        if (!y.dolu.load(std::memory_order_acquire)) {
+            y.istek = istek;
+            y.dolu.store(true, std::memory_order_relaxed);
+            return BilesikTutacagi(this, i);
+        }
+    }
+    return {};
+}
+
+std::size_t BilesikHavuzu::dolu() const noexcept
+{
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < kYuva; ++i) {
+        n += yuvalar_[i].dolu.load(std::memory_order_acquire) ? 1u : 0u;
+    }
+    return n;
+}
+
+void A3Alici::kip_ayarla(bool hil, bool /*bariyer: ilk görüntüden sonrasını dünya yazar*/)
 {
     // Yeni dünya başka kipte olabilir (senaryo/yukle). Okuma `al` içinde aynı kilit altındadır.
     std::lock_guard<std::mutex> kl(uretici_m_);
@@ -140,7 +172,7 @@ AnlikDurum A3Alici::anlik()
     a.kademe_gorunum = p.kademe_gorunum;
     a.kademe_kamera = 0;
     a.kademe_sonar = p.kademe_sonar;
-    a.kademe_kayit = 0;
+    a.kademe_kayit = p.kademe_kayit;
     if (p.ozet_var) {
         a.senaryo_ozeti = std::string(p.ozet.data());
     }
@@ -210,9 +242,36 @@ void A3Alici::yoldan_al(DenetimYolu& y, std::vector<A3Giris>& cikti, std::size_t
     y.bas.store(b, std::memory_order_release);
 }
 
-AlimSonucu A3Alici::kuyruga(const Komut& k, const a3b::YiKarsilik& yi)
+AlimSonucu A3Alici::kuyruga(const Komut& k, const a3b::YiKarsilik& yi,
+                            const std::optional<a3b::BilesikIstek>& bilesik)
 {
     // uretici_m_ çağıranda (al) tutulur.
+    if (yi.tur == a3b::YiTur::manual) {
+        // Ö-1: tek yuvalı üçlü tamponda çekilmemiş önceki örnek yenisinin altında ezilir; kimliği dünyanın nihai
+        // sonuç vermesi için ezilen halkasına yazılır. Halka doluysa tampon DEĞİŞTİRİLMEZ ve istek reddedilir:
+        // ezilen bir isteğin sonuçsuz kalması yerine açık bir `mesgul` (A3-K59).
+        const std::size_t e_son = ezilen_son_.load(std::memory_order_relaxed);
+        if (e_son - ezilen_bas_.load(std::memory_order_acquire) >= kEzilenKapasite) {
+            AlimSonucu a;
+            a.tur = AlimSonucu::Tur::dolu;
+            return a;
+        }
+        A3Giris& g = manual_[manual_yazan_];
+        g.sira = ++sira_;
+        g.k = k;
+        g.yi = yi;
+        const unsigned onceki = manual_orta_.exchange(manual_yazan_ | 4u, std::memory_order_acq_rel);
+        manual_yazan_ = onceki & 3u;
+        if ((onceki & 4u) != 0u) {
+            // `manual_yazan_` artık ezilen örneğin yuvasıdır (dünya ona dokunmaz; sonraki yazımda üzerine yazılır).
+            const A3Giris& ezilen = manual_[manual_yazan_];
+            ezilen_[e_son & (kEzilenKapasite - 1u)] = EzilenManual{ezilen.k.komut_no, ezilen.k.istemci_id};
+            ezilen_son_.store(e_son + 1u, std::memory_order_release);
+        }
+        AlimSonucu a;
+        a.tur = AlimSonucu::Tur::kuyrukta;
+        return a;
+    }
     if (calistirma_mi(k.tur)) {
         // EMNİYET (W4-K28 sol-3 #1): çalıştırma denetimi genel halkadan bağımsız yoldan.
         A3Giris g;
@@ -250,9 +309,21 @@ AlimSonucu A3Alici::kuyruga(const Komut& k, const a3b::YiKarsilik& yi)
         a.tur = AlimSonucu::Tur::dolu;   // A3-K59 (kısıtlayan bu yola düşmez; düşerse kitaplık mandalı)
         return a;
     }
+    BilesikTutacagi yuk;
+    if (bilesik) {
+        // Ö-3: yük havuzun sabit yuvasına kopyalanır (G/Ç iş parçacığında); halkaya yalnız tutacak girer. Boş yuva
+        // yoksa (32 bileşik komut zaten sırada) nötr istek `mesgul` alır; ne halka ne sıra sayacı ilerler.
+        yuk = bilesik_havuz_.al(*bilesik);
+        if (!yuk) {
+            AlimSonucu a;
+            a.tur = AlimSonucu::Tur::dolu;
+            return a;
+        }
+    }
     halka_[s].sira = ++sira_;
     halka_[s].k = k;
     halka_[s].yi = yi;
+    halka_[s].bilesik = std::move(yuk);
     son_.store(n, std::memory_order_release);
     AlimSonucu a;
     a.tur = AlimSonucu::Tur::kuyrukta;
@@ -336,10 +407,34 @@ std::size_t A3Alici::genel_dolu() const
     return (s + halka_.size() - b) % halka_.size();
 }
 
+bool A3Alici::manual_cek(A3Giris& g)
+{
+    if (!manual_var()) {
+        return false;
+    }
+    manual_okuyan_ = manual_orta_.exchange(manual_okuyan_, std::memory_order_acq_rel) & 3u;
+    g = std::move(manual_[manual_okuyan_]);
+    return true;
+}
+
+bool A3Alici::ezilen_manual_cek(EzilenManual& e)
+{
+    const std::size_t bas = ezilen_bas_.load(std::memory_order_relaxed);
+    if (bas == ezilen_son_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    e = ezilen_[bas & (kEzilenKapasite - 1u)];
+    ezilen_bas_.store(bas + 1u, std::memory_order_release);
+    return true;
+}
+
 // Çalıştırma denetimi komutunun giriş denetimi (A3-K54, K123, K124; Tablo 4.7a/b). `al` (yetkili; kuyruğa
 // koymadan hemen önce, aynı kilit altında) ve `on_denetim` (W5-K57) aynı işlevi kullanır.
 std::optional<AlimSonucu> A3Alici::calistirma_denetle_(const Komut& k, const AnlikDurum& a) const
 {
+    if (auto r = izleme_canli_reddi(a.durum, k.tur)) {
+        return r;
+    }
     // A3-K123: eşzamanlı denetim; dünya uygulamada aynı atomik adımda yeniden denetler.
     if (k.beklenen_durum_rev != a.durum_rev) {
         return ret("durum_rev_uyusmuyor", "beklenen_durum_rev güncel değil (A3-K123)",
@@ -353,8 +448,14 @@ std::optional<AlimSonucu> A3Alici::calistirma_denetle_(const Komut& k, const Anl
                          ",\"guncel_durum_rev\":" + std::to_string(a.durum_rev) + "}";
         return ret("beklenen_durum_uyusmuyor", "beklenen_run_id güncel değil (A3-K54, K124)", ay);
     }
+    if (a3::izleme_mi(k.tur)) {
+        return izleme_giris_reddi(a, k.tur, izleme_bekliyor());
+    }
     if (!gecis_gecerli(a.durum, k.tur)) {
         return ret("gecersiz_durum", "komut bu çalıştırma durumunda geçersiz (Tablo 4.7a)");
+    }
+    if (k.tur == KomutTuru::calistirma_yeniden_kostur && a.kuruluyor) {
+        return ret("gecersiz_durum", "dünya yeniden kuruluyor (W5-K58)");
     }
     if (k.tur == KomutTuru::calistirma_baslat && a.kuruluyor) {
         // W5-K58: `sifirla`/`senaryo/yukle` kabul edildi, yeni dünya henüz kurulmadı. Durum `yuklendi` görünür
@@ -390,6 +491,9 @@ AlimSonucu A3Alici::al(const Komut& k)
     // (gecis_kilidi): dünyanın koşu dışı iç geçişi bu üçünün arasına giremez.
     std::lock_guard<std::mutex> kl(uretici_m_);
     const AnlikDurum a = anlik();
+    if (auto r = izleme_canli_reddi(a.durum, k.tur)) {
+        return std::move(*r);
+    }
     const bool run_uyar = a.run_id.has_value() == k.beklenen_run_id.has_value() &&
                           (!a.run_id || *a.run_id == *k.beklenen_run_id);
     auto run_ret = [&] {
@@ -401,6 +505,25 @@ AlimSonucu A3Alici::al(const Komut& k)
     if (calistirma_mi(k.tur)) {
         if (const std::optional<AlimSonucu> r = calistirma_denetle_(k, a)) {
             return *r;
+        }
+        return kuyruga(k, a3b::YiKarsilik{});
+    }
+    if (k.tur == KomutTuru::ariza_ekle || k.tur == KomutTuru::ariza_kaldir) {
+        // A3-K69, K82: arıza enjeksiyonu yalnız kosuyor ya da duraklatildi durumunda, canlı çalıştırmada.
+        if (a.durum == CalistirmaDurumu::izleme) {
+            return ret("izleme_etkin", "izleme kipinde arıza değiştirilemez (A3-K69)");
+        }
+        if (a.kip == a3::ZamanKipi::tekrar_girdi_sil || a.kip == a3::ZamanKipi::tekrar_yeniden_kurma) {
+            return ret("tekrar_kipinde_yasak", "tekrar kipinde arıza değiştirilemez (A3-K69, K82)");
+        }
+        if (!k.beklenen_run_id) {
+            return ret("canli_calistirma_yok", "canlı çalıştırma gerektiren uçta beklenen_run_id null (A3-K54, K82)");
+        }
+        if (!a.run_id || (a.durum != CalistirmaDurumu::kosuyor && a.durum != CalistirmaDurumu::duraklatildi)) {
+            return ret("canli_calistirma_yok", "arıza yalnız kosuyor ya da duraklatildi durumunda değiştirilir (A3-K82)");
+        }
+        if (!run_uyar) {
+            return run_ret();
         }
         return kuyruga(k, a3b::YiKarsilik{});
     }
@@ -427,11 +550,13 @@ AlimSonucu A3Alici::al(const Komut& k)
         }
     }
     a3b::YiKarsilik yi;
-    if (k.tur == KomutTuru::yer_istasyonu_komut && !a3b::yi_karsilik(k.yi_komut, k.yi_parametreler_json, yi)) {
+    std::optional<a3b::BilesikIstek> bilesik;
+    if (k.tur == KomutTuru::yer_istasyonu_komut &&
+        !a3b::yi_karsilik(k.yi_komut, k.yi_parametreler_json, yi, bilesik)) {
         // Kitaplık parametreleri katalog şemasıyla doğruladı; buraya düşmek bir dönüşüm hatasıdır.
         return ret("gecersiz_deger", "yer istasyonu komutunun A1 karşılığı çözülemedi");
     }
-    return kuyruga(k, yi);
+    return kuyruga(k, yi, bilesik);
 }
 
 namespace a3b {
@@ -565,7 +690,8 @@ std::string_view JsonYaz::bitir()
     return tasti_ ? std::string_view("{}") : std::string_view(t_.data(), n_);
 }
 
-bool yi_karsilik(const std::string& komut, const std::string& parametreler_json, YiKarsilik& k)
+bool yi_karsilik(const std::string& komut, const std::string& parametreler_json, YiKarsilik& k,
+                  std::optional<BilesikIstek>& bilesik)
 {
     k = YiKarsilik{};
     static constexpr const char* kAdlar[] = {"arm", "disarm", "set_mode_daraltici", "set_mode_genisletici", "manual",
@@ -576,6 +702,14 @@ bool yi_karsilik(const std::string& komut, const std::string& parametreler_json,
         if (komut == ad) {
             k.ad = ad;
         }
+    }
+    if (komut == "manual") {
+        k.tur = YiTur::manual;
+        return manual_coz(parametreler_json, k.eksenler);
+    }
+    if (komut == "mission_upload" || komut == "param_apply" || komut == "param_save") {
+        k.tur = YiTur::bilesik;
+        return bilesik_coz(parametreler_json, bilesik.emplace(), komut == "mission_upload", komut == "param_save");
     }
     const nlohmann::json p = nlohmann::json::parse(parametreler_json, nullptr, false);
     if (p.is_discarded() || !p.is_object()) {

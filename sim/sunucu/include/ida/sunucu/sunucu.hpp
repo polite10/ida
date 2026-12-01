@@ -68,6 +68,10 @@ struct Z1 {
 
 struct Ayar {
     Kip kip = Kip::sil;
+    // HIL adım bariyeri (`calistirma.kip = hil_bariyer`, `--kip hil_bariyer`; A1-K75). Yalnız
+    // kip == hil iken anlamlıdır: HIL kurallarının tamamı geçerli kalır; tek fark, a_n'de eksik
+    // yuvanın sim zamanı ilerlemeden en çok T_bekle beklenmesidir.
+    bool bariyer = false;
     Karsi karsi = Karsi::ic;
     std::uint16_t a1_port = 0;      // tcp: 0 → işletim sistemi seçer
     std::string sil_yolu;           // tcp: ida_sil programı (boşsa dışarıdan bağlanılması beklenir)
@@ -251,8 +255,11 @@ struct Ayar {
 
     // SIL hız çarpanının başlangıç değeri (`--sil-hiz`; A3-K66 ile aynı düzenek: yalnız bekleme,
     // bayt akışı ve CSV değişmez). 0: olabildiğince hızlı (varsayılan). A3 açıkken panelin
-    // `calistirma/hiz` komutu bu değerin yerine geçer. Yalnız SIL.
+    // `calistirma/hiz` komutu bu değerin yerine geçer. Komut satırında verildiyse (0 dahil)
+    // senaryonun `calistirma.sil_hiz_carpani`/`sil_azami_hiz` alanlarından önceliklidir (W5-K38).
+    // Yalnız SIL.
     double sil_hiz = 0.0;
+    bool sil_hiz_verildi = false;   // --sil-hiz komut satırında verildi (0 dahil)
 };
 
 // Bir kontrol adımının kaydı (tests/zincir Satir ile aynı anlamlar; kart tarafı A1'den).
@@ -293,6 +300,8 @@ struct ZamanOlcumu {
     std::int64_t gec_yazim_en_cok_ns = 0;     // TF yazım başlangıcı − W(t_n)
     std::uint64_t sim_gecikmesi = 0;          // kontrol sınırı (a_n) W(a_n)'den sonra hesaplandı (A1-K108)
     std::uint64_t gercek_zaman_kacirma = 0;   // sim gecikmesi + kaçırılan parti + son tarih
+    std::int64_t bariyer_kayma_ns = 0;        // hil_bariyer: beklemelerin W(t)'yi kaydırdığı toplam (A1-K75, K108)
+    std::int64_t bariyer_kayma_en_buyuk_ns = 0;
     // Uçtan uca yanıt süresi: TF(n) yazımından yanıt(n) alımına (duvar; HIL'de anlamlı).
     std::uint64_t yanit_sayisi = 0;
     std::int64_t yanit_p50_ns = 0, yanit_p99_ns = 0, yanit_en_cok_ns = 0;
@@ -480,6 +489,9 @@ struct Sonuc {
     // W4-K27 (5) (sol #5): sabit kapasiteli teslim deposuna sığmadığı için düşürülen kayıt ve yük
     // tamponu havuzu boşken ayrılan tampon (ikisi de 0 beklenir).
     std::uint64_t sonar_teslim_tasma = 0, sonar_tampon_yetersiz = 0;
+    // Ping360 işçi sayaçları (W5-sonar-isci; ölçüm, duvar):
+    std::uint64_t sonar_gec = 0, sonar_isci_kuyruk_dolu = 0, sonar_isci_ping = 0;
+    std::int64_t sonar_isci_toplam_ns = 0, sonar_isci_en_uzun_ns = 0;
     double sonar_a_sensor_bayt = 0.0;   // A1 §3.9 A_sensör ön denetiminin değeri (sol #1), B/parti
     // Dünya iş parçacığında sonar adımının (ping hesabı; sınır b'nin adımı fizik adımı b − 1'den hemen
     // sonra, sınırın bekleyişinden önce yapılır) süresi (duvar; ölçüm). Boşaltma ve köprüye verme

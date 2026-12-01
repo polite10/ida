@@ -149,6 +149,10 @@ void ida_gor_ariza_iptal_uygula(ida_gor_t *g, uint8_t kip, ida_gunluk_t *gun, in
 
 /* ---- Görev: yükleme ve komutlar (gorev_yukle.c), yürütme (gorev_yurut.c) ------------------ */
 
+/* Tarama yalnız güdüm: tahmini yatay süre ve bir yürütme adımı. */
+float ida_gor_tarama_sure(const ida_gor_oge_t *o, float yaklasma);
+bool ida_gor_tarama_yurut(ida_gor_t *g, const ida_gor_girdi_t *gi);
+
 /* A1 Tablo 3.6a'nın bütün koşulları (A4-K51): tür, çerçeve, konum alanları, derinlik, p[i]. */
 bool ida_gor_oge_gecerli(const ida_mission_item_t *m);
 /* MISSION_BEGIN, MISSION_ITEM, MISSION_END, MISSION_CTL (tablo 3.17). */

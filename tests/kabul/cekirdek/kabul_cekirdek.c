@@ -935,7 +935,7 @@ static void sonuclari_denetle(const baglam_t *b, const ida_out_t *o)
         } else {
             KC_DOGRULA(r->reason != IDA_REASON_CALL_REJECTED && r->reason != IDA_REASON_NOT_INIT,
                        "kabul edilen çağrıda reason %u (A4-K114)", (unsigned)r->reason);
-            if (c->type == 0u || c->type > IDA_CMD_FC) {
+            if (c->type == 0u || c->type > IDA_CMD_PARAM_DISCARD) { /* tür aralığı 1–17 (A4 1.1) */
                 KC_DOGRULA(r->ack == IDA_ACK_DUPLICATE ||
                                (r->ack == IDA_ACK_UNSUPPORTED && r->reason == IDA_REASON_NONE),
                            "bilinmeyen tür %u: %u/%u, UNSUPPORTED/NONE bekleniyordu (3.17)", (unsigned)c->type,

@@ -91,6 +91,10 @@
         {
           "idaw": "IDAW_CMD_TYPE_FC",
           "ida": "IDA_CMD_FC"
+        },
+        {
+          "idaw": "IDAW_CMD_TYPE_PARAM_DISCARD",
+          "ida": "IDA_CMD_PARAM_DISCARD"
         }
       ]
     },

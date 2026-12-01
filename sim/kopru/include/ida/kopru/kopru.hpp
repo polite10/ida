@@ -160,7 +160,7 @@ struct Sayaclar {
     std::uint64_t oturum_reddi = 0;
     std::uint64_t cagri_cakismasi = 0;
     std::uint64_t cagri_izi = 0;
-    std::uint64_t bariyer_bekleme = 0;           // bu dilimde bariyer kipi yok: 0
+    std::uint64_t bariyer_bekleme = 0;           // beklenen yuva sayısı (A1-K75; yalnız hil_bariyer)
     std::uint64_t son_tarih_kacirildi = 0;
     std::uint64_t sim_gecikmesi = 0;
     std::uint64_t batch_incomplete = 0;          // BATCH_INCOMPLETE bayraklı yanıt (H4)
@@ -217,6 +217,10 @@ struct KartDurum {
     std::uint32_t fs_reasons = 0;
     std::uint32_t param_blob_crc = 0;
     std::uint32_t boot_count = 0;
+    // A3 kart/durum.gorev_durumu ve gorev_ogesi için (A3 1.0.4); köprü bunları yalnız aktarır,
+    // aralık denetimi ve kabul kararı bu alanlara bakmaz.
+    std::uint8_t mission_state = 0;   // A4 IDA_MS_*
+    std::uint16_t mission_item = 0;   // yürütülen öğe indisi
 };
 
 // IDA_CORE_COUNTERS (A4 ida_core_counters_t; ada göre).
@@ -261,6 +265,8 @@ struct KomutSonucu {
     std::uint32_t save_crc = 0;
     bool yerel = false;
     std::int64_t t_ns = 0;       // sonucun alındığı/verildiği sim zamanı
+    std::uint32_t save_gen = 0;
+    std::uint16_t save_len = 0;
 };
 
 // GUIDED_SP hedefi (A1 §3.6 IDA_CMD_GUIDED; A4-K50).
@@ -449,6 +455,18 @@ public:
     std::optional<std::uint32_t> parti_kapat(std::int64_t t_n, std::int64_t duvar_ns, std::int64_t w_tn = -1);
     // Yuva n tamamlandı mı (A1-K73).
     bool yuva_tamam(std::uint32_t seq) const;
+    // ---- Adım bariyeri (A1-K75, K108; yalnız hil_bariyer, bekleme çağıranındır) ----
+    // a_n = adim_no sınırında uygulanacak, henüz işlenmemiş ve tam olmayan yuva. Oturum
+    // koşmuyorsa ya da beklenecek yuva yoksa std::nullopt. sinir_isle(adim_no)'dan ÖNCE sorulur.
+    std::optional<std::uint32_t> bariyer_yuvasi(std::uint64_t adim_no) const;
+    // `seq` yuvası beklenmeye başlıyor. Bekleme sürerken tamamlanan SONRAKİ yuvaların son tarihi
+    // o ana kadar geçen süre kadar kaymış sayılır: W(t) bekleme kadar kayar.
+    void bariyer_basla(std::uint32_t seq, std::int64_t duvar_ns);
+    // Bekleme bitti (yuva tamamlandı, T_bekle doldu ya da oturum bitti). Süre > 0 ise sayılır,
+    // çalıştırma zamanlama bakımından geçersiz işaretlenir (A1-K79) ve henüz tamamlanmamış
+    // sonraki yuvaların D_n'i bu süre kadar ötelenir. Dönüş: bekleme süresi (ns). Beklenen
+    // yuvanın kendi D_n'i ötelenmez: bariyerde kurtarılan yuva son tarih kaçırması sayılır.
+    std::int64_t bariyer_bitir(std::int64_t duvar_ns);
     // Partinin doğrulamadan geçmiş olağan yanıtı (son 64 parti).
     std::optional<YanitBilgisi> yanit(std::uint32_t seq) const;
     // Bütün olağan yanıtların TF yazımından alımına süreleri (duvar, ns; ölçüm).
@@ -519,16 +537,35 @@ public:
 
     // ---- Komutlar (A1 §3.6, §4.5) ----
     // Dönüş: cmd_id. t_ns komutun verildiği sim anı (t_hazır).
+    // Komutun emniyet etkisi (A1 Tablo 3.6); komut_basit ve komut_fc bu ölçütü kullanır.
+    enum class KomutEtkisi : std::uint8_t { notr, daraltir, genisletir };
+    static KomutEtkisi basit_etkisi(std::uint8_t type, std::uint16_t arg);
+    static KomutEtkisi fc_etkisi(std::uint8_t op);
+    // Bağlantı emülatörü (A3-K101): daraltıcı komutun emniyet revizyonu, komut bağlantıda bekleyip
+    // sonra verilse (ya da kaybolsa) da KABUL EDİLDİĞİ sınırda artar. `daraltici_say` artışı bir
+    // sonraki sinir_isle'nin 2. adımına yazar (komut_basit/komut_fc'nin daraltıcı yoluyla aynı);
+    // sayılmış komut sonradan `revizyon_sayildi = true` ile verilir ve ikinci kez saymaz.
+    void daraltici_say();
+    // Henüz işlenmemiş daraltıcı artışı var mı (varken bekleyen genişletici teslim edilmez).
+    bool daraltici_bekliyor() const;
+    // A1 komut çerçevelerinin komut kredisinde sayılan boyları (bayt).
+    static constexpr std::uint32_t kBoyKomutBasit = 22, kBoyKomutParam = 26, kBoyKomutFc = 29,
+                                   kBoyKomutGuided = 56, kBoyKomutGorev = 59, kBoyKomutManual = 43;
+    static constexpr std::int64_t kManualPeriyotNs = 20 * kMs;    // A1 §3.9: 50 Hz
+    static std::uint32_t durum_cerceve_boyu();   // IDA_STATUS çerçevesi (bayt)
     std::uint32_t komut_basit(std::uint8_t type, std::uint16_t arg, std::int64_t t_ns,
-                              std::uint8_t kaynak = 255);
+                              std::uint8_t kaynak = 255, bool revizyon_sayildi = false);
     std::uint32_t komut_guided(const GuidedHedef& h, std::int64_t t_ns, std::uint8_t kaynak = 255);
+    std::uint32_t komut_manual(const std::array<float, 6>& eksenler, std::int64_t t_ns,
+                                std::uint8_t kaynak = 255);
+    bool manual_bekliyor() const;
     // Görev yüklemesinin öğesi (A1-K69; toplu sınıf). MISSION_BEGIN/END komut_basit'le gider.
     std::uint32_t komut_gorev_ogesi(const GorevOgesi& g, std::int64_t t_ns, std::uint8_t kaynak = 255);
     std::uint32_t komut_param_set(std::uint16_t param_id, std::uint8_t param_type,
                                   std::uint32_t value_bits, std::int64_t t_ns,
                                   std::uint8_t kaynak = 250);
     std::uint32_t komut_fc(std::uint8_t op, std::uint8_t tube, std::int64_t t_ns,
-                           std::uint8_t kaynak = 255);
+                           std::uint8_t kaynak = 255, bool revizyon_sayildi = false);
     std::optional<KomutSonucu> komut_sonucu(std::uint32_t cmd_id) const;
     std::size_t bekleyen_komut() const;
 

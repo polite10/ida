@@ -183,7 +183,11 @@ int test_a3_duraklatma_tablo()
                     k.gecersizligi_onayla = varyant != 2;
                     k.periyot_sayisi = varyant == 3 ? 0u : 1u;
                     std::string beklenen;
-                    if (varyant == 1) {
+                    if (d == 8) {
+                        // Durum 8 = izleme (kayıttan izleme): canlı çalıştırma komutları her şeyden önce
+                        // 409 izleme_etkin ile reddedilir (A3-K69; eskiden durum 8 tabloda yoktu).
+                        beklenen = "izleme_etkin";
+                    } else if (varyant == 1) {
                         beklenen = "durum_rev_uyusmuyor";
                     } else if (!tablo) {
                         beklenen = "gecersiz_durum";

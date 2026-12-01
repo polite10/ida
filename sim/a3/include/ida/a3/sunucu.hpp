@@ -7,6 +7,8 @@
 // kaynağını bekletmez (A3-K38, K39).
 #pragma once
 
+#include "ida/a3/ariza.hpp"
+#include "ida/a3/kayit.hpp"
 #include "ida/a3/kaynak.hpp"
 #include "ida/a3/komut.hpp"
 #include "ida/a3/senaryo.hpp"
@@ -20,6 +22,12 @@
 
 namespace ida::a3 {
 
+// `GET /api/v1/surum` yanıtındaki `a6_surumu` (A3 §3.6): bu sunucuyla birlikte derlenen kayıt
+// yazıcısının dosya sürümü (A6-K47). `sim/a3` kayıt kitaplığına bağımlı olmadığı için değer burada
+// yazılıdır; `sim/sunucu` iki kitaplığı da gördüğü yerde (kayit_baglanti.cpp) `kayit::kA6Surumu`
+// ile eşitliğini derlemede denetler.
+inline constexpr std::string_view kBildirilenA6Surumu = "1.1";
+
 struct SunucuAyari {
     // A3-K02: yalnız "127.0.0.1" ya da "::1"; başka her değer başlatmayı reddeder.
     std::string adres = "127.0.0.1";
@@ -31,6 +39,12 @@ struct SunucuAyari {
     // Senaryo ve ön denetim uçlarının veri kaynağı (W5-a3-senaryo); sunucudan uzun yaşamalıdır. Boşsa
     // bu uçlar 404 `bulunamadi` döner (sahte dünya ve eski sınamalar).
     SenaryoHizmeti* senaryo = nullptr;
+    // Arıza kataloğu, etkin liste ve elle arıza enjeksiyonu hizmeti (W5-ariza-enjeksiyon); sunucudan
+    // uzun yaşamalıdır. Boşsa `/api/v1/arizalar*` uçları 404 `bulunamadi` döner.
+    ArizaHizmeti* ariza = nullptr;
+    KayitHizmeti* kayit = nullptr;
+    KomutKaydiHedefi* komut_kaydi = nullptr;
+    TekrarHizmeti* tekrar = nullptr;
     // Dünya → A3 halkaları (bayt).
     std::size_t telemetri_halkasi = std::size_t{8} << 20u;
     std::size_t olay_halkasi = std::size_t{2} << 20u;
@@ -59,6 +73,8 @@ struct SunucuSayaclari {
     std::uint64_t yer_acmak_icin_kapatilan = 0;  // HTTP bağlantı sınırında yer açmak için kapatılan
     std::uint64_t baskida_one_alinan = 0;        // sırası gelmeden işlenen kısıtlayan istek (W4-K23 3)
     std::uint64_t baglanti_reddi = 0;            // sınır dolu ve kapatılabilecek bağlantı yok: reddedilen
+    std::uint64_t genel_kapasite_reddi = 0;      // genel kapasite doluyken 503 alan emniyet ucu dışı istek (K21)
+    std::uint64_t emniyet_koruma_asimi = 0;      // emniyet payında korunma penceresi dolduğu için kapatılan (K21)
     std::uint64_t http_sira_tasmasi = 0;         // sıra sınırı aşıldığı için kapanan bağlantı
     std::uint64_t jeton_toplu_gecersiz = 0;      // jeton okunamadığı için istemci jetonları geçersizleşti
     std::uint64_t toplam_cikis_kapanisi = 0;     // doğrulanmamış çıkış toplamı tavanı yüzünden kapanan

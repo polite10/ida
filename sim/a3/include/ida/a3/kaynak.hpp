@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 
 namespace ida::a3 {
@@ -29,6 +30,8 @@ struct KomutSonucuGirdisi {
     std::string_view hata_kodu;          // reddedildiyse A3 §3.9 kodu (ör. kisitlama_hakim)
     std::string_view sonuc_ayrinti_json; // boş ya da `$defs/sinirli_nesne`'ye uyan JSON nesnesi
 };
+
+enum class IzlemeIsareti : std::uint16_t { basladi, arandi, ozet, bitti };
 
 class Yayinci {
 public:
@@ -56,6 +59,12 @@ public:
     bool olay(std::int64_t t_ns, const yuk_olay& o) noexcept;
 
     bool komut_sonucu(const KomutSonucuGirdisi& s) noexcept;
+
+    // Yalnız dünya dururken. Ham A6 yükünü, MCAP sequence değerini ve
+    // akış sınırlarını aynı sırada aktarır. Halka doluysa çağıran yeniden dener.
+    bool izleme_kare(std::uint16_t kanal_indeks, std::uint64_t anahtar, std::int64_t t_ns,
+                     std::uint32_t sira, std::span<const std::uint8_t> yuk) noexcept;
+    bool izleme_isareti(IzlemeIsareti isaret) noexcept;
 
     // `sayac/gercek_zaman.a3_halka_tasma` (A3-K38) için: iki halkada düşen kayıt sayısı.
     std::uint64_t halka_tasma() const noexcept;

@@ -5,12 +5,15 @@
 // kartın bildirdiği emniyet zinciri durumu ve engel maskesi (A4 §3.16 adlarıyla),
 // sanal emniyet girdilerinin yetkili durumu ile kartın geri okuması yan yana
 // (fark işaretli; A3-K97), tüp durumu ve emniyet olayları.
+// Kayıttan izleme sırasında (A3-K112) değerler kayıttan gelir: kart başlıklarında "KAYITTAN · canlı
+// durum değil" yazar; izleme bitince kayıttan kalan değerler silinir (yalnız gösterim).
 
 import { YUKLER } from '../a3/katalog';
 import { simZamani, sure_ns, tamsayi } from '../ortak/bicim';
 import { el, kart, sinifSec, yaz } from '../ortak/dom';
 import { girdiGosterimi, tupGosterimi } from '../ortak/emniyet';
 import { olayGunlugu } from '../ortak/gunluk';
+import { kaynakIsareti } from '../ortak/kaynak';
 import { panelBaslat } from '../ortak/kabuk';
 
 /** A4 §3.16 `fc.state` (IDA_FCS_*). */
@@ -58,12 +61,17 @@ panelBaslat(
     icerik.classList.add('atis-izgara');
 
     const notGosterim = el('span', { class: 'cip notr', title: 'Bu panelde atış tetikleyen ya da emniyet girdisi değiştiren denetim yoktur; acil durdur düğmesi ortak şeritte, girdi isteği Girdiler panelindedir' }, 'Yalnız gösterim');
-    const revEl = el('span', { class: 'rev', title: 'Emniyet revizyonu (iskelet §3.2; A3-K117)' }, 'rev —');
+    // Revizyon `emniyet/girdiler` kanalından gelir: o kanalın kaynak rozetini taşıyan "Sanal emniyet
+    // girdileri" kartında durur (kayıttan izlemede `atis/durum` yokken rozetsiz görünmesin).
+    const revEl = el('span', { class: 'rev', title: 'Emniyet revizyonu (iskelet §3.2; A3-K117); kaynağı emniyet/girdiler kanalıdır' }, 'rev —');
 
     // ---- 1. Zincir ----
     const zincirCip = el('span', { class: 'cip notr' }, '—');
     const bozukCip = el('span', { class: 'cip kotu', hidden: true, title: 'A3-K25: istemci çözücüsünün attığı bozuk çerçeveler' }, '');
-    const zincir = kart('Emniyet zinciri · kartın bildirdiği durum', bozukCip, zincirCip, revEl, notGosterim);
+    // `atis/durum` üç kartı besler (zincir, engel maskesi, tüpler): her birinin kendi kaynak rozeti var.
+    const atisKaynaklar = [kaynakIsareti(), kaynakIsareti(), kaynakIsareti()] as const;
+    const girdiKaynak = kaynakIsareti();
+    const zincir = kart('Emniyet zinciri · kartın bildirdiği durum', atisKaynaklar[0].cip, bozukCip, zincirCip, notGosterim);
     const zincirKutu = el('div', { class: 'zincir' });
     const adimlar = ZINCIR.map((z, i) => {
       const d = el('div', { class: `zincir-adim${z.ayri ? ' ayri' : ''}` }, el('div', { class: 'ad' }, z.ad), el('div', { class: 'aciklama' }, z.aciklama));
@@ -76,7 +84,7 @@ panelBaslat(
 
     // ---- 2. Sanal emniyet girdileri ----
     const farkCip = el('span', { class: 'cip notr' }, '—');
-    const girdi = kart('Sanal emniyet girdileri', farkCip);
+    const girdi = kart('Sanal emniyet girdileri', girdiKaynak.cip, farkCip, revEl);
     const govde = el('tbody');
     const SATIRLAR = [
       { ad: 'Acil durdurma', bit: 0 },
@@ -105,7 +113,7 @@ panelBaslat(
 
     // ---- 3. Engel maskesi ----
     const engelCip = el('span', { class: 'cip notr' }, '—');
-    const engel = kart('Engel maskesi · A4 §3.16', engelCip);
+    const engel = kart('Engel maskesi · A4 §3.16', atisKaynaklar[1].cip, engelCip);
     const anun = el('div', { class: 'anunsiyator', role: 'list' });
     const lambalar = ENGELLER.map((e, i) => {
       const d = el(
@@ -140,7 +148,7 @@ panelBaslat(
       return { dolu, izin, kalan, sonuc };
     });
     tup.bas.title = "Doluluk ve süreli izin sim'in yetkili durumudur (atis/durum kanalı).";
-    tup.bas.append(el('span', { class: 'kart-not' }, 'sim yetkili durumu'));
+    tup.bas.append(atisKaynaklar[2].cip, el('span', { class: 'kart-not' }, 'sim yetkili durumu'));
     tup.govde.append(tupKutu);
 
     // ---- 5. Emniyet olayları ----
@@ -163,6 +171,7 @@ panelBaslat(
     // ---- Veri ----
     b.abone('atis/durum', (c) => {
       const y = c.yuk;
+      for (const k of atisKaynaklar) k.cerceve(c);
       const etkin = ZINCIR.find((z) => z.kod === y.fc_durumu);
       adimlar.forEach((d, i) => {
         const on = ZINCIR[i]!.kod === y.fc_durumu && !c.gecersiz.includes('fc_durumu');
@@ -203,12 +212,31 @@ panelBaslat(
         const sonuc = OLAY_SONUCU[t.son_olay_sonucu];
         yaz(g.sonuc, sonuc === undefined || c.gecersiz.includes(`tupler[${dizin}].son_olay_sonucu`) ? 'geçersiz' : sonuc.replaceAll('_', ' '));
       });
+    }, undefined, () => {
+      // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki durum canlı gibi kalmasın.
+      for (const k of atisKaynaklar) k.yok();
+      for (const d of adimlar) {
+        d.classList.toggle('etkin', false);
+        d.classList.toggle('kotu', false);
+      }
+      yaz(zincirCip, 'BİLİNMİYOR');
+      sinifSec(zincirCip, ['iyi', 'uyari', 'kotu', 'notr', 'vurgu'], 'notr');
+      yaz(zincirAlt, 'izleme bitti; kart henüz canlı durum bildirmedi');
+      for (const l of lambalar) l.classList.toggle('kurulu', false);
+      yaz(engelCip, 'BİLİNMİYOR');
+      sinifSec(engelCip, ['uyari', 'notr'], 'notr');
+      for (const g of tupler) {
+        yaz(g.dolu, '—');
+        sinifSec(g.dolu, ['vurgu', 'notr', 'kotu'], 'notr');
+        for (const e of [g.izin, g.kalan, g.sonuc]) yaz(e, '—');
+      }
     });
 
     const SINIFLAR = ['kisitlayan', 'gevsek', 'yok', 'gecersiz', 'bilinmiyor'];
     const FARK_METNI: Record<string, string> = { esit: 'eşit', bilinmiyor: 'bilinmiyor', gecersiz: 'geçersiz' };
     b.abone('emniyet/girdiler', (c) => {
       const y = c.yuk;
+      girdiKaynak.cerceve(c);
       const g = girdiGosterimi(y, c.gecersiz);
       g.satirlar.forEach((gs, i) => {
         const s = SATIRLAR[i]!;
@@ -232,6 +260,20 @@ panelBaslat(
         girdiAlt,
         `son değişim: ${y.son_degisim_adimi === null ? 'yok' : `adım ${tamsayi(y.son_degisim_adimi)}`} · kaynak ${KAYNAK[y.son_degisim_kaynagi] ?? 'geçersiz'} · yeşil = kısıtlayan yön, sarı = gevşek yön`,
       );
+    }, undefined, () => {
+      girdiKaynak.yok();
+      for (const s of SATIRLAR) {
+        yaz(s.yetkili, '—');
+        yaz(s.kartD, '—');
+        sinifSec(s.yetkili, SINIFLAR, null);
+        sinifSec(s.kartD, SINIFLAR, null);
+        s.tr.classList.toggle('fark', false);
+        s.fark.replaceChildren(el('span', { class: 'esit' }, '—'));
+      }
+      yaz(farkCip, '—');
+      sinifSec(farkCip, ['iyi', 'kotu', 'notr', 'uyari'], 'notr');
+      yaz(revEl, 'rev —');
+      yaz(girdiAlt, 'izleme bitti; sunucu henüz canlı emniyet durumu bildirmedi');
     });
 
     // A3-K25: bozuk sayılıp atılan çerçeve varsa göster (atılan emniyet çerçevesi ekrandaki son değeri tazelemez).

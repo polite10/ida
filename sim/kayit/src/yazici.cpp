@@ -1220,6 +1220,15 @@ std::unique_ptr<Yazici> Yazici::ac(const Ayar& ayar, const AcilisUstVerisi& ust_
     c.mcap.ac(c.cikti, kMcapProfili, kitaplik_esigi);
 
     std::vector<std::uint16_t> sema_kimligi(sema_tablosu.size(), 0);
+    std::vector<bool> acilista_kanal(katalog.size(), false);
+    std::vector<bool> acilista_sema(sema_tablosu.size(), false);
+    for (const Kanal kanal : ayar.acilista_tanimlanan_kanallar) {
+        const auto k = static_cast<std::size_t>(kanal);
+        if (k < katalog.size() && c.ortak.etkin[k]) {
+            acilista_kanal[k] = true;
+            acilista_sema[katalog[k].sema] = true;
+        }
+    }
     c.sema_yazildi.assign(sema_tablosu.size(), false);
     for (std::size_t k = 0; k < katalog.size(); ++k) {
         if (!c.ortak.etkin[k]) {
@@ -1227,13 +1236,15 @@ std::unique_ptr<Yazici> Yazici::ac(const Ayar& ayar, const AcilisUstVerisi& ust_
         }
         const SemaTanimi& s = sema_tablosu[katalog[k].sema];
         if (sema_kimligi[katalog[k].sema] == 0) {
-            sema_kimligi[katalog[k].sema] = c.mcap.sema_ekle(s.ad, kSemaKodlamasi, s.veri);
+            sema_kimligi[katalog[k].sema] =
+                c.mcap.sema_ekle(s.ad, kSemaKodlamasi, s.veri, acilista_sema[katalog[k].sema]);
         }
         ic::AnahtarDeger metadata;
         metadata.emplace_back("kanal_surumu", std::to_string(katalog[k].kanal_surumu));
         metadata.emplace_back("zaman_anlami", std::string(katalog[k].zaman_anlami));
         metadata.emplace_back("kademe", std::string(katalog[k].kademe_adi));
-        c.mcap_kanal[k] = c.mcap.kanal_ekle(katalog[k].ad, kIletiKodlamasi, sema_kimligi[katalog[k].sema], metadata);
+        c.mcap_kanal[k] = c.mcap.kanal_ekle(katalog[k].ad, kIletiKodlamasi, sema_kimligi[katalog[k].sema],
+                                          metadata, acilista_kanal[k]);
         // MCAP kayıt boyları (A6 §3.2): şema = 9 + kimlik + üç uzunluk önekli alan; kanal = 9 + iki
         // kimlik + iki dize + uzunluk önekli eşlem.
         std::size_t eslem = 0;

@@ -12,13 +12,33 @@
 //    revizyon bağı taşımaz ve revizyon nedeniyle reddedilmez (A3-K92, K119); bu yüzden
 //    "revizyon çakışmasında yeniden gönderme" gerekmez ve yazılmamıştır; hiçbir istek
 //    kendiliğinden yinelenmez.
+//  - Kısıtlayan istek ve WebSocket (Sol akşam incelemesi 2026-12-01, bulgu 2; K21): emniyeti ARTIRAN
+//    girdi değişikliği ve `daraltici` yer istasyonu komutu telemetri soketinin durumuna BAKMADAN hemen
+//    HTTP ile gönderilir (soket kopukken de HTTP ulaşabilir). Sözleşme dayanağı: kısıtlayan istek bayat
+//    `beklenen_run_id` ve bayat revizyon yüzünden reddedilmez (A3-K54/K57/K124'ün 1.0.1 ve 1.0.2
+//    notları, A3-K92, K104, K119); `beklenen_run_id` şemada zorunlu kalır, bu yüzden panelin bildiği
+//    son değer (hiç bilinmiyorsa `null`) gönderilir. Sonuç canlı `komut_sonucu` olayından ya da
+//    `GET /komutlar/{komut_no}` sorgusundan (A3-K60) doğrulanır; doğrulanamazsa "GÖNDERİLDİ, SONUÇ
+//    DOĞRULANMADI" yazılır. Tek gönderilmeyen durum bilinen büyük sürüm uyuşmazlığıdır (A3-K15: o
+//    sunucu için istek biçimi tanımlı değil). GEVŞETEN yön değişmedi: soket kopukken jeton düşer,
+//    gevşetme gönderilmez.
+//  - İstemci kimliği ve kısıtlayan istek (Sol dar denetimi 2026-12-01, bulgu (c); K21): `Ida-Istemci`
+//    kimliği sayfa açılışında WebSocket'ten bağımsız alınır (`A3Baglanti.baslat` → `A3Http.istemciHazirla`).
+//    Basış anında kimlik yine yoksa kısıtlayan istek `A3Http.kisitlayanKomut` ile gider: KAYIT isteği kısa
+//    aralıklarla, sınırlı sayıda yeniden denenir ve kimlik alınır alınmaz asıl istek gönderilir. Hiçbir
+//    deneme kimlik getirmezse asıl istek hiç gönderilmemiştir: kayıt "GÖNDERİLEMEDİ" diye kapanır
+//    (`sonucMetni`), kullanıcı yeniden basabilir. Asıl istek yine kendiliğinden yinelenmez (W5-K52).
+//  - Komut kataloğu (aynı denetim, bulgu (d3)): `yerKomutlari` yalnız HTTP kullanır; soket kopukken de
+//    alınır. Soket kopukken seçilebilen ve gönderilebilen komutlar yalnız `kopukkenGonderilebilir`
+//    olanlardır (katalogda `daraltici`, tek adımlı); nötr ve genişletici komutlar kapalı kalır.
 //  - W5-K53: kısayol, toplu eylem ve önceden işaretli onay yoktur; jeton yalnız bellekte durur.
 //  - W5-K54: atış tetikleyen istek yoktur; yer istasyonu listesi sunucudan gelir, istemci
 //    genişletmez; atış isteği komutları listeden çıkarılır (yalnız daraltma).
 
 import type { A3Baglanti } from './baglanti';
+import { kayittanMi } from './cerceve';
 import { hataIletisi } from './hata';
-import { A3Hatasi } from './http';
+import { A3Hatasi, GONDERILEMEDI } from './http';
 import type { KomutKaydi, KomutYoneticisi } from './komut';
 
 export type GirdiAdi = 'acil_durdurma' | 'silahlandirma_fisi' | 'emniyet_pimi';
@@ -96,7 +116,7 @@ export type JetonSonucu = { jeton: OnayJetonu } | { hata: { kod: string; ileti: 
 
 /** Ekranda gösterilecek sonuç (W5-K51): üç ayrı durum, hepsi açık yazılı. */
 export interface SonucMetni {
-  baslik: 'GÖNDERİLİYOR' | 'KUYRUKTA — henüz uygulandığı bildirilmedi' | 'UYGULANDI' | 'UYGULANMADI' | 'SONUÇ BİLİNMİYOR';
+  baslik: 'GÖNDERİLİYOR' | 'KUYRUKTA — henüz uygulandığı bildirilmedi' | 'UYGULANDI' | 'UYGULANMADI' | 'GÖNDERİLEMEDİ' | 'GÖNDERİLDİ, SONUÇ DOĞRULANMADI' | 'SONUÇ BİLİNMİYOR';
   sinif: 'vurgu' | 'uyari' | 'iyi' | 'kotu';
   ayrinti: string;
 }
@@ -110,8 +130,21 @@ export function sonucMetni(k: KomutKaydi): SonucMetni {
     case 'uygulandi':
       return { baslik: 'UYGULANDI', sinif: 'iyi', ayrinti: `sunucu bildirdi${k.uygulama_adimi !== null ? ` (adım ${k.uygulama_adimi})` : ''}` };
     case 'reddedildi':
+      // İstek sunucuya HİÇ gönderilemedi (istemci kimliği alınamadı): en açık biçimde yazılır.
+      if (k.hata_kodu === GONDERILEMEDI) {
+        return { baslik: 'GÖNDERİLEMEDİ', sinif: 'kotu', ayrinti: `${k.ileti}. İstek sunucuya gitmedi; hiçbir şey değişmedi. Yeniden basın.` };
+      }
       return { baslik: 'UYGULANMADI', sinif: 'kotu', ayrinti: `${k.gonderildi_mi ? 'sunucu reddetti' : 'istek gönderilmedi'}: ${k.ileti}` };
     default:
+      // Sunucu isteği aldığını bildirdi (komut numarası var) ama nihai sonuç ne canlı olaydan ne HTTP
+      // sorgusundan doğrulanabildi: "uygulandı" yazılmaz.
+      if (k.komut_no !== null) {
+        return {
+          baslik: 'GÖNDERİLDİ, SONUÇ DOĞRULANMADI',
+          sinif: 'uyari',
+          ayrinti: `sunucu isteği aldı (komut #${k.komut_no}) ama uygulandığı doğrulanamadı: ${k.ileti} Durumu yalnız sunucunun bildirdiği gösterge belirler.`,
+        };
+      }
       return { baslik: 'SONUÇ BİLİNMİYOR', sinif: 'uyari', ayrinti: `${k.ileti} İstek uygulanmış olabilir; durumu yalnız sunucunun bildirdiği gösterge belirler.` };
   }
 }
@@ -138,6 +171,8 @@ interface JetonYaniti {
 export class EmniyetIstekleri {
   private jeton_: OnayJetonu | null = null;
   private jetonNedeni_ = '';
+  private jetonNedeniTuru_: OnayJetonu['tur'] | null = null;
+  private jetonNedeniKomut_: string | null = null;
   /** Bekleyen jeton yanıtları kopma, vazgeçme ve yeni istekten sonra kullanılamaz. */
   private jetonNesli = 0;
   private katalog_: KomutTanimi[] | null = null;
@@ -159,11 +194,22 @@ export class EmniyetIstekleri {
       baglanti.abone(
         'emniyet/girdiler',
         (c) => {
+          // Kayıttan izleme (A3-K112): kayıttaki revizyon canlı revizyon değildir, karşılaştırılmaz;
+          // izleme başladıysa bekleyen gevşetme onayı düşer (yalnız daraltma).
+          if (kayittanMi(c)) {
+            this.jetonuDusur('Kayıttan izleme başladı; onay jetonu düştü.');
+            return;
+          }
           const j = this.jeton_;
           if (j !== null && Number(c.yuk.emniyet_rev) > j.emniyet_rev) this.jetonuDusur('Emniyet revizyonu değişti; onay jetonu düştü.');
         },
         10,
       ),
+    );
+    this.kaldir.push(
+      baglanti.abone('calistirma/durum', () => {
+        if (baglanti.izlemede()) this.jetonuDusur('Kayıttan izleme başladı; onay jetonu düştü.');
+      }),
     );
   }
 
@@ -172,6 +218,9 @@ export class EmniyetIstekleri {
     for (const k of this.kaldir) k();
     this.kaldir.length = 0;
     this.jeton_ = null;
+    this.jetonNedeni_ = '';
+    this.jetonNedeniTuru_ = null;
+    this.jetonNedeniKomut_ = null;
   }
 
   dinle(f: () => void): () => void {
@@ -190,11 +239,17 @@ export class EmniyetIstekleri {
   }
 
   private jetonuDusur(neden: string): void {
+    // Nesil her zaman artar: yolda bekleyen jeton yanıtı geri gelemez (W5-K52).
     this.jetonNesli++;
-    const vardi = this.jeton_ !== null;
+    // Neden yalnız gerçekten tutulan bir jeton düştüyse yazılır; ilk bağlantı kurulurken
+    // ya da ilk jeton istenirken "jeton düştü" iletisi gösterilmez.
+    if (this.jeton_ === null) return;
+    const dusen = this.jeton_;
     this.jeton_ = null;
     this.jetonNedeni_ = neden;
-    if (vardi) this.bildir();
+    this.jetonNedeniTuru_ = dusen.tur;
+    this.jetonNedeniKomut_ = dusen.komut ?? null;
+    this.bildir();
   }
 
   /** Elde tutulan onay jetonu; süresi dolduysa düşürülür ve null döner. */
@@ -204,9 +259,12 @@ export class EmniyetIstekleri {
     return this.jeton_;
   }
 
-  /** Jeton düşünce nedeni (ekranda gösterilir); jeton varken boş. */
-  jetonNedeni(): string {
-    return this.jeton_ === null ? this.jetonNedeni_ : '';
+  /** Jeton düşünce nedeni (ekranda gösterilir); jeton varken ya da başka bölüm/komut için boş. */
+  jetonNedeni(tur?: OnayJetonu['tur'], komut?: string): string {
+    if (this.jeton_ !== null) return '';
+    if (tur !== undefined && this.jetonNedeniTuru_ !== tur) return '';
+    if (komut !== undefined && this.jetonNedeniKomut_ !== komut) return '';
+    return this.jetonNedeni_;
   }
 
   /** Jetonun istemci tarafında kalan süresi (ms); jeton yoksa 0. */
@@ -226,20 +284,37 @@ export class EmniyetIstekleri {
 
   // ---------------------------------------------------------------- emniyet girdisi
 
-  /** Emniyeti ARTIRAN değişiklik (tek adım): onay, jeton ve revizyon bağı yoktur (A3-K92, K119). */
+  /**
+   * Bilinen büyük sürüm uyuşmazlığı (A3-K15): o sunucu için istek biçimi tanımlı değildir; kısıtlayan
+   * isteğin gönderilmediği TEK bağlantı durumu budur. Öteki bütün durumlarda (bağlı, kopuk, bağlanıyor,
+   * kapalı, erişim reddedildi) istek HTTP ile denenir; sunucu reddederse ret olduğu gibi yazılır.
+   */
+  private surumEngeli(): string | null {
+    return this.baglanti.bilgi.durum === 'surum_uyusmazligi'
+      ? 'Sunucunun A3 büyük sürümü panelle uyuşmuyor; istek biçimi bu sunucu için tanımlı değil, istek gönderilmedi.'
+      : null;
+  }
+
+  /**
+   * Emniyeti ARTIRAN değişiklik (tek adım): onay, jeton ve revizyon bağı yoktur (A3-K92, K119).
+   * WebSocket durumundan bağımsızdır: telemetri soketi kopukken de istek hemen HTTP ile gider
+   * (dosya başındaki not; bulgu 2). `beklenen_run_id` panelin bildiği son değerdir; kısıtlayan istekte
+   * sunucu bu değeri karar için kullanmaz (A3-K54'ün 1.0.1 ve 1.0.2 notları).
+   */
   artir(s: Secim): Promise<KomutKaydi> | KomutKaydi {
     const h = secimHatasi(s);
     if (h !== null) return this.komutlar.engelle('emniyet_degistir', 'gecersiz_istek', h, secimOzeti(s));
     if (yonu(s) !== 'artiran') return this.komutlar.engelle('emniyet_degistir', 'yon_yanlis', 'Bu yön emniyeti azaltır; iki adımlı gevşetme gerekir.', secimOzeti(s));
-    if (this.baglanti.bilgi.durum !== 'bagli') {
-      return this.komutlar.engelle('emniyet_degistir', 'sunucuya_ulasilamadi', 'Bağlantı yok; istek gönderilmedi. Bağlantı kurulunca yeniden basın.', secimOzeti(s));
-    }
+    const engel = this.surumEngeli();
+    if (engel !== null) return this.komutlar.engelle('emniyet_degistir', 'surum_uyusmazligi', engel, secimOzeti(s));
     const govde: Record<string, unknown> = { beklenen_run_id: this.runId(), girdi: s.girdi, hedef_durum: s.hedef };
     if (s.tup !== undefined) govde.tup = s.tup;
     // Gönderime başlandıktan sonraki her taşıma hatasında sonuç bilinmiyor;
     // WebSocket'in kopuk olması HTTP isteğinin ulaşmadığını kanıtlamaz (W5-K51).
-    return this.komutlar.gonderGenel('emniyet_degistir', () => this.baglanti.http.komut<{ komut_no: number }>('/emniyet/degistir', govde), {
+    // Kimlik eldeyse tek POST hemen gider; yoksa kayıt yeniden denenir (`kisitlayanKomut`; bulgu (c)).
+    return this.komutlar.gonderGenel('emniyet_degistir', () => this.baglanti.http.kisitlayanKomut<{ komut_no: number }>('/emniyet/degistir', govde), {
       ozet: secimOzeti(s),
+      kopuktaIzle: true,
     });
   }
 
@@ -310,7 +385,13 @@ export class EmniyetIstekleri {
     if (typeof y.onay_jetonu !== 'string' || !/^[0-9a-f]{32}$/.test(y.onay_jetonu) || typeof y.gecerlilik_ms !== 'number' || typeof y.emniyet_rev !== 'number') {
       return { hata: { kod: 'yanit_cozulemedi', ileti: hataIletisi('yanit_cozulemedi') } };
     }
-    const rev = this.baglanti.son('emniyet/girdiler')?.yuk.emniyet_rev;
+    // Revizyon yalnız CANLI çerçeveden okunur; izleme sürüyorsa ya da eldeki çerçeve kayıttansa
+    // jeton tutulmaz (canlı durum doğrulanamıyor; yalnız daraltma).
+    const sonGirdi = this.baglanti.son('emniyet/girdiler');
+    const rev = this.baglanti.sonCanli('emniyet/girdiler')?.yuk.emniyet_rev;
+    if (this.baglanti.izlemede() || (sonGirdi !== undefined && kayittanMi(sonGirdi))) {
+      return { hata: { kod: 'izleme_etkin', ileti: 'Kayıttan izleme sürüyor; onay jetonu tutulmadı. İzleme bitince iki adımı baştan yapın.' } };
+    }
     if (nesil !== this.jetonNesli || this.baglanti.bilgi.durum !== 'bagli' ||
         (rev !== undefined && rev !== null && Number(rev) > y.emniyet_rev) ||
         this.simdi() - alindi >= y.gecerlilik_ms - JETON_PAYI_MS) {
@@ -327,13 +408,18 @@ export class EmniyetIstekleri {
     };
     this.jeton_ = j;
     this.jetonNedeni_ = '';
+    this.jetonNedeniTuru_ = null;
+    this.jetonNedeniKomut_ = null;
     this.bildir();
     return { jeton: j };
   }
 
   // ---------------------------------------------------------------- yer istasyonu
 
-  /** `GET /yer_istasyonu/komutlar`: sunucunun listesi; atış isteği komutları çıkarılır (W5-K54). */
+  /**
+   * `GET /yer_istasyonu/komutlar`: sunucunun listesi; atış isteği komutları çıkarılır (W5-K54).
+   * Yalnız HTTP kullanır, WebSocket durumuna bakmaz (bulgu (d3)); başarısız olursa önceki liste korunur.
+   */
   async yerKomutlari(): Promise<{ komutlar: KomutTanimi[]; gizlenen: string[] } | { hata: { kod: string; ileti: string } }> {
     let y: { komutlar?: unknown };
     try {
@@ -358,6 +444,15 @@ export class EmniyetIstekleri {
     return t.onay || t.sinif === 'genisletici';
   }
 
+  /**
+   * WebSocket kopukken de seçilebilen ve gönderilebilen komut: katalogda `daraltici` VE tek adımlı
+   * (A3-K104). Nötr, genişletici ve onay isteyen komutlar soket kopukken kapalıdır. Panelin seçicisi
+   * ve `yerGonder` aynı ölçütü kullanır.
+   */
+  static kopukkenGonderilebilir(t: KomutTanimi): boolean {
+    return t.sinif === 'daraltici' && !EmniyetIstekleri.ikiAdimli(t);
+  }
+
   async yerJetonIste(ad: string, parametreler: Record<string, unknown>): Promise<JetonSonucu> {
     const t = this.tanim(ad);
     if (t === null) return { hata: { kod: 'komut_listede_yok', ileti: hataIletisi('komut_listede_yok') } };
@@ -371,11 +466,25 @@ export class EmniyetIstekleri {
     const ozet = `${ad} ${kanonik(parametreler)}`;
     const t = this.tanim(ad);
     if (t === null) return this.komutlar.engelle('yer_istasyonu_komut', 'komut_listede_yok', hataIletisi('komut_listede_yok'), ozet);
-    if (this.baglanti.bilgi.durum !== 'bagli') {
+    // Kısıtlayan (katalogda `daraltici`, tek adımlı) komut WebSocket durumundan bağımsız gider (A3-K104;
+    // dosya başındaki not). Nötr ve genişletici komutlar bağlantı yokken gönderilmez (değişmedi).
+    const kisitlayan = EmniyetIstekleri.kopukkenGonderilebilir(t);
+    if (kisitlayan) {
+      const engel = this.surumEngeli();
+      if (engel !== null) return this.komutlar.engelle('yer_istasyonu_komut', 'surum_uyusmazligi', engel, ozet);
+    } else if (this.baglanti.bilgi.durum !== 'bagli') {
       return this.komutlar.engelle('yer_istasyonu_komut', 'sunucuya_ulasilamadi', 'Bağlantı yok; komut gönderilmedi.', ozet);
     }
     const gonder = (govde: Record<string, unknown>, cifte: boolean): Promise<KomutKaydi> =>
-      this.komutlar.gonderGenel('yer_istasyonu_komut', () => this.baglanti.http.komut<{ komut_no: number }>('/yer_istasyonu/komut', govde), { cifteEngel: cifte, ozet });
+      this.komutlar.gonderGenel(
+        'yer_istasyonu_komut',
+        // Kısıtlayan komut: kimlik yoksa kayıt yeniden denenir (bulgu (c)). Öteki komutlar eski taşımayla gider.
+        () =>
+          kisitlayan
+            ? this.baglanti.http.kisitlayanKomut<{ komut_no: number }>('/yer_istasyonu/komut', govde)
+            : this.baglanti.http.komut<{ komut_no: number }>('/yer_istasyonu/komut', govde),
+        { cifteEngel: cifte, ozet, kopuktaIzle: kisitlayan },
+      );
     if (!EmniyetIstekleri.ikiAdimli(t)) {
       return gonder({ beklenen_run_id: this.runId(), komut: ad, parametreler }, false);
     }

@@ -447,17 +447,34 @@ void Kopru::Ic::pencere_ac(std::int64_t t_onceki)
     // Toplu komutlar (A1-K36): t_hazır ≤ t_{n−1}; partide ≤ 4, kredi ve kova içinde.
     kredi = std::min<std::int64_t>(kredi + kRc, kCcMax);
     std::size_t yazilan = 0;
-    while (!toplu.empty() && toplu.front().t_hazir <= t_onceki && yazilan < kPartiTopluKomut) {
-        Komut& k = toplu.front();
+    while (yazilan < kPartiTopluKomut) {
+        const bool toplu_hazir = !toplu.empty() && toplu.front().t_hazir <= t_onceki;
+        const bool manual_hazir = manual_bekleyen && manual_bekleyen->t_hazir <= t_onceki &&
+                                  t_onceki - manual_son_t_ns >= Kopru::kManualPeriyotNs;
+        if (!toplu_hazir && !manual_hazir) {
+            break;
+        }
+        // A1-K36: hazır toplu komutların varış sırası, cmd_id sarsa da korunur (A1-K123).
+        const bool manual = manual_hazir &&
+                            (!toplu_hazir || toplu.front().cmd_id - manual_bekleyen->cmd_id < 0x80000000u);
+        Komut& k = manual ? *manual_bekleyen : toplu.front();
         // A1-K129: genişletici, kabul edildiği revizyon değiştiyse gönderilmez.
         if (k.sinif == Sinif::genisletir && k.rev != emn.emniyet_revizyonu) {
             yerel_sonuc(k.cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
                         static_cast<std::uint16_t>(IDAW_REASON_NARROWED));
             ++say.komut_bayat_yetki;
-            toplu.pop_front();
+            // Düşen komut seçildiği kuyruktan çıkarılır (W5-gorev-yukleme düzeltme, Ö-4): `manual` seçiliyken
+            // `toplu`dan çıkarmak boş kuyrukta tanımsız davranış, doluyken ilgisiz bir komutun silinmesi ve
+            // `manual_bekleyen`in sonsuz döngüsü olurdu. `manual` bugün nötr sınıftadır (bu dala girmez).
+            if (manual) {
+                manual_bekleyen.reset();
+            } else {
+                toplu.pop_front();
+            }
             continue;
         }
-        const std::int64_t boy = k.msgid == MAVLINK_MSG_ID_IDA_CMD_GUIDED          ? 56
+        const std::int64_t boy = manual                                             ? Kopru::kBoyKomutManual
+                                 : k.msgid == MAVLINK_MSG_ID_IDA_CMD_GUIDED          ? 56
                                  : k.msgid == MAVLINK_MSG_ID_IDA_CMD_MISSION_ITEM ? 59
                                  : k.msgid == MAVLINK_MSG_ID_IDA_CMD_FC           ? 29
                                  : k.msgid == MAVLINK_MSG_ID_IDA_CMD_PARAM_SET    ? 26
@@ -477,7 +494,12 @@ void Kopru::Ic::pencere_ac(std::int64_t t_onceki)
         kova -= 1.0;
         kredi -= boy;
         pen_bayt += komut_yaz(k);
-        toplu.pop_front();
+        if (manual) {
+            manual_son_t_ns = t_onceki;
+            manual_bekleyen.reset();
+        } else {
+            toplu.pop_front();
+        }
         ++yazilan;
     }
     say.komut_ertelendi += toplu.empty() ? 0u : (toplu.front().t_hazir <= t_onceki ? 1u : 0u);
@@ -728,6 +750,48 @@ bool Kopru::yuva_tamam(std::uint32_t seq) const
     return it != ic_->yuvalar.end() && ic_->yuva_tamam(it->second);
 }
 
+std::optional<std::uint32_t> Kopru::bariyer_yuvasi(std::uint64_t adim_no) const
+{
+    if (ic_->durum != OturumDurumu::kosuyor) {
+        return std::nullopt;
+    }
+    const auto ay = ic_->adim_yuva.find(adim_no);
+    if (ay == ic_->adim_yuva.end()) {
+        return std::nullopt;
+    }
+    const auto yv = ic_->yuvalar.find(ay->second);
+    if (yv == ic_->yuvalar.end() || yv->second.islendi || ic_->yuva_tamam(yv->second)) {
+        return std::nullopt;
+    }
+    return ay->second;
+}
+
+void Kopru::bariyer_basla(std::uint32_t seq, std::int64_t duvar_ns)
+{
+    ic_->bariyer_bas = duvar_ns;
+    ic_->bariyer_seq = seq;
+}
+
+std::int64_t Kopru::bariyer_bitir(std::int64_t duvar_ns)
+{
+    Ic& i = *ic_;
+    if (i.bariyer_bas < 0) {
+        return 0;
+    }
+    const std::int64_t sure = std::max<std::int64_t>(0, duvar_ns - i.bariyer_bas);
+    i.bariyer_bas = -1;
+    if (sure > 0) {
+        ++i.say.bariyer_bekleme;
+        i.say.calistirma_gecersiz |= kGecBariyer;   // A1-K79
+        for (auto& [seq, y] : i.yuvalar) {
+            if (seq != i.bariyer_seq && !y.islendi && y.tamam_duvar < 0 && y.son_tarih >= 0) {
+                y.son_tarih += sure;                // A1-K108: W(t) bekleme kadar kaydı
+            }
+        }
+    }
+    return sure;
+}
+
 std::optional<YanitBilgisi> Kopru::yanit(std::uint32_t seq) const
 {
     const mavlink_ida_actuator_t* a = ic_->gecen_yanit.bul(seq);
@@ -773,6 +837,10 @@ std::size_t Kopru::Ic::komut_yaz(Komut& k)
     case MAVLINK_MSG_ID_IDA_CMD_GUIDED:
         k.guided.sess = sess_;
         cerceve(k.msgid, &k.guided, sizeof k.guided, &n);
+        break;
+    case MAVLINK_MSG_ID_IDA_CMD_MANUAL:
+        k.manual.sess = sess_;
+        cerceve(k.msgid, &k.manual, sizeof k.manual, &n);
         break;
     case MAVLINK_MSG_ID_IDA_CMD_PARAM_SET:
         k.param.sess = sess_;
@@ -830,8 +898,20 @@ std::uint32_t Kopru::Ic::komut_ekle(Komut k)
         ++say.komut_oturumsuz;
         return k.cmd_id;
     }
+    if (k.msgid == MAVLINK_MSG_ID_IDA_CMD_MANUAL) {
+        if (manual_bekleyen) {
+            yerel_sonuc(manual_bekleyen->cmd_id, static_cast<std::uint8_t>(IDAW_ACK_ACCEPTED),
+                        static_cast<std::uint16_t>(IDAW_REASON_COALESCED));
+            ++say.komut_birlestirildi;
+        }
+        k.manual.cmd_id = k.cmd_id;
+        manual_bekleyen = k;
+        return k.cmd_id;
+    }
     if (k.sinif == Sinif::daraltir) {
-        ++dar_komut_bekleyen;   // A1-K106 (1): sonraki fizik sınırında revizyon artar
+        if (!k.rev_sayildi) {
+            ++dar_komut_bekleyen;   // A1-K106 (1): sonraki fizik sınırında revizyon artar
+        }
         const auto t = static_cast<std::size_t>(k.dar_tur);
         dar_doldur(t);
         // W4-duraklat (A1-K41): duran kipte tele yazılmaz; tür başına bekler (birleştirilir, düşmez).
@@ -855,7 +935,37 @@ std::uint32_t Kopru::Ic::komut_ekle(Komut k)
     return k.cmd_id;
 }
 
-std::uint32_t Kopru::komut_basit(std::uint8_t type, std::uint16_t arg, std::int64_t t_ns, std::uint8_t kaynak)
+Kopru::KomutEtkisi Kopru::basit_etkisi(std::uint8_t type, std::uint16_t arg)
+{
+    if (type == IDAW_CMD_TYPE_DISARM || (type == IDAW_CMD_TYPE_SET_MODE && arg >= 2u && arg <= 5u)) {
+        return KomutEtkisi::daraltir;
+    }
+    if (type == IDAW_CMD_TYPE_ARM || type == IDAW_CMD_TYPE_FAILSAFE_RESET ||
+        (type == IDAW_CMD_TYPE_SET_MODE && (arg == 6u || arg == 7u))) {
+        return KomutEtkisi::genisletir;
+    }
+    return KomutEtkisi::notr;
+}
+
+Kopru::KomutEtkisi Kopru::fc_etkisi(std::uint8_t op)
+{
+    if (op == IDAW_FC_OP_DISARM || op == IDAW_FC_OP_ABORT) {
+        return KomutEtkisi::daraltir;
+    }
+    if (op == IDAW_FC_OP_ARM || op == IDAW_FC_OP_FIRE || op == IDAW_FC_OP_RESET || op == IDAW_FC_OP_TEST_ENTER) {
+        return KomutEtkisi::genisletir;
+    }
+    return KomutEtkisi::notr;
+}
+
+void Kopru::daraltici_say() { ++ic_->dar_komut_bekleyen; }
+
+bool Kopru::daraltici_bekliyor() const { return ic_->dar_komut_bekleyen > 0u; }
+
+std::uint32_t Kopru::durum_cerceve_boyu() { return MAVLINK_MSG_ID_IDA_STATUS_LEN + 12u; }
+
+std::uint32_t Kopru::komut_basit(std::uint8_t type, std::uint16_t arg, std::int64_t t_ns, std::uint8_t kaynak,
+                                 bool revizyon_sayildi)
 {
     Ic& i = *ic_;
     Komut k;
@@ -864,15 +974,17 @@ std::uint32_t Kopru::komut_basit(std::uint8_t type, std::uint16_t arg, std::int6
     k.basit.type = type;
     k.basit.arg = arg;
     k.basit.source = kaynak;
-    if (type == IDAW_CMD_TYPE_DISARM) {
+    k.rev_sayildi = revizyon_sayildi;
+    switch (basit_etkisi(type, arg)) {
+    case KomutEtkisi::daraltir:
         k.sinif = Sinif::daraltir;
-        k.dar_tur = 0;
-    } else if (type == IDAW_CMD_TYPE_SET_MODE && arg >= 2u && arg <= 5u) {
-        k.sinif = Sinif::daraltir;
-        k.dar_tur = 1;
-    } else if (type == IDAW_CMD_TYPE_ARM || type == IDAW_CMD_TYPE_FAILSAFE_RESET ||
-               (type == IDAW_CMD_TYPE_SET_MODE && (arg == 6u || arg == 7u))) {
+        k.dar_tur = type == IDAW_CMD_TYPE_DISARM ? 0 : 1;
+        break;
+    case KomutEtkisi::genisletir:
         k.sinif = Sinif::genisletir;
+        break;
+    case KomutEtkisi::notr:
+        break;
     }
     return i.komut_ekle(k);
 }
@@ -895,6 +1007,18 @@ std::uint32_t Kopru::komut_guided(const GuidedHedef& h, std::int64_t t_ns, std::
     k.guided.source = kaynak;
     return ic_->komut_ekle(k);
 }
+
+std::uint32_t Kopru::komut_manual(const std::array<float, 6>& eksenler, std::int64_t t_ns, std::uint8_t kaynak)
+{
+    Komut k;
+    k.msgid = MAVLINK_MSG_ID_IDA_CMD_MANUAL;
+    k.t_hazir = t_ns;
+    std::copy(eksenler.begin(), eksenler.end(), k.manual.axes);
+    k.manual.source = kaynak;
+    return ic_->komut_ekle(k);
+}
+
+bool Kopru::manual_bekliyor() const { return ic_->manual_bekleyen.has_value(); }
 
 std::uint32_t Kopru::komut_gorev_ogesi(const GorevOgesi& g, std::int64_t t_ns, std::uint8_t kaynak)
 {
@@ -929,25 +1053,27 @@ std::uint32_t Kopru::komut_param_set(std::uint16_t param_id, std::uint8_t param_
     return ic_->komut_ekle(k);
 }
 
-std::uint32_t Kopru::komut_fc(std::uint8_t op, std::uint8_t tube, std::int64_t t_ns, std::uint8_t kaynak)
+std::uint32_t Kopru::komut_fc(std::uint8_t op, std::uint8_t tube, std::int64_t t_ns, std::uint8_t kaynak,
+                              bool revizyon_sayildi)
 {
     Komut k;
+    k.rev_sayildi = revizyon_sayildi;
     k.msgid = MAVLINK_MSG_ID_IDA_CMD_FC;
     k.t_hazir = t_ns;
     k.fc.op = op;
     k.fc.tube = tube;
     k.fc.source = kaynak;
-    if (op == IDAW_FC_OP_DISARM) {
+    switch (fc_etkisi(op)) {
+    case KomutEtkisi::daraltir:   // FC_DISARM, FC_ABORT: iki tüp
         k.sinif = Sinif::daraltir;
-        k.dar_tur = 2;
+        k.dar_tur = op == IDAW_FC_OP_DISARM ? 2 : 3;
         k.fc.tube = 255u;
-    } else if (op == IDAW_FC_OP_ABORT) {
-        k.sinif = Sinif::daraltir;
-        k.dar_tur = 3;
-        k.fc.tube = 255u;
-    } else if (op == IDAW_FC_OP_ARM || op == IDAW_FC_OP_FIRE || op == IDAW_FC_OP_RESET ||
-               op == IDAW_FC_OP_TEST_ENTER) {
+        break;
+    case KomutEtkisi::genisletir:
         k.sinif = Sinif::genisletir;
+        break;
+    case KomutEtkisi::notr:
+        break;
     }
     return ic_->komut_ekle(k);
 }

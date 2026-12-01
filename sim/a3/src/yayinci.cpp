@@ -107,6 +107,43 @@ bool Yayinci::olay(std::int64_t t_ns, const yuk_olay& o) noexcept
     return true;
 }
 
+bool Yayinci::izleme_kare(std::uint16_t kanal_indeks, std::uint64_t anahtar, std::int64_t t_ns,
+                         std::uint32_t sira, std::span<const std::uint8_t> yuk) noexcept
+{
+    if (yuk.size() > kYukAzamiBayt) {
+        return false;
+    }
+    auto& halka = ic_->telemetri;
+    auto* p = halka.ayir(kTelemetriBaslik + yuk.size());
+    if (p == nullptr) {
+        return false;
+    }
+    yaz_u16(p, kanal_indeks);
+    yaz_u16(p + 2, 2u);  // halka içi kaynak_kayit işareti
+    yaz_u32(p + 4, sira);
+    yaz_u64(p + 8, anahtar);
+    yaz_i64(p + 16, t_ns);
+    if (!yuk.empty()) {
+        std::memcpy(p + kTelemetriBaslik, yuk.data(), yuk.size());
+    }
+    halka.yayinla();
+    return true;
+}
+
+bool Yayinci::izleme_isareti(IzlemeIsareti isaret) noexcept
+{
+    auto& halka = ic_->telemetri;
+    auto* p = halka.ayir(kTelemetriBaslik);
+    if (p == nullptr) {
+        return false;
+    }
+    std::memset(p, 0, kTelemetriBaslik);
+    yaz_u16(p, kIzlemeIsareti);
+    yaz_u16(p + 2, static_cast<std::uint16_t>(isaret));
+    halka.yayinla();
+    return true;
+}
+
 bool Yayinci::komut_sonucu(const KomutSonucuGirdisi& s) noexcept
 {
     Ic& ic = *ic_;

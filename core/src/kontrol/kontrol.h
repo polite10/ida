@@ -23,7 +23,8 @@
  * (basılı, bayat ya da init'ten beri hiç gevşememiş; A4-K116, W5-K4; ida_kon_acil_kisitli):
  *  1. Çıktı nötrdür: ida_kon_cikti sekiz komutu tam 0.0f verir (kip, silah durumu ve görevden
  *     bağımsız; değerin kısıtlayana döndüğü çağrı dahil). Bu kapı kontrolcünün iç durumuna
- *     bakmaz; is_safe ve thr_valid değişmez (A4-K55'in koşulları kapalı listedir).
+ *     bakmaz. W5-K71: kalkış step'ine kadar kabul edilen tick ve IMU_REJECTED çağrılarında
+ *     thr_valid = is_safe = 1 olur; OK step'in is_safe sınıfı değişmez (W5-K27(d)).
  *  2. Birikimli durum sıfırdır ve birikmez: integraller, derinlik ve yön referansları, itki
  *     değişim hızı belleği (f[]) ve tahsisin doyma belleği her çağrıda (ida_kon_acil_izle;
  *     reddedilen ve out NULL çağrıda da) ve her etkin adımda (ida_kon_hesapla) sıfırlanır.
@@ -43,10 +44,31 @@
  *     (d_ref_var = psi_ref_var = 0). T = 0: çarpan her adımda 1. SESSION_START süren rampayı
  *     baştan başlatır (zaman tabanı yenilenir).
  *  4. Sim tarafındaki nötrlemeden (A1-K85) bağımsızdır ve onun yerine geçmez.
- * Silah durumu, kip ve saklı hedefler bu kuralla değişmez. Kuşkuda kısıtlayan: etkin değerin
- * tanımsız biti varsa ya da mandal (acil_mandal) tutarsızsa çıktı nötrdür.
+ * Silah durumu, kip ve saklı hedefler bu kuralla değişmez; tek istisna saklı MANUAL eksenleridir
+ * (aşağıda: acil durdurmada bırakılırlar). Kuşkuda kısıtlayan: etkin değerin tanımsız biti varsa
+ * ya da mandal (acil_mandal) tutarsızsa çıktı nötrdür.
  *
- * MANUAL komutu (A4-K49) bu sürümde uygulanmaz: UNSUPPORTED / NONE (A4-K124).
+ * MANUAL (A4-K49): MANUAL'da altı kuvvet/moment, STABILIZE'da üç kuvvet/üç hız,
+ * DEPTH_HOLD'da X/Y kuvvet, Z dikey hız, N yön hızı. Ölçekler MAN_TAU_*, MAN_OMEGA_*,
+ * MAN_W_MAX parametreleridir; bütün mevcut kontrol kapıları ve sınırları korunur.
+ *
+ * EMNİYET — saklı MANUAL eksenlerinin bırakılması (W5-cekirdek-manual-emniyet; hepsi yalnız
+ * daraltır). Saklı eksenler (manual_var = 1) şu durumlarda bırakılır ve itki için saklama
+ * koşullarını karşılayan YENİ bir MANUAL komutu gerekir:
+ *  1. Etkin acil durdurma kısıtlayan görüldüğünde (ida_kon_acil_kisitli): her çağrının başında
+ *     ve kabul edilen çağrıda komutlardan önce (ida_kon_manual_izle; reddedilen ve out NULL
+ *     çağrıda da), ayrıca kontrolün acil durdurma sıfırlamasının yapıldığı her yerde
+ *     (acil_sifirla: ida_kon_acil_izle kancası ve ida_kon_hesapla). Acil durdurma bırakılınca
+ *     eski eksen geri gelmez.
+ *  2. Kabul edildikleri andan başlayarak IDA_KON_MANUAL_SURE_TAHMIN_MS içinde yeni bir MANUAL
+ *     komutuyla yenilenmediklerinde (MANUAL, STABILIZE ve DEPTH_HOLD için aynı). Saat komut
+ *     bağlamının now_w'sidir (GCS kalp atışı ve öteki arıza süreleriyle aynı saat). Süre
+ *     dolunca davranış "eksen yok" durumudur: kipin kendi tutma davranışı sürer.
+ *  3. Gerçek geçiş yapan ARM (silahlılık 0 → 1) ve FAILSAFE_RESET'te (mandallı arıza kümesi ya
+ *     da arıza düzeyi değişti); etkisiz kabuller eksenlere dokunmaz (savunma derinliği; komut
+ *     dağıtıcısı ida_kon_manual_birak'ı çağırır).
+ * Önceki kurallar (silahsızlanma, kip daraltması/değişimi, oturum sonu, HOLD ve üstü arıza,
+ * GCS_1) değişmedi.
  */
 #ifndef IDA_CORE_KONTROL_H
 #define IDA_CORE_KONTROL_H
@@ -135,6 +157,12 @@ typedef struct {
 
 /* ---- Durum ------------------------------------------------------------------------------- */
 
+/* Saklı MANUAL eksenlerinin geçerlilik süresi, ms (W5-cekirdek-manual-emniyet; mimar kararı;
+   EMNİYET). TAHMİN: 500 ms ölçülmedi; gerekçesi panelin en çok 20 Hz, A1 profilinin 50 Hz
+   göndermesidir (ardışık komut aralığı 50 ms ve 20 ms; süre en az on aralık). Bu aşamada
+   derleme zamanı sabitidir; parametre değildir (parametre tablosu ve özeti değişmez). */
+#define IDA_KON_MANUAL_SURE_TAHMIN_MS 500u
+
 #define IDA_KON_GEO_SAYI   48u /* 0x0501–0x0530 */
 #define IDA_KON_MODEL_SAYI 8u  /* 0x0531–0x0538 */
 
@@ -172,6 +200,9 @@ typedef struct {
     uint8_t cokme;                 /* 1: son adımda sayısal çökme                          */
 
     uint8_t t_var;
+    uint8_t manual_var;
+    uint8_t manual_mode;
+    float manual_axes[6];     /* A4-K49; yalnız son kabul edilen komut */
     /* Acil durdurma (W5-kontrol-acil; EMNİYET). acil_mandal: 1 = etkin acil durdurma kısıtlayan
        görüldü ve o günden beri rampa başlatılmadı (0 dışındaki her değer kurulu sayılır);
        çıktı nötrdür. rampa_var: 1 = kalkış rampası sürüyor, rampa_t0_ns rampanın sayıldığı
@@ -180,6 +211,9 @@ typedef struct {
     uint8_t rampa_var;
     int64_t t_onceki_ns;
     int64_t rampa_t0_ns;
+    /* Saklı MANUAL eksenlerinin kabul edildiği çağrının now_w'si (ns; komut bağlamının saati).
+       Yalnız manual_var = 1 iken anlamlıdır (W5-cekirdek-manual-emniyet; EMNİYET). */
+    int64_t manual_t_ns;
 
 } ida_kon_t;
 
@@ -187,9 +221,26 @@ void ida_kon_kur(ida_kon_t *k);
 /* SESSION_START: döngü durumu sıfırlanır (önbellek korunur); süren kalkış rampası baştan
    başlar (acil durdurma mandalı ve rampa başka türlü değişmez). */
 void ida_kon_oturum_basi(ida_kon_t *k);
-/* MANUAL (tablo 3.17; A4-K49): bu sürümde UNSUPPORTED. */
-void ida_kon_komut(ida_kon_t *k, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
+/* MANUAL biçim denetimi sonra canlı kip; yalnız saklı eksenleri ve kabul anını (b->now_w)
+   değiştirir. */
+void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
                    ida_cmd_result_t *r);
+/* Her çağrıda daraltmadan sonra (reddedilen ve out NULL çağrıda da), kabulde ayrıca görev
+   adımı sonrası komutlardan önce. Silahsızlanma, kip daraltma/değişimi, HOLD ve üstü arıza,
+   GCS_1, etkin acil durdurma kısıtı (EMNİYET; acil durdurma bırakılınca eski eksen geri
+   gelmez) ve süre aşımında (now_ns − kabul anı ≥ IDA_KON_MANUAL_SURE_TAHMIN_MS; kabul anı
+   negatif ya da gelecekteyse de: kuşkuda kısıtlayan) eski manuel istek bırakılır. now_ns:
+   çağrının kullanılan now_w'si (ida_kon_komut'un sakladığı saatle aynı). Yalnız manual_var'ı
+   0'a götürür. */
+void ida_kon_manual_izle(ida_kon_t *k, const ida_emn_t *e, uint8_t fs, bool gcs_kayip,
+                         int64_t now_ns);
+/* Saklı MANUAL eksenlerini koşulsuz bırakır (yalnız manual_var'ı 0'a götürür). Komut
+   dağıtıcısı gerçek geçiş yapan ARM ve FAILSAFE_RESET'ten sonra çağırır (savunma derinliği;
+   etkisiz kabulde çağırmaz). */
+void ida_kon_manual_birak(ida_kon_t *k);
+/* MANUAL isteğini mevcut görev isteğine ekler (güdümün en az irtifa kapısından önce). Etkin
+   acil durdurma kısıtlayanken istek eklenmez. */
+void ida_kon_manual_istek(const ida_core_t *c, ida_kon_istek_t *i);
 /* Bir adımın girdilerini çekirdekten toplar (istek, nav, armed, kısıt, kestirim düzeyi). */
 void ida_kon_girdi_topla(const ida_core_t *c, ida_kon_girdi_t *g);
 /* Yalnız step OK'ta: ida_kon_girdi_topla + ida_kon_hesapla; ardından kontrolün iptal biti

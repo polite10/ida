@@ -7,6 +7,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { KISITLAYAN_DENEME } from '../src/a3/http';
+import type { KomutAyari } from '../src/a3/komut';
 import { acilDurdurmaSeridi } from '../src/ortak/acil';
 import { kosul } from './yardimci-komut';
 import { bellekKur, KALDIR, kapi } from './yardimci-emniyet';
@@ -82,8 +84,8 @@ class SahteDugum {
 
 (globalThis as unknown as { document: unknown }).document = { createElement: (etiket: string) => new SahteDugum(etiket) };
 
-async function yeni() {
-  const k = await bellekKur();
+async function yeni(komutAyari?: KomutAyari, baslangic?: { kayitHata?: boolean }) {
+  const k = await bellekKur(komutAyari, baslangic);
   const kok = acilDurdurmaSeridi(k.baglanti, k.em, k.komutlar).kok as unknown as SahteDugum;
   return { ...k, dugme: kok.bul('acil-dugme'), gosterge: kok.bul('acil-durum'), sonuc: kok.bul('acil-sonuc') };
 }
@@ -107,15 +109,98 @@ test('ACİL DURDUR: gösterge sunucu verisi gelmeden değişmez', async (t) => {
   assert.equal(o.post('/emniyet/onay_jetonu'), 0);
 });
 
-test('ACİL DURDUR: bağlantı kopukken şerit UYGULANMADI yazar, gösterge bayat işaretlenir', async (t) => {
+// Sol akşam incelemesi 2026-12-01, bulgu 2 (K21). Beklenti sözleşmeden: kısıtlayan istek tek adımlıdır ve
+// bayat çalıştırma kimliği / revizyon yüzünden reddedilmez (A3-K92, K119; A3-K54'ün 1.0.1 ve 1.0.2 notları);
+// nihai sonuç `GET /komutlar/{komut_no}` ile de öğrenilir (A3-K60). Önceki beklenti ("kopuk bağlantıda hiç
+// istek başlatılmaz, UYGULANMADI") bilerek değişti.
+test('ACİL DURDUR: soket kopukken istek HTTP ile gider; sonuç HTTP sorgusundan UYGULANDI, gösterge bayat kalır', async (t) => {
+  const o = await yeni();
+  t.after(o.kapat);
+  o.baglanti.kapat(); // telemetri soketi kapalı; HTTP taşıması hâlâ yanıt veriyor
+  assert.notEqual(o.baglanti.bilgi.durum, 'bagli');
+  o.dugme.tikla();
+  await kosul(() => o.post('/emniyet/degistir') === 1, 3000, 'soket kopukken POST /emniyet/degistir gitti');
+  const g = o.istekler.find((i) => i.yol === '/emniyet/degistir')!.govde;
+  assert.equal(g.girdi, 'acil_durdurma');
+  assert.equal(g.hedef_durum, 'basili');
+  assert.ok('beklenen_run_id' in g, 'beklenen_run_id şemada zorunlu (A3-K54, 1.0.2 notu)');
+  for (const yasak of ['onay', 'onay_jetonu', 'beklenen_emniyet_rev']) assert.equal(g[yasak], undefined, `kısıtlayan istek ${yasak} taşımaz`);
+  await kosul(() => o.sonuc.textContent.startsWith('UYGULANDI'), 3000, 'şeritte UYGULANDI (HTTP sorgusundan)');
+  assert.ok(o.istekler.some((i) => /^\/komutlar\/\d+$/.test(i.yol)), 'sonuç GET /komutlar/{komut_no} ile soruldu');
+  // Gösterge yalnız sunucu çerçevesinden değişir: soket kopukken eski değer BAYAT işaretiyle kalır.
+  assert.match(o.gosterge.textContent, /^sunucu: serbest.*BAYAT/);
+  assert.equal(o.post('/emniyet/degistir'), 1, 'istek yinelenmedi');
+  assert.equal(o.post('/emniyet/onay_jetonu'), 0);
+});
+
+test('ACİL DURDUR: soket kopukken sonuç doğrulanamazsa GÖNDERİLDİ, SONUÇ DOĞRULANMADI yazar (UYGULANDI yazmaz)', async (t) => {
+  const o = await yeni({ sureMs: 400, yoklamaMs: 50 });
+  t.after(o.kapat);
+  o.sorgu.durum = 'kuyrukta'; // sunucu isteği aldı ama uyguladığını bildirmiyor
+  o.baglanti.kapat();
+  const gorulen: string[] = [];
+  o.komutlar.dinle(() => gorulen.push(o.sonuc.textContent));
+  o.dugme.tikla();
+  await kosul(() => o.sonuc.textContent.startsWith('GÖNDERİLDİ, SONUÇ DOĞRULANMADI'), 3000, 'şeritte GÖNDERİLDİ, SONUÇ DOĞRULANMADI');
+  assert.ok(!gorulen.some((m) => m.startsWith('UYGULANDI')), 'hiçbir anda UYGULANDI yazılmadı');
+  assert.equal(o.post('/emniyet/degistir'), 1, 'istek yinelenmedi');
+});
+
+// Sol dar denetimi 2026-12-01, bulgu (c) (K21). Beklenti sözleşmeden: durum değiştiren istek `Ida-Istemci`
+// kimliği olmadan kabul edilmez (A3-K50); kimlik alınamıyorsa acil durdurma isteği HİÇ oluşmamıştır. Panel bunu
+// "gönderildi / kuyrukta / uygulandı" gibi göstermez (W5-K51); kısıtlayan istek tek adımlıdır, yeniden basmak
+// engellenmez (A3-K92).
+test('ACİL DURDUR: istemci kimliği hiç alınamazsa ACİL DURDURMA GÖNDERİLEMEDİ yazar; UYGULANDI/KUYRUKTA yazmaz; yeniden basınca gider', async (t) => {
+  const o = await yeni(undefined, { kayitHata: true });
+  t.after(o.kapat);
+  o.baglanti.kapat(); // soket yok; arka plan kimlik alımı da durdu (deneme sayısı belirli olsun)
+  assert.equal(o.baglanti.http.istemciVar(), false, 'panelin istemci kimliği yok');
+  const gorulen: string[] = [];
+  o.komutlar.dinle(() => gorulen.push(o.sonuc.textContent));
+  const once = o.ag.kayitDeneme;
+  o.dugme.tikla();
+  await kosul(() => o.sonuc.textContent.startsWith('ACİL DURDURMA GÖNDERİLEMEDİ: sunucuya ulaşılamıyor'), 5000, 'şeritte ACİL DURDURMA GÖNDERİLEMEDİ');
+  assert.equal(o.ag.kayitDeneme - once, KISITLAYAN_DENEME, 'kayıt sınırlı sayıda yeniden denendi');
+  assert.equal(o.post('/emniyet/degistir'), 0, 'acil durdurma isteği hiç oluşmadı');
+  assert.match(o.sonuc.textContent, /YENİDEN BASIN/);
+  assert.ok(o.sonuc.sinifVar('kotu'), 'sonuç satırı hata sınıfında');
+  for (const m of gorulen) {
+    assert.doesNotMatch(m, /UYGULANDI|KUYRUKTA|GÖNDERİLDİ/, `"${m}": gönderildi/uygulandı izlenimi yok`);
+  }
+  assert.match(o.gosterge.textContent, /^sunucu: serbest.*BAYAT/, 'gösterge değişmedi');
+  // Kullanıcı yeniden basabilir: kayıt bu kez alınır, acil durdurma isteği gider.
+  o.ag.kayitHata = false;
+  o.dugme.tikla();
+  await kosul(() => o.post('/emniyet/degistir') === 1, 3000, 'yeniden basışta POST /emniyet/degistir');
+  await kosul(() => o.sonuc.textContent.startsWith('UYGULANDI'), 3000, 'şeritte UYGULANDI (HTTP sorgusundan)');
+  assert.equal(o.post('/emniyet/degistir'), 1, 'asıl istek yinelenmedi');
+});
+
+test('ACİL DURDUR: kimlik yokken kayıt ilk denemelerde düşerse yeniden denenir ve ardından istek gider', async (t) => {
+  const o = await yeni(undefined, { kayitHata: true });
+  t.after(o.kapat);
+  o.baglanti.kapat();
+  const once = o.ag.kayitDeneme;
+  o.dugme.tikla();
+  await kosul(() => o.ag.kayitDeneme - once >= 2, 3000, 'iki kayıt denemesi düştü');
+  assert.equal(o.post('/emniyet/degistir'), 0);
+  assert.ok(o.sonuc.textContent.startsWith('GÖNDERİLİYOR'), o.sonuc.textContent);
+  o.ag.kayitHata = false; // sonraki kayıt denemesi başarılı
+  await kosul(() => o.post('/emniyet/degistir') === 1, 3000, 'kayıt alınınca POST /emniyet/degistir');
+  const g = o.istekler.find((i) => i.yol === '/emniyet/degistir')!.govde;
+  assert.equal(g.girdi, 'acil_durdurma');
+  assert.equal(g.hedef_durum, 'basili');
+  await kosul(() => o.sonuc.textContent.startsWith('UYGULANDI'), 3000, 'şeritte UYGULANDI (HTTP sorgusundan)');
+  assert.equal(o.post('/emniyet/degistir'), 1, 'asıl istek bir kez gitti');
+});
+
+test('soket kopukken gevşetme (acil durdurmayı bırakma) gönderilmez: jeton alınamaz', async (t) => {
   const o = await yeni();
   t.after(o.kapat);
   o.baglanti.kapat();
-  // HTTP taşıması hâlâ yanıt verebilir; kopuk bağlantıda hiç istek başlatılmaz.
-  o.dugme.tikla();
-  await kosul(() => o.sonuc.textContent.startsWith('UYGULANMADI'), 3000, 'şeritte UYGULANMADI');
-  assert.match(o.sonuc.textContent, /gönderil/);
-  assert.match(o.gosterge.textContent, /^sunucu: serbest.*BAYAT/);
+  assert.ok('hata' in await o.em.jetonIste(KALDIR));
+  assert.equal((await o.em.gevset(KALDIR, true)).gonderildi_mi, false);
+  assert.equal(o.post('/emniyet/onay_jetonu'), 0);
   assert.equal(o.post('/emniyet/degistir'), 0);
 });
 

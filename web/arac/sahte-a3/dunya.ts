@@ -159,7 +159,7 @@ const P360_PERIYOT = Math.round((2 * P360_MENZIL) / (SES_HIZI * P360_N) / 25e-9)
 const P360_ADIM_GRAD = 2;
 const P1D_N = 200;
 
-type CalismaDurumu = 'bos' | 'yuklendi' | 'hazirlaniyor' | 'kosuyor' | 'duraklatildi' | 'bitti' | 'durduruldu' | 'hata';
+type CalismaDurumu = 'bos' | 'yuklendi' | 'hazirlaniyor' | 'kosuyor' | 'duraklatildi' | 'bitti' | 'durduruldu' | 'hata' | 'izleme';
 const DURUM_KOD: Record<CalismaDurumu, number> = {
   bos: 0,
   yuklendi: 1,
@@ -169,6 +169,7 @@ const DURUM_KOD: Record<CalismaDurumu, number> = {
   bitti: 5,
   durduruldu: 6,
   hata: 7,
+  izleme: 8,
 };
 
 interface Ariza {
@@ -274,6 +275,11 @@ export class SahteDunya {
   private ping360Aci = 0;
   private kestirimSapmasi = { n: 0, e: 0, yon: 0 };
   private arizalar: Ariza[] = [];
+  private bekleyenArizalar: {
+    fault_id: string; sinif: number; hedef: string; tur: string; sure_ns: number; zaman_ns: number;
+    sonuc: (kod: string | null) => void;
+  }[] = [];
+  private elleArizaNo = 0;
   private yetkili = { acil: 0, fis: [0, 0], pim: [1, 1], sonAdim: null as number | null, sonKaynak: 0 };
   private kartGoru = { acil: 0, fis: [0, 0], pim: [1, 1] };
   private kartGoruGecmisi: { t: number; acil: number; fis: number[]; pim: number[] }[] = [];
@@ -320,7 +326,8 @@ export class SahteDunya {
       gorev: {
         yukleme_zamani_ns: 0,
         ogeler: [
-          { item_type: 'DIVE_TO', frame: 'NONE', p: [3, 0.25, 0, 0], lat_e7: 0, lon_e7: 0, north_m: 0, east_m: 0, depth: 3 },
+          // Katalog (protocol/komutlar.json, DIVE_TO): p[0] dikey hız 0,05–1 m/s; p[1] derinlik toleransı 0,05–5 m.
+          { item_type: 'DIVE_TO', frame: 'NONE', p: [0.25, 0.25, 0, 0], lat_e7: 0, lon_e7: 0, north_m: 0, east_m: 0, depth: 3 },
           ...YOL_NOKTALARI.map((y) => ({
             item_type: 'WAYPOINT',
             frame: 'LOCAL',
@@ -355,6 +362,10 @@ export class SahteDunya {
   private bosta_ms = 0;
 
   private ilerleIc(ms: number): Uretim[] {
+    if (this.durum === 'izleme') {
+      this.izlemeAdim(ms); // izlemede fizik koşmaz (A3-K113)
+      return this.uretim;
+    }
     if (this.durum !== 'kosuyor' && this.adimBekleyen === 0) {
       this.bosta_ms += ms;
       if (this.bosta_ms >= 100) {
@@ -424,6 +435,55 @@ export class SahteDunya {
     return this.arizalar;
   }
 
+  yeniElleArizaId(): string {
+    this.elleArizaNo++;
+    return `E${this.elleArizaNo}`;
+  }
+
+  arizaElleEkle(
+    faultId: string, sinif: number, hedef: string, tur: string, sureNs: number, baslangicNs: number | null,
+    sonuc: (kod: string | null) => void,
+  ): void {
+    if (baslangicNs !== null && baslangicNs > this.t_ns && this.bekleyenArizalar.length < 64) {
+      this.bekleyenArizalar.push({ fault_id: faultId, sinif, hedef, tur, sure_ns: sureNs, zaman_ns: baslangicNs, sonuc });
+      return;
+    }
+    if (this.arizalar.length >= 256 || (baslangicNs !== null && baslangicNs > this.t_ns)) {
+      this.olay(6, 1, 1, { fault_id: faultId, islem: 'reddedildi', kaynak: 'elle', neden: 'arıza kapasitesi dolu' }, this.adim_no);
+      sonuc('mesgul');
+      return;
+    }
+    const bitisAdimi = sureNs > 0 ? this.adim_no + Math.ceil(sureNs / 1_250_000) : null;
+    this.arizalar.push({
+      fault_id: faultId,
+      sinif,
+      hedef,
+      tur,
+      kaynak: 1,
+      baslangic_adimi: this.adim_no,
+      bitis_adimi: bitisAdimi,
+    });
+    this.olay(6, 0, 1, { fault_id: faultId, islem: 'uygulandi', kaynak: 'elle', uygulama_adimi: this.adim_no }, this.adim_no);
+    this.arizaUret();
+    sonuc(null);
+  }
+
+  arizaKaldir(faultId: string): boolean {
+    const idx = this.arizalar.findIndex((f) => f.fault_id === faultId);
+    if (idx < 0) return false;
+    const [f] = this.arizalar.splice(idx, 1);
+    if (f === undefined) return false;
+    this.olay(
+      6,
+      0,
+      1,
+      { fault_id: f.fault_id, islem: 'kaldirildi', kaynak: f.kaynak === 0 ? 'senaryo' : 'elle', uygulama_adimi: this.adim_no },
+      this.adim_no,
+    );
+    this.arizaUret();
+    return true;
+  }
+
   // ---- Durum makinesi ----
 
   private olay(tur: number, onem: number, kaynak: number, ayrinti: Record<string, unknown>, adim: number | null): void {
@@ -436,6 +496,14 @@ export class SahteDunya {
     this.durum_rev++;
     this.olay(1, 0, 0, { onceki, sonraki, neden }, this.durum === 'kosuyor' || onceki === 'kosuyor' ? this.adim_no : null);
     this.calistirmaDurumuUret();
+    if (sonraki === 'bitti' || sonraki === 'durduruldu') this.bekleyenArizalariReddet();
+  }
+
+  private bekleyenArizalariReddet(): void {
+    for (const ariza of this.bekleyenArizalar.splice(0)) {
+      this.olay(6, 1, 1, { fault_id: ariza.fault_id, islem: 'reddedildi', kaynak: 'elle', neden: 'çalıştırma sona erdi' }, this.adim_no);
+      ariza.sonuc('canli_calistirma_yok');
+    }
   }
 
   /** `baslat`: yeni çalıştırma kimliği, sıfırlanmış sahte araç; durum `hazirlaniyor` (A3-K62, K63). */
@@ -447,6 +515,8 @@ export class SahteDunya {
     this.a = yeniArac();
     this.onceki = yeniArac();
     this.arizalar = [];
+    this.bekleyenArizalar = [];
+    this.elleArizaNo = 0;
     this.zamanCizelgesi.clear();
     this.kestirimSapmasi = { n: 0, e: 0, yon: 0.01 };
     this.sayac = { adim_son_tarih_ihlali: 0, azami_adim_gecikmesi_ns: 0, parti_gonderilen: 0 };
@@ -462,7 +532,13 @@ export class SahteDunya {
    * denetimleri sunucudadır; burada yalnız geçiş yapılır. Kontrol komutu durum geçişi
    * yapmıyorsa `durum_rev` yine bir artar (A3-K122).
    */
-  uygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number }): void {
+  uygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number; run_id?: string; t_ns?: number }): string | null {
+    if (komut.startsWith('izleme_')) return this.izlemeUygula(komut, ek);
+    this.calistirmaUygula(komut, ek);
+    return null;
+  }
+
+  private calistirmaUygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number; run_id?: string; t_ns?: number }): void {
     switch (komut) {
       case 'baslat':
         this.calistirmaBaslat('baslat');
@@ -491,10 +567,14 @@ export class SahteDunya {
         } else this.gecis('durduruldu', 'durdur');
         return;
       case 'sifirla':
+        this.bekleyenArizalariReddet();
         this.run_id = '';
         this.t_ns = 0;
         this.adim_no = 0;
         this.adimBekleyen = 0;
+        this.arizalar = [];
+        this.bekleyenArizalar = [];
+        this.elleArizaNo = 0;
         this.gecis('yuklendi', 'sifirla');
         return;
     }
@@ -502,10 +582,14 @@ export class SahteDunya {
 
   /** `senaryo/yukle` (A3-K77): senaryo değişir, durum `yuklendi` olur. */
   senaryoYukle(ad: string): void {
+    this.bekleyenArizalariReddet();
     this.senaryoAdi = ad;
     this.run_id = '';
     this.t_ns = 0;
     this.adim_no = 0;
+    this.arizalar = [];
+    this.bekleyenArizalar = [];
+    this.elleArizaNo = 0;
     this.gecis('yuklendi', 'senaryo_yukle');
   }
 
@@ -740,8 +824,21 @@ export class SahteDunya {
     const biten = this.arizalar.filter((f) => f.bitis_adimi !== null && this.adim_no >= f.bitis_adimi);
     for (const f of biten) {
       this.arizalar = this.arizalar.filter((x) => x !== f);
-      this.olay(6, 0, 0, { fault_id: f.fault_id, islem: 'bitti', kaynak: 'senaryo', uygulama_adimi: this.adim_no }, this.adim_no);
+      this.olay(
+        6,
+        0,
+        f.kaynak === 0 ? 3 : 0,
+        { fault_id: f.fault_id, islem: 'bitti', kaynak: f.kaynak === 0 ? 'senaryo' : 'elle', uygulama_adimi: this.adim_no },
+        this.adim_no,
+      );
       this.arizaUret();
+    }
+    const baslayan = this.bekleyenArizalar.filter((b) => this.t_ns >= b.zaman_ns);
+    if (baslayan.length > 0) {
+      this.bekleyenArizalar = this.bekleyenArizalar.filter((b) => this.t_ns < b.zaman_ns);
+      for (const b of baslayan) {
+        this.arizaElleEkle(b.fault_id, b.sinif, b.hedef, b.tur, b.sure_ns, null, b.sonuc);
+      }
     }
   }
 
@@ -975,6 +1072,7 @@ export class SahteDunya {
     const q = eulerdenKuaterniyon(o.yatis + 0.003, o.yunuslama - 0.002, yon);
     const c = Math.cos(o.yon);
     const s = Math.sin(o.yon);
+    const sonGorevOgesi = YOL_NOKTALARI.length + 1;
     return {
       kart_t_ns: olcumT,
       acilis_sayaci: this.kartAcilis,
@@ -988,6 +1086,11 @@ export class SahteDunya {
       derinlik_m: o.d + g.d,
       batarya_soc: Math.max(0, o.soc - 0.015),
       adim_suresi_us: Math.round(190 + 25 * this.rnd.duz()),
+      // A3 1.0.4: plan sırası `cozumlenmisSenaryo().gorev.ogeler` ile aynıdır (0 dalış, 1…N yol
+      // noktaları, N+1 yüzeye çıkış). Silahlanmadan önce LOADED (1), sonra RUNNING (2), yüzeye
+      // çıkış bitince COMPLETE (4); COMPLETE'te sıra son öğede kalır (çekirdekteki gibi).
+      gorev_durumu: o.yolNoktasi > YOL_NOKTALARI.length ? 4 : o.silahli ? 2 : 1,
+      gorev_ogesi: Math.min(o.yolNoktasi + 1, sonGorevOgesi),
     };
   }
 
@@ -1443,6 +1546,127 @@ export class SahteDunya {
       tTx,
       `${SENSORLER.ping1d}:0`,
     );
+  }
+
+  // ---- İzleme (W5-kayit-izleme; A3 §4.13, A3-K112…K115; yalnız geliştirme) ----
+
+  /** Sunucu atar: kaydın süresi (ns); kayıt yoksa ya da süresi bilinmiyorsa null. */
+  kayitSuresi: ((kayitRunId: string) => number | null) | null = null;
+  private izleme: {
+    onceki: CalismaDurumu;
+    oncekiRunId: string;
+    oncekiTns: number;
+    oncekiAdim: number;
+    kayitRunId: string;
+    sureNs: number;
+    konumNs: number;
+    oynuyor: boolean;
+    carpan: number;
+  } | null = null;
+
+  private izlemeOlay(islem: string): void {
+    const z = this.izleme!;
+    this.olay(20, 0, 4, { islem, run_id: z.kayitRunId, konum_ns: Math.round(z.konumNs) }, null);
+  }
+
+  /**
+   * `izleme/*` komutunu uygular (dünya adım sınırı). Çalıştırma kimliği izlemede boştur (A3-K124) ve
+   * `t_ns` kayıttaki konumdur (A3-K113). Durumu değiştirmeyen komutlar da `durum_rev`'i artırır (A3-K122).
+   * Oynatma durumu yalnız `izleme_durumu` olaylarıyla bildirilir; `baslat` kaydı duraklatılmış açar.
+   */
+  private izlemeUygula(komut: string, ek: { carpan?: number; run_id?: string; t_ns?: number }): string | null {
+    if (komut === 'izleme_baslat') {
+      const kayitRunId = ek.run_id ?? '';
+      this.izleme = {
+        onceki: this.durum,
+        oncekiRunId: this.run_id,
+        oncekiTns: this.t_ns,
+        oncekiAdim: this.adim_no,
+        kayitRunId,
+        sureNs: this.kayitSuresi?.(kayitRunId) ?? 0,
+        konumNs: 0,
+        oynuyor: false,
+        carpan: 1,
+      };
+      this.run_id = '';
+      this.t_ns = 0;
+      this.adimBekleyen = 0;
+      this.gecis('izleme', 'izleme/baslat');
+      this.izlemeOlay('basladi');
+      return null;
+    }
+    const z = this.izleme;
+    if (z === null) return 'gecersiz_durum';
+    // Ret kuralları gerçek `ida_sim` ile aynıdır (docs/olcumler/W5-kayit-izleme-deneme.md 2e, 2g, 2h):
+    // oynarken ya da kayıt sonunda `oynat`, duraklatılmışken `duraklat` → `gecersiz_durum`; kayıt
+    // sonunun ötesine `ara` → `gecersiz_deger`. Reddedilen komut durumu ve `durum_rev`'i değiştirmez.
+    switch (komut) {
+      case 'izleme_oynat':
+        if (z.oynuyor || z.konumNs >= z.sureNs) return 'gecersiz_durum';
+        z.oynuyor = true;
+        this.durum_rev++;
+        this.izlemeOlay('oynuyor');
+        this.calistirmaDurumuUret();
+        return null;
+      case 'izleme_duraklat':
+        if (!z.oynuyor) return 'gecersiz_durum';
+        z.oynuyor = false;
+        this.durum_rev++;
+        this.izlemeOlay('duraklatildi');
+        this.calistirmaDurumuUret();
+        return null;
+      case 'izleme_ara': {
+        const hedef = ek.t_ns ?? 0;
+        if (!(hedef >= 0) || hedef > z.sureNs) return 'gecersiz_deger';
+        z.konumNs = hedef;
+        this.t_ns = Math.round(z.konumNs);
+        this.durum_rev++;
+        this.izlemeOlay('arandi');
+        // Tam sona aranırsa oynatma durur ve kayıt sonu bildirilir (gerçek sim: `arandi` ardından `kayit_sonu`).
+        if (z.konumNs >= z.sureNs) {
+          z.oynuyor = false;
+          this.izlemeOlay('kayit_sonu');
+        }
+        this.calistirmaDurumuUret();
+        return null;
+      }
+      case 'izleme_hiz':
+        z.carpan = ek.carpan ?? 1;
+        this.durum_rev++;
+        this.calistirmaDurumuUret();
+        return null;
+      case 'izleme_bitir':
+        this.izlemeOlay('bitti');
+        this.izleme = null;
+        this.run_id = z.oncekiRunId;
+        this.t_ns = z.oncekiTns;
+        this.adim_no = z.oncekiAdim;
+        this.gecis(z.onceki, 'izleme/bitir');
+        return null;
+    }
+    return null;
+  }
+
+  /** İzlemede dünya ilerlemez: oynuyorsa yalnız konum; durum çerçevesi 10 Hz tazelenir. */
+  private izlemeAdim(ms: number): void {
+    const z = this.izleme;
+    if (z === null) return;
+    if (z.oynuyor) {
+      z.konumNs = Math.min(z.sureNs, z.konumNs + ms * 1e6 * z.carpan);
+      this.t_ns = Math.round(z.konumNs);
+      if (z.konumNs >= z.sureNs) {
+        z.oynuyor = false;
+        this.izlemeOlay('kayit_sonu');
+        this.calistirmaDurumuUret();
+        this.bosta_ms = 0;
+        return;
+      }
+    }
+    this.bosta_ms += ms;
+    if (this.bosta_ms >= 100) {
+      this.bosta_ms = 0;
+      this.calistirmaDurumuUret();
+    }
   }
 }
 

@@ -920,6 +920,10 @@ int test_geri_kurma()
     }
     const json once = o.durum();
     // z1-hil.toml A5 doğrulamasından geçer ama bu süreç SIL ve seri aygıt verilmemiş: yeni dünya kurulamaz.
+    // AB-256 / A3-K77 ("durum değişmez"; fa6962f): bu uyumsuzluk artık dünya yıkılmadan önce `hazirla`da
+    // (`sim/sunucu/src/senaryo_hizmeti.cpp`) yakalanır; yükleme reddedilir, dünya yıkılıp geri kurulmaz ve
+    // `durum_rev` ARTMAZ (A3-K122 yalnız uygulanan komutlar ve durum geçişleri için artış ister; revizyon hiçbir
+    // zaman azalmaz). Eski davranış (yıkma + geri kurma, `durum_rev` artıyor) AB-256'nın tarif ettiği hatadır.
     const auto y = o.yukle(json{{"ad", "z1-hil.toml"}});
     dogrula(y.durum == 422 && y.kod() == "gecersiz_deger" && y.govde.find("hil") != std::string::npos,
             "kurulamayan yeni dünya: yükle 422 gecersiz_deger, neden bildirildi (" + y.govde.substr(0, 160) + ")");
@@ -927,7 +931,9 @@ int test_geri_kurma()
         return d.value("durum", "") == "yuklendi" && !ozet_al(d).empty() && ozet_al(d) == ozet_al(once);
     }), "önceki senaryo geri kuruldu: durum yuklendi, özet eskisi");
     const json sonra = o.durum();
-    dogrula(sonra.value("durum_rev", 0u) > once.value("durum_rev", 0u), "durum_rev yalnız arttı (" + std::to_string(sonra.value("durum_rev", 0u)) + ")");
+    dogrula(sonra.value("durum_rev", 0u) == once.value("durum_rev", 0u),
+            "reddedilen yükleme durum_rev'i değiştirmedi, azaltmadı (AB-256; " + std::to_string(once.value("durum_rev", 0u)) + " → " +
+                std::to_string(sonra.value("durum_rev", 0u)) + ")");
     const auto kn = o.get("/komutlar/" + std::to_string(y.komut_no()));
     dogrula(kn.durum == 200 && kn.govde.find("reddedildi") != std::string::npos, "yükleme komutunun sonucu reddedildi");
     std::size_t gorulen = o.dunya_sayisi();

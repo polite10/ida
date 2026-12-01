@@ -103,6 +103,10 @@ public:
     std::int64_t zaman_ns() const;     // son işlenen adım sınırı
     Sayaclar sayaclar() const;
 
+    // Kurulu kümenin sabit gerilim hesabı. İtici akımı, anlıktaki itki isteğinden hesaplanır.
+    double sabit_gerilim_itici_akimi(double itki_istegi) const;
+    double sabit_gerilim_paket_akimi(const fizik::DurumAnlik& d) const;
+
 private:
     struct Ic;
     std::unique_ptr<Ic> ic_;

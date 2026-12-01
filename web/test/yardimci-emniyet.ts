@@ -7,7 +7,7 @@ import { kanalBul } from '../src/a3/cerceve';
 import { EmniyetIstekleri } from '../src/a3/emniyet-istek';
 import { KATALOG_OZETI } from '../src/a3/katalog';
 import { cerceveKodla, yukKodla } from '../src/a3/kodlayici';
-import { KomutYoneticisi } from '../src/a3/komut';
+import { KomutYoneticisi, type KomutAyari } from '../src/a3/komut';
 
 export const KALDIR = { girdi: 'acil_durdurma', hedef: 'serbest' } as const;
 
@@ -17,7 +17,11 @@ export function kapi<T>(): { soz: Promise<T>; ac(v: T): void } {
   return { soz, ac };
 }
 
-export async function bellekKur() {
+/**
+ * `baslangic.kayitHata`: `POST /istemciler` baştan itibaren taşıma hatasıyla düşer (panel istemci
+ * kimliği ALAMAZ); test sonradan `ag.kayitHata = false` yaparak kaydı açabilir.
+ */
+export async function bellekKur(komutAyari?: KomutAyari, baslangic: { kayitHata?: boolean } = {}) {
   const hazir = kapi<void>();
   let ws!: BellekWS;
   class BellekWS {
@@ -35,9 +39,11 @@ export async function bellekKur() {
     }
   }
   const istekler: { yol: string; govde: Record<string, unknown> }[] = [];
-  const ag = { hata: false, yanitKayip: false };
+  const ag = { hata: false, yanitKayip: false, kayitHata: baslangic.kayitHata === true, kayitDeneme: 0 };
   const saat = { t: 100_000 };
   const jeton = { kod: 'a'.repeat(32), rev: 1, beklet: null as null | Promise<void> };
+  /** `GET /komutlar/{komut_no}` (A3-K60) yanıtındaki durum; test değiştirebilir. */
+  const sorgu = { durum: 'uygulandi' as 'kuyrukta' | 'uygulandi' | 'reddedildi' };
   let komutNo = 0;
   let sira = 0;
   const kabul = kapi<void>();
@@ -45,6 +51,10 @@ export async function bellekKur() {
     const yol = new URL(String(u)).pathname.replace('/api/v1', '');
     const govde = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
     if (ag.hata) throw new TypeError('taşıma kapalı');
+    if (yol === '/istemciler') {
+      ag.kayitDeneme++;
+      if (ag.kayitHata) throw new TypeError('taşıma kapalı (istemci kaydı)');
+    }
     istekler.push({ yol, govde });
     const json = (v: unknown, status = 200): Response => new Response(JSON.stringify(v), { status });
     if (yol === '/surum') return json({ a3_surumu: '1.0', katalog_ozeti: KATALOG_OZETI });
@@ -62,13 +72,19 @@ export async function bellekKur() {
       }
       return json({ sonuc: 'kuyrukta', komut_no: ++komutNo }, 202);
     }
+    const m = /^\/komutlar\/(\d+)$/.exec(yol);
+    if (m !== null) {
+      // A3-K60: komutun güncel durumu; `uygulandi` iken uygulama adımı da gelir.
+      const no = Number(m[1]);
+      return json(sorgu.durum === 'uygulandi' ? { sonuc: 'kabul', komut_no: no, durum: 'uygulandi', uygulama_adimi: 1 } : { sonuc: 'kabul', komut_no: no, durum: sorgu.durum });
+    }
     assert.fail(`beklenmeyen taşıma isteği: ${yol}`);
   };
   const b = new A3Baglanti({
     taban: 'http://bellek.invalid', jeton: 'e'.repeat(64), fetchIslevi: f,
     WebSocketSinifi: BellekWS as unknown as typeof WebSocket,
   });
-  const komutlar = new KomutYoneticisi(b);
+  const komutlar = new KomutYoneticisi(b, komutAyari);
   const em = new EmniyetIstekleri(b, komutlar, () => saat.t);
   b.baslat();
   await hazir.soz;
@@ -91,7 +107,7 @@ export async function bellekKur() {
   };
   bildir(0);
   return {
-    baglanti: b, komutlar, em, saat, jeton, ag, kabul, bildir, uygulandi, istekler,
+    baglanti: b, komutlar, em, saat, jeton, sorgu, ag, kabul, bildir, uygulandi, istekler,
     post: (yol: string) => istekler.filter((i) => i.yol === yol).length,
     kapat: () => { em.kapat(); komutlar.kapat(); b.kapat(); },
   };

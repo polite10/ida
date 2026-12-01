@@ -63,9 +63,10 @@ public:
     // değerin üstüne hesaplanır.
     std::uint32_t veri_crc_ara() const;
     // Şema ve kanal kaydı; dönen değer MCAP kimliğidir (1'den).
-    std::uint16_t sema_ekle(std::string_view ad, std::string_view kodlama, std::string_view veri);
+    std::uint16_t sema_ekle(std::string_view ad, std::string_view kodlama, std::string_view veri,
+                            bool veri_bolumune_yaz);
     std::uint16_t kanal_ekle(std::string_view konu, std::string_view ileti_kodlamasi, std::uint16_t sema_id,
-                             const AnahtarDeger& metadata);
+                             const AnahtarDeger& metadata, bool veri_bolumune_yaz);
     bool ileti_yaz(std::uint16_t kanal_id, std::uint32_t sira, std::uint64_t log_time, std::uint64_t publish_time,
                    const std::uint8_t* veri, std::size_t n);
     bool ust_veri_yaz(std::string_view ad, const AnahtarDeger& icerik);

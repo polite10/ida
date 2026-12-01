@@ -31,3 +31,61 @@ W4-sunucu-kucuk (#48) ve W5-a2-sunucu (#49; sim tarafında A2 kitaplığı `sim/
 ## Güncelleme (2026-11-25 akşam)
 
 `main`'e girenler #50, #51, #52, #53. Görselleştirici gerçek sim'e bağlı (`viz/calistir.sh --sim scenarios/gorev-havuz-3b.toml`); kayıt kitaplığı `main`'de, bağlama sürüyor (W5-bagla-kayit); görselleştiricinin Windows derlemesi sürüyor (W5-viz-windows). Sıradaki: web uçları ve panelden komut (W5-bagla-kayit `sim/sunucu`'yu bırakınca), W5-atis-platform (emniyet; Fable; sol yenilenmesine yakın), kartta sonar işleme, tekrar sürücüleri, kamera hattı, Windows hedef makinede deneme.
+
+## Güncelleme (2026-12-01)
+
+Kaynak: koda bakılarak yapılan tarama (mimarın bildirdiği; testler duruyor, K35). Tarama sonucu kalan bloklar (yukarıdaki 2026-11-24 tablosundaki yüzdeler eskidir):
+
+- **Kartta sonar işleme:** yer tutucu; çıktısı algılama kaydı olduğu için dağıtılmıyor (K35).
+- **Kayıt tekrar sürücüleri** ve **A3 kayıt/izleme uçları + web paneli:** yok.
+- **Kamera hattı:** yok; sona bırakıldı.
+- **Bağlantı emülatörünün kalan parçaları:** AB-267.
+- **Sonar hesabının işçi iş parçacığına taşınması:** önce `0x424` geçersizliği ayrıştırılmalı (AB-276).
+- **`mission_upload` / `manual` ağ geçidi:** yok.
+- **Süreç gözetmeni:** yok; sona bırakıldı.
+- **Dalga hızlandırması:** AB-269.
+- **Windows'ta deneme:** AB-274.
+
+Bu oturumda bitenler: panelden arıza enjeksiyonu, tek komut başlatıcı ve kılavuz, Windows paket betikleri (denenmedi), 3B görünüm, kart sonar ekranı, A3 görev alanları.
+
+## Güncelleme (2026-12-01 öğleden sonra)
+
+Kaynak: mimarın bildirdiği; testler duruyor (K35), doğrulamalar elle deneme ve derleme düzeyinde.
+
+**Bitenler:** kayıt uçları ve kayıttan izleme (sim + panel); görev yükleme / parametre / elle kumanda (sim + panel); Parametreler paneli; dalga hızlandırması; 3B tamamlama; kart ekranı tur 2; çekirdek elle kumanda emniyeti (W5-K79…K81); bağlantı emülatörü ikinci dilim (yazıldı, ÇALIŞTIRILMADI).
+
+**Kalanlar:**
+
+- `tekrar_fizik` (yarım, `is/w5-tekrar-fizik` dalında) ve öteki tekrar düzeyleri (AB-287).
+- Emülatörün kalanı (AB-267) ve ikinci dilimin ilk koşusu (AB-281).
+- Sonarın dünya iş parçacığından alınması; önce `0x424` ayrıştırılmalı (AB-278).
+- Windows hedef bilgisayarda deneme (AB-274).
+- Süreç gözetmeni.
+- Hiçbir modele verilmeyenler (K34, K35).
+
+**Kamera hattı:** listeden çıkarıldı (mimar yorumu; kullanıcının K44'teki sözüne dayanır, kullanıcı kararı olarak yazılmadı).
+
+## Güncelleme (2026-12-01 akşam)
+
+Kaynak: mimarın bildirdiği; testler duruyor (K35). Önceki güncellemeler silinmedi; aşağıda bitenler "bitti (commit)" diye işaretlendi, kalanlar açık bulgu numarasına bağlandı.
+
+**Biten (öncekinde kalan diye geçenler):**
+
+- Sonarın dünya iş parçacığından işçi iş parçacığına taşınması: bitti (`5665a8b`, birleştirme `e8eccf7`; Ping360 hesabı işçide). Ping1D kısmı SÜRÜYOR (W5-K89; dal `is/w5-sonar-isci-2`, ana dalda değil); sonucu ayrı kayıtla eklenecek.
+- Ping1D hesabının işçiye taşınması ve sonarlı HIL geçerliliği: bitti (`ca3241f`, birleştirme `fd9a356`; W5-K89 sonuç notu; kartta sonar açık 600 s × 2 HIL koşusu geçerli `0x0`, tek koşu ölçümleri, `docs/olcumler/W5-kart-son-olcum.md` son bölüm); yukarıdaki "Ping1D kısmı SÜRÜYOR" ifadesi eskidir; kalanlar AB-303.
+- Kart protokol 1.1 yazılımının yüklenmesi: bitti (`fw_git 0xDF38909C`, `dialect_hash 0x54F6FB66DEE796ED`; `sahte_sim.py oturum --sure 10` GEÇTİ; birleşik simülatörle 60,39 s sonarlı HIL kısa koşu geçerli; tek koşu).
+- `tekrar_fizik`: bitti, eksikleriyle (`10ffcd2`, birleştirme `2dde605`); eksikler AB-293 (sanal acil durdurmayı reddediyor; `girdi` ve `yeniden_kurma` düzeyleri yazılmadı). W5-K86'daki "yarım, ana dalda yok" ifadesi eskidir.
+- Parametre zinciri sızıntısı (AB-277): bitti (`2156652`, birleştirme `8032431`; W5-K88; sözleşme metni A4 1.1 / A1 1.1).
+- Acil durdurma üçüncü tur düzeltmeleri: bitti (sim `9a30e57`, web `4eed620`; W5-K90); kalan sınırlar AB-297 ve AB-298.
+- README Windows bölümü: bitti (`e366ba6`); Windows hedef bilgisayarda gerçek deneme hâlâ yapılmadı (AB-300).
+
+**Kalan:**
+
+- Büyük kayıtta konum arama (seek): AB-292 (W5-kayit-izleme-2).
+- `tekrar_fizik` eksik düzeyleri ve sanal acil durdurma sapması: AB-293.
+- Bağlantı emülatörünün kalanı (`stream` taşıması, telsiz marjı): AB-294 (AB-267'nin devamı).
+- Köprü geçersizlik bitlerinin A3 Tablo 4.8 ile denetimi: AB-295 (AB-279).
+- HIL ile SIL görev süresi farkı: AB-296 (AB-280).
+- Windows hedef bilgisayarda çalıştırma ve fiziksel kart panelinin gözle denetimi: AB-300 (kullanıcıda).
+- Sözleşme metni artığı (`SESSION_END` metni, eski açıklama): AB-301. Boşta `ida_sim` süreçleri: AB-302.
+- Hedef algılama, atış kontrol, kilitlenme/ateş arayüzü, torpido fiziği: kapsam dışı; kullanıcı yazar (K50).

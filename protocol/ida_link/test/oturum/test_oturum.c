@@ -78,7 +78,7 @@ static void test_duyuru_ve_alanlar(void)
     TEST_ASSERT_NOT_EQUAL(0u, b->nonce);
     TEST_ASSERT_TRUE(b->dialect_hash == IDA_LINK_DIALECT_HASH);
     TEST_ASSERT_EQUAL_UINT8(1u, b->proto_major);
-    TEST_ASSERT_EQUAL_UINT8(0u, b->proto_minor);
+    TEST_ASSERT_EQUAL_UINT8(1u, b->proto_minor);   /* A1 1.1 (AB-277: PARAM_DISCARD) */
     TEST_ASSERT_EQUAL_UINT32(5000000u, b->ctrl_period_ns);
     TEST_ASSERT_EQUAL_UINT8(IDAW_ROLE_BOARD, b->role);
     TEST_ASSERT_EQUAL_UINT32(3u, b->boot_count);

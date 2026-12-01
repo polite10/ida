@@ -271,6 +271,8 @@ static void dvl_ornegi(ida_kes_t *k, const ida_sample_t *s, bool bayrakli)
     /* İrtifa kaynağı her örnekte yenilenir: bilinmeyen (−1) ya da bayraklı örnek kaynağı siler. */
     k->irt_dvl_var = !bayrakli && (s->u.dvl.altitude >= 0.0f);
     k->irt_dvl = k->irt_dvl_var ? s->u.dvl.altitude : 0.0f;
+    k->irt_dvl_t_ns = tm;
+    k->irt_dvl_bekliyor = k->irt_dvl_var;
     if (!seyrelt(&k->dvl_kuy_var, &k->dvl_kuy_ns, tm, (int64_t)IDA_KES_DVL_ARALIK_NS)) {
         k->n_seyrek++;
         return;
@@ -330,6 +332,8 @@ static void ping_ornegi(ida_kes_t *k, const ida_sample_t *s, bool bayrakli)
     k->irt_ping_var = !bayrakli && (s->u.ping1d.distance >= 0.0f) &&
                       ((uint32_t)s->u.ping1d.confidence >= IDA_KES_PING_GUVEN_EN_AZ);
     k->irt_ping = k->irt_ping_var ? s->u.ping1d.distance : 0.0f;
+    k->irt_ping_t_ns = s->hdr.t_meas.ns;
+    k->irt_ping_bekliyor = k->irt_ping_var;
 }
 
 void ida_kes_ornek(ida_kes_t *k, const ida_sample_t *s)
@@ -807,6 +811,57 @@ static void cikis_sigma(ida_kes_t *k, const ida_kes_ayar_t *a)
     k->sig_bg = vb;
 }
 
+/* Ölçüm anındaki yönelim: çıkış IMU halkasındaki aralığın son yöneliminden,
+   aynı aralığın sabit açısal hızıyla geriye taşı. Aralık dışına güncel yönelimle
+   kestirim yapılmaz. Yeni IMU henüz işlenmediyse ortak() sonrasında yeniden denenir. */
+static bool irtifa_yonelimi(const ida_kes_t *k, int64_t t_ns, ida_q_t *q)
+{
+    if (t_ns == k->to_ns) {
+        *q = k->q_o;
+        return true;
+    }
+    if (t_ns == k->th_ns) {
+        *q = k->xh.q;
+        return true;
+    }
+    for (uint32_t i = 0u; i < k->imu_n; i++) {
+        const ida_kes_imu_kayit_t *r = &k->imu[((uint32_t)k->imu_bas + i) % IDA_KES_IMU_N];
+        const float dt = ida_kes_ns_s(r->t_ns - t_ns);
+        if ((t_ns <= r->t_ns) && (dt <= r->dt)) {
+            ida_q_t dq;
+            const ida_v3_t rv = ida_v3_olcekle(ida_v3_cikar(r->w, k->xh.bg), -dt);
+            return ida_q_donme_vektorunden(rv, &dq) &&
+                   ida_q_birimle(ida_q_carp(r->q_o, dq), q);
+        }
+    }
+    return false;
+}
+
+/* Ham irtifayı bir kez ölçüm anında düşeye/O_b'ye taşı; sonraki çağrılar aynı
+   değeri kullanır. Mevcut IMU geçmişinden eski örnek geçersizdir; ileri damgalı
+   örnek için yeni IMU beklenir. Düz dip ve değişmeyen derinlik kabulleri sürer. */
+static void irtifa_donustur(const ida_kes_t *k, int64_t t_ns, ida_v3_t kol, bool ping,
+                           bool *var, bool *bekliyor, float *alt)
+{
+    if (!*var || !*bekliyor || (t_ns > k->to_ns)) {
+        return;
+    }
+    ida_q_t q;
+    *bekliyor = false;
+    if (!irtifa_yonelimi(k, t_ns, &q)) {
+        *var = false;
+        return;
+    }
+    const ida_m3_t r = ida_q_dcm(q);
+    if (ping && (r.m[2][2] < IDA_KES_PING_COS_EN_AZ)) {
+        *var = false;
+        return;
+    }
+    const float rz = r.m[2][0] * kol.x + r.m[2][1] * kol.y + r.m[2][2] * kol.z;
+    *alt = (ping ? (*alt * r.m[2][2]) : *alt) + rz;
+    *var = ida_sonlu(*alt);
+}
+
 /* nav.altitude: O_b'nin dibe mesafesi. Kaynaklar DVL irtifası (dönüştürücüden dibe dik mesafe;
    A4 §3.3, W4-K8) ve Ping1D menzilidir (ışın gövde +z ekseninde sayılır; düz dip kabulüyle
    düşeye izdüşümü). Her ikisi de montaj kolunun düşey bileşeniyle O_b'ye taşınır. Kaynak canlı
@@ -819,21 +874,23 @@ static void irtifa_guncelle(ida_kes_t *k, const ida_kes_ayar_t *a)
     if (!k->hizali) {
         return;
     }
-    const bool dvl = k->irt_dvl_var && canli(&k->akis_dvl, a->now_ns, a->dvl_stale_ns);
-    const bool ping = k->irt_ping_var && canli(&k->akis_ping, a->now_ns, a->dvl_stale_ns);
+    irtifa_donustur(k, k->irt_dvl_t_ns, a->l_dvl, false,
+                   &k->irt_dvl_var, &k->irt_dvl_bekliyor, &k->irt_dvl);
+    irtifa_donustur(k, k->irt_ping_t_ns, a->l_ping, true,
+                   &k->irt_ping_var, &k->irt_ping_bekliyor, &k->irt_ping);
+    const bool dvl = k->irt_dvl_var && !k->irt_dvl_bekliyor && canli(&k->akis_dvl, a->now_ns, a->dvl_stale_ns);
+    const bool ping = k->irt_ping_var && !k->irt_ping_bekliyor && canli(&k->akis_ping, a->now_ns, a->dvl_stale_ns);
     if (!dvl && !ping) {
         return;
     }
-    const ida_m3_t r = ida_q_dcm(k->q_o);
     bool var = false;
     float alt = 0.0f;
     if (dvl) {
-        alt = k->irt_dvl + (r.m[2][0] * a->l_dvl.x + r.m[2][1] * a->l_dvl.y + r.m[2][2] * a->l_dvl.z);
+        alt = k->irt_dvl;
         var = true;
     }
-    if (ping && (r.m[2][2] >= IDA_KES_PING_COS_EN_AZ)) {
-        const float x = k->irt_ping * r.m[2][2] +
-                        (r.m[2][0] * a->l_ping.x + r.m[2][1] * a->l_ping.y + r.m[2][2] * a->l_ping.z);
+    if (ping) {
+        const float x = k->irt_ping;
         if (!var || (x < alt)) {
             alt = x;
         }

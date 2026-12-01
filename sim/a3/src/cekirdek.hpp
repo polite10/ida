@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -71,6 +72,11 @@ inline constexpr auto govde = std::chrono::seconds(30);               // bu uygu
 inline constexpr auto bosta = std::chrono::seconds(30);               // bu uygulama (HTTP keep-alive)
 inline constexpr auto kapanis = std::chrono::seconds(5);              // bu uygulama: kapanırken çıkışı okumayan karşı taraf
 inline constexpr auto erisim_olayi = std::chrono::seconds(1);         // A3-K12
+// EMNİYET (K21 üçüncü tur): emniyet payındaki (genel kapasite yuvası tutmayan) kimliği doğrulanmış
+// bağlantının yeni bağlantı uğruna kapatılmama süresi; isteğin ilk baytından sayılır. Mimari seçimi
+// (ölçüm değil): döngü arabiriminde küçük bir emniyet isteği tek okumada tamamlanır; 250 ms, G/Ç
+// döngüsünün 20 ms'lik turunun on katından fazladır.
+inline constexpr auto emniyet_korumasi = std::chrono::milliseconds(250);
 }  // namespace sure
 
 class Cekirdek {
@@ -101,6 +107,12 @@ public:
     // bunu yüksek çözünürlüklü zamanlayıcılı tik iş parçacığından alır: A3-K33).
     void dis_tik(bool acik);
     void tik();
+    // AB-260 (EMNİYET, K21): senaryo dosyası okuma, listeleme, doğrulama ve yükleme hazırlığı
+    // işçi iş parçacığında yürütülür; A3 G/Ç iş parçacığı acil durdurma isteğini bekletmez.
+    // İş bitince `uyandir` çağrılır (sunucunun yoklama döngüsünü uyandırır). Soketsiz birim
+    // testleri bu işlevi çağırmaz ve çekirdeği tek iş parçacığında eşzamanlı sürer.
+    void senaryo_isci_ac(std::function<void()> uyandir);
+    void senaryo_isci_durdur();
     // A3-K49: bütün WebSocket bağlantılarına 1001; yeni isteklere 503.
     void kapaniyor(Zaman simdi);
 

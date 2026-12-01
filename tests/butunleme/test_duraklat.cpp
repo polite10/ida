@@ -1045,11 +1045,14 @@ int test_hil_tel()
             no_dis = ver(al, yi(d, "disarm", ida::a3::KomutSinifi::daraltici, "{}"), "duraklatmada DISARM");
             no_pg = ver(al, yi(d, "param_get", ida::a3::KomutSinifi::notr, "{\"param_id\":1}"), "duraklatmada param_get");
         } else if (tr.tur >= 3 && !tam_dolu) {
-            // Depoyu doldur: nötr, köprüye dokunmayan `manual` (desteklenmiyor) istekleri. Her turda
-            // halka (256) dolana dek; bir turun ilk isteği de dolu alınca depo tamamen doludur
-            // (köprüye bu duraklatmada verilen 256 + a3_genel_ 512 + halka 256).
+            // Depoyu doldur: nötr, yalnız okuyan `param_get` istekleri. Her turda halka (256) dolana dek; bir
+            // turun ilk isteği de dolu alınca depo tamamen doludur (köprüye bu duraklatmada verilen 256 +
+            // a3_genel_ 512 + halka 256). Dolgu `manual` OLAMAZ: ağ geçidi `manual`'ı tek yuvalı üçlü tampona
+            // ezerek alır, genel halkayı ve depoyu doldurmaz (853c2e1; A3-K59 Ö-1; W5-ci-test-butunleme).
+            // `ariza_kaldir` da olamaz (duran kipte de her sınırda tüketilir, birikmez); `param_get` köprüde
+            // sürdürmeye dek bekler (A1-K41), telde yalnız KEEPALIVE kalır.
             for (int i = 0; i < 300; ++i) {
-                const AlimSonucu r = al.al(yi(d, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}"));
+                const AlimSonucu r = al.al(yi(d, "param_get", ida::a3::KomutSinifi::notr, "{\"param_id\":65535}"));
                 if (r.tur == AlimSonucu::Tur::kuyrukta) {
                     ++kuyrukta_notr;
                     continue;
@@ -1094,10 +1097,13 @@ int test_hil_tel()
     dogrula_d(pg_sonra, "biriken param_get sürdürmeden sonra gönderildi");
     dogrula_d(uygulandi(k.s, no_dis, 4000 * kH) && uygulandi(k.s, no_pg, 4000 * kH),
               "A3-K58: duraklatılmışken verilen komutlar beklemeden uygulandı (uygulama adımı 4000)");
-    // Sınır: bu duraklatmada köprüye 256 (param_get dahil) + a3_genel_ 512 + genel halka 256.
-    dogrula_d(tam_dolu && kuyrukta_notr + 1 == 256 + 512 + 256 && dolu_iken_alindi,
-              "depo doldu: nötr istek dolu (mesgul) aldı (" + std::to_string(kuyrukta_notr) + " + param_get kuyrukta = 256 + 512 + "
-              "256); kısıtlayanlar ve sürdür alındı");
+    // Sınır: köprüde bekleyen toplam komut en çok 256 (W4-K30 sol #1: `bekleyen_komut()` kDuranYiAzami'ye ulaşınca
+    // yenisi verilmez) + a3_genel_ 512 + genel halka 256. Dolgu `param_get` köprüde DISARM ve ilk `param_get` gibi
+    // sürdürmeye dek beklediği için o 256'nın içindedir: DISARM + ilk param_get + dolgu = 256. (Dolgu eskiden köprüye
+    // girmeyen `manual` idi; yalnız `param_get` sayılıyordu, DISARM sayılmıyordu: `kuyrukta_notr + 1`.)
+    dogrula_d(tam_dolu && kuyrukta_notr + 2 == 256 + 512 + 256 && dolu_iken_alindi,
+              "depo doldu: nötr istek dolu (mesgul) aldı (" + std::to_string(kuyrukta_notr) + " + DISARM + param_get kuyrukta = "
+              "256 + 512 + 256); kısıtlayanlar ve sürdür alındı");
     dogrula_d(uygulandi(k.s, no_acil, 4000 * kH) && uygulandi(k.s, no_fcd, 4000 * kH),
               "depo doluyken acil bas ve FC_DISARM duraklatmada uygulandı");
     return 0;

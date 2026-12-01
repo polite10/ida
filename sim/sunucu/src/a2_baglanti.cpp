@@ -3,11 +3,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -366,7 +368,9 @@ const char* A2Baglanti::durum_adi() const noexcept { return a2::a2_durumu_adi(il
 std::string A2Baglanti::aciklama() const { return ilk_aciklama_; }
 
 bool A2Baglanti::calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& ortam, const fizik::DurumAnlik& d,
-                                    const std::array<bool, 2>& dolu) noexcept
+                                    const std::array<bool, 2>& dolu,
+                                    const std::vector<fizik::DalgaBileseni>* dalga,
+                                    std::uint64_t dalga_tohum, bool bariyer) noexcept
 {
     if (!etkin_) {
         return false;
@@ -377,15 +381,26 @@ bool A2Baglanti::calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& or
     const std::array<a2::GovdeAni, 1> anlar{a2b::govde_ani(arac_kimligi_, d)};
 
     a2::CalistirmaTanimi t;
-    t.sim_kipi = kip == Kip::hil ? a2::SimKipi::hil_1x : a2::SimKipi::sil;
+    t.sim_kipi = kip != Kip::hil ? a2::SimKipi::sil : (bariyer ? a2::SimKipi::hil_bariyer : a2::SimKipi::hil_1x);
     t.kademe_3b = tanim_.kademe;
     t.manifest_yolu = tanim_.manifest_yolu;
     t.manifest_sha256 = tanim_.manifest_sha256;
     t.adim_no = d.adim_no;
     t.calisma_durumu = a2::CalismaDurumu::calisiyor;
-    // Dalga kümesi: fizikte dalga modeli yok (ortam.dalga.spektrum yalnız `yok`): 0 bileşen. g ve
-    // rho fiziğin kullandığı değerler; su derinliği sabitse (> 0) sonlu derinlik bildirilir.
-    t.dalga.tohum = 0;   // küme üretilmedi
+    // Dalga kümesi (A2 §3.4; AB-190 faz kuralı; AB-251): fizik çekirdeğinin ürettiği bileşenler
+    // kesmesiz ve bellek ayırmadan aktarılır; `ortam.dalga.spektrum == yok` ise 0 bileşen.
+    std::array<a2::DalgaBileseni, 256> dalga_tampon{};
+    if (dalga != nullptr && !dalga->empty()) {
+        const std::size_t n = std::min<std::size_t>(dalga->size(), dalga_tampon.size());
+        for (std::size_t i = 0; i < n; ++i) {
+            const fizik::DalgaBileseni& b = (*dalga)[i];
+            dalga_tampon[i] = a2::DalgaBileseni{b.a, b.omega, b.k, b.beta, b.phi};
+        }
+        t.dalga.tohum = dalga_tohum;
+        t.dalga.bilesenler = std::span<const a2::DalgaBileseni>(dalga_tampon.data(), n);
+    } else {
+        t.dalga.tohum = 0;
+    }
     t.dalga.g = ortam.yercekimi;
     t.dalga.rho = ortam.su.yogunluk;
     t.dalga.derin_su = !(std::isfinite(ortam.derinlik) && ortam.derinlik > 0.0);

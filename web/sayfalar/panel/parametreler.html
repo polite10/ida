@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Parametreler · İDA</title>
+    <link rel="icon" href="/panel/varlik/simge.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/panel/varlik/tema.css" />
+    <style>
+      .param-panel {
+        display: grid;
+        align-content: start;
+        /* Satırlar içeriği kadar uzun olsun: ortak `.kart { min-height: 0 }` kuralı yüzünden `auto`
+           satırlar ana alanın (kaydırılan `main`) yüksekliğine sığacak biçimde daralıyor, tablonun
+           kaydırma kabı karttan taşıp alttaki karta biniyordu. Ortak temaya dokunulmaz. */
+        grid-auto-rows: max-content;
+        gap: var(--bosluk);
+      }
+      .param-araclar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        margin-block-end: 0.35rem;
+      }
+      .param-araclar > label {
+        margin-block-end: 0;
+      }
+      .param-ileti {
+        margin-block: 0.5rem;
+      }
+      .param-panel .dugme:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .param-tablo-kapsayici {
+        max-height: 55vh;
+        overflow: auto;
+      }
+      .param-tablo thead th {
+        position: sticky;
+        top: 0;
+        background: var(--yuzey);
+      }
+      .param-tablo th[scope='row'] {
+        color: var(--metin);
+        font: inherit;
+        font-family: var(--yazi-sabit);
+        letter-spacing: normal;
+        text-transform: none;
+      }
+      .param-kart-degeri {
+        font-family: var(--yazi-sabit);
+        min-width: 8rem;
+      }
+      .param-bayat {
+        color: var(--metin-2);
+      }
+      .param-deger {
+        width: 8rem;
+      }
+      .param-deger[aria-invalid='true'] {
+        border-color: var(--kotu);
+      }
+      .param-hata {
+        display: block;
+        color: var(--kotu);
+      }
+      .param-kayitlar li {
+        margin-block: 0.3rem;
+      }
+      .param-kayitlar .iyi { color: var(--iyi); }
+      .param-kayitlar .kotu { color: var(--kotu); }
+      .param-kayitlar .uyari { color: var(--uyari); }
+      .param-kayitlar .vurgu { color: var(--vurgu); }
+      .param-kayitlar code {
+        overflow-wrap: anywhere;
+      }
+    </style>
+    <script type="module" src="/panel/parametreler.js"></script>
+  </head>
+  <body></body>
+</html>

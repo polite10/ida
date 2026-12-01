@@ -14,6 +14,7 @@ add_library(ida_fw_saf_host STATIC
   "${_fw}/app/saglik.c"
   "${_fw}/app/gonderim.c"
   "${_fw}/app/kapanis.c"
+  "${_fw}/app/sonar_resim.c"
   "${_fw}/app/kalici.c")
 target_include_directories(ida_fw_saf_host PUBLIC "${_fw}/link" "${_fw}/bsp" "${_fw}/app")
 target_link_libraries(ida_fw_saf_host PUBLIC ida_link_ust ida_link ida_core)
@@ -64,6 +65,10 @@ _ida_fw_birim(kalici)
 _ida_fw_birim(ecc)
 _ida_fw_birim(rng)
 _ida_fw_birim(saglik)
+_ida_fw_birim(sonar_resim)
+# Mimarın bakacağı örnek görüntü: <yapılandırma dizini>/sonar_resim_ornek.ppm.
+target_compile_definitions(ida_fw_test_sonar_resim PRIVATE
+  "IDA_SONAR_ORNEK_YOLU=\"${CMAKE_BINARY_DIR}/sonar_resim_ornek.ppm\"")
 
 # Ölçüm bloğu okuyucusunun tutarlılık denetimi (Python, kart gerekmez).
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)

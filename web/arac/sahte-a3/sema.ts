@@ -1,8 +1,11 @@
 // `a3-kanallar.json` `$defs` şemalarına karşı küçük JSON Schema denetleyicisi (yalnız
 // sahte sunucu ve testler; yeni bağımlılık yok). Desteklenen anahtarlar bu dosyadaki
 // şemaların kullandıkları kadardır: $ref, type, const, enum, properties, required,
-// additionalProperties (false ya da şema), items, minimum, maximum, minLength, maxLength,
-// pattern, maxItems, oneOf. `format` ve `description` yok sayılır.
+// additionalProperties (false ya da şema), items, prefixItems, minimum, maximum, exclusiveMinimum,
+// exclusiveMaximum, multipleOf, minLength, maxLength, pattern, minItems, maxItems, allOf, anyOf, oneOf
+// ve mantıksal şema (true/false). Yer istasyonu komut kataloğunun görev öğesi kuralları (`allOf`,
+// `prefixItems`; A1 Tablo 3.6a) bu yüzden burada da uygulanır: sahte sunucu gerçek sunucunun
+// reddedeceği öğeyi kabul etmez. `format` ve `description` yok sayılır.
 
 type Sema = Record<string, unknown>;
 
@@ -32,7 +35,10 @@ function turUyar(tur: string, d: unknown): boolean {
 }
 
 /** Hata listesi döndürür; boşsa değer şemaya uyar. */
-export function semaDogrula(katalog: SemaKatalogu, sema: Sema, deger: unknown, yol = '$'): string[] {
+export function semaDogrula(katalog: SemaKatalogu, sema: Sema | boolean, deger: unknown, yol = '$'): string[] {
+  // Mantıksal şema (JSON Schema): `true` her değeri kabul eder, `false` hiçbirini.
+  if (sema === true) return [];
+  if (sema === false) return [`${yol}: bu konumda değer kabul edilmez`];
   const hatalar: string[] = [];
   const ref = sema.$ref;
   if (typeof ref === 'string') {
@@ -51,6 +57,9 @@ export function semaDogrula(katalog: SemaKatalogu, sema: Sema, deger: unknown, y
   if (typeof deger === 'number') {
     if (typeof sema.minimum === 'number' && deger < sema.minimum) hatalar.push(`${yol}: ${deger} < ${sema.minimum}`);
     if (typeof sema.maximum === 'number' && deger > sema.maximum) hatalar.push(`${yol}: ${deger} > ${sema.maximum}`);
+    if (typeof sema.exclusiveMinimum === 'number' && deger <= sema.exclusiveMinimum) hatalar.push(`${yol}: ${deger} <= ${sema.exclusiveMinimum}`);
+    if (typeof sema.exclusiveMaximum === 'number' && deger >= sema.exclusiveMaximum) hatalar.push(`${yol}: ${deger} >= ${sema.exclusiveMaximum}`);
+    if (typeof sema.multipleOf === 'number' && sema.multipleOf > 0 && !Number.isInteger(deger / sema.multipleOf)) hatalar.push(`${yol}: ${deger} ${sema.multipleOf} katı değil`);
   }
   if (typeof deger === 'string') {
     if (typeof sema.minLength === 'number' && deger.length < sema.minLength) hatalar.push(`${yol}: çok kısa`);
@@ -59,7 +68,13 @@ export function semaDogrula(katalog: SemaKatalogu, sema: Sema, deger: unknown, y
   }
   if (Array.isArray(deger)) {
     if (typeof sema.maxItems === 'number' && deger.length > sema.maxItems) hatalar.push(`${yol}: çok öğe`);
-    if (sema.items !== undefined) deger.forEach((d, i) => hatalar.push(...semaDogrula(katalog, sema.items as Sema, d, `${yol}[${i}]`)));
+    if (typeof sema.minItems === 'number' && deger.length < sema.minItems) hatalar.push(`${yol}: az öğe`);
+    // `prefixItems`: ilk öğeler konuma göre; kalanlar `items` ile (görev öğesinin `p` kuralları; Tablo 3.6a).
+    const onek = Array.isArray(sema.prefixItems) ? (sema.prefixItems as (Sema | boolean)[]) : [];
+    deger.forEach((d, i) => {
+      if (i < onek.length) hatalar.push(...semaDogrula(katalog, onek[i]!, d, `${yol}[${i}]`));
+      else if (sema.items !== undefined) hatalar.push(...semaDogrula(katalog, sema.items as Sema | boolean, d, `${yol}[${i}]`));
+    });
   }
   if (deger !== null && typeof deger === 'object' && !Array.isArray(deger)) {
     const nesne = deger as Record<string, unknown>;
@@ -74,8 +89,15 @@ export function semaDogrula(katalog: SemaKatalogu, sema: Sema, deger: unknown, y
       }
     }
   }
+  if (Array.isArray(sema.allOf)) {
+    for (const s of sema.allOf as (Sema | boolean)[]) hatalar.push(...semaDogrula(katalog, s, deger, yol));
+  }
+  if (Array.isArray(sema.anyOf)) {
+    const uyan = (sema.anyOf as (Sema | boolean)[]).some((s) => semaDogrula(katalog, s, deger, yol).length === 0);
+    if (!uyan) hatalar.push(`${yol}: anyOf: hiçbir seçenek uymuyor`);
+  }
   if (Array.isArray(sema.oneOf)) {
-    const uyan = (sema.oneOf as Sema[]).filter((s) => semaDogrula(katalog, s, deger, yol).length === 0).length;
+    const uyan = (sema.oneOf as (Sema | boolean)[]).filter((s) => semaDogrula(katalog, s, deger, yol).length === 0).length;
     if (uyan !== 1) hatalar.push(`${yol}: oneOf: ${uyan} seçenek uyuyor (1 bekleniyordu)`);
   }
   return hatalar;

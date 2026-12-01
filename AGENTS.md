@@ -37,7 +37,7 @@ Windows hedef bilgisayarı düşük donanımlıdır (8 GB bellek, dahili ekran k
 ## Belgeleri okuma sırası
 
 1. **`docs/DURUM.md`** — projenin şu anki durumu: ne bitti, ne sürüyor, sıradaki adım, açık konular.
-2. **`docs/mimari/00-iskelet.md`** — mimari iskelet; kullanıcı 2026-11-14'te bilinen açık bulgularla onayladı (K15). Güncel sürüm 0.12 (2026-11-20): W0 ölçüm sonuçları, K17 ve W1 sözleşme incelemelerinden (çapraz uyum, doğrulama ve fark incelemeleri dahil) çıkan iskelet düzeyindeki kararlar işlendi; bölümler (01–09) ile çelişirse iskelet geçerlidir. Arayüz sözleşmeleri `docs/sozlesmeler/` altında 1.0 olarak dondurulmuştur (2026-11-21); iskelet ile sözleşme çelişirse sözleşme geçerlidir ve çelişki mimara raporlanır.
+2. **`docs/mimari/00-iskelet.md`** — mimari iskelet; kullanıcı 2026-11-14'te bilinen açık bulgularla onayladı (K15). Güncel sürüm 0.13 (2026-11-29; 0.13 notu belgenin başındadır). 0.12 (2026-11-20): W0 ölçüm sonuçları, K17 ve W1 sözleşme incelemelerinden (çapraz uyum, doğrulama ve fark incelemeleri dahil) çıkan iskelet düzeyindeki kararlar işlendi; bölümler (01–09) ile çelişirse iskelet geçerlidir. Arayüz sözleşmeleri `docs/sozlesmeler/` altında 1.0 olarak dondurulmuştur (2026-11-21); iskelet ile sözleşme çelişirse sözleşme geçerlidir ve çelişki mimara raporlanır.
 3. **`docs/mimari/acik-bulgular.md`** — mimari bölümlerinin incelemelerinde kapanmamış bulgular; her biri kapatılacağı sözleşme ya da uygulama işiyle etiketli.
 4. **`docs/research/00-duzeltmeler-ve-kararlar.md`** — tek geçerli başvuru belgesi. Kararlar, raporlardaki hataların düzeltmeleri, raporlar arası çelişkilerin çözümleri, ölçülmeden kesinleşemeyecek konular ve açık sorular buradadır.
 5. **`docs/research/NN-*.md`** — ham araştırma raporları. Yazıldıkları haliyle korunur ve **bilinen hatalar içerir**. 01–07 Rust varsayımıyla yazılmıştır.
@@ -72,6 +72,10 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 
 **2026-11-25 kullanıcı kararı (K28):** Claude haftalık kullanım sayacı %85'e, Fable sayacı %91'e ulaştı (kullanıcının bildirdiği değerler). İş durmaz, harcama azaltılarak sürer; Fable'ın yükü azaltılır. Yazım Sonnet'te (`ida-hafif-uygulayici`), inceleme Opus'ta (`ida-inceleyici`; 2026-11-28 15:31'den sonra sol); Fable yalnız mimar oturumunda ve hatası sessiz kalan işlerde (emniyet zinciri, kart işleri). K27'nin inceleme kuralı sürer.
 
+**2026-11-29 kullanıcı kararı (K35):** Ortak çekirdek Sol'a (`gpt-6.1-sol`), simülatör Antigravity'deki Gemini 4 Neon'a, 3B görünüm kullanım sınırı kalırsa GPT Astra'ya, yetmezse Gemini 4 Neon'a yaptırılır. Kart yazılımını, kart–simülatör bağlantısını ve web panellerini mimar oturumu yazar; gerekirse Opus alt agent'ı kullanır, Opus hata verirse kendisi yazar (bu işlerde "mimar kod yazmaz" kuralının önüne geçer). Testler şimdilik duruyor: yeni test yazılmaz ve koşturulmaz, yalnız derleme denetimi yapılır; emniyet zincirine dokunan değişiklik, testler açılıp bağımsız kabul testi yazılmadan birleştirilmez (K20). Atış kontrol kodu, karttaki hedef algılama ve torpido fiziği hiçbir agent'a verilmez. Commit'i yine `ida-kayit` atar.
+
+**2026-11-29 kullanıcı kararı (K36):** Sol işlerinde (yazım ve inceleme) bundan sonra `gpt-6.2-sol` kullanılır; `gpt-6.1-sol` yeni işte kullanılmaz. Bu dosyada `gpt-6.1-sol` yazan yerlerin önüne geçer.
+
 1. Mimar oturum kullanıcıyla kararları netleştirir, fikir yapısını kurar, görev belgelerini yazar, alt agent'ları gönderir ve çıktıları denetler. Kod yazmaz ve commit atmaz.
 2. Araştırma ve uygulama işleri alt agent'lara verilir. Codex `gpt-6.1-sol` yalnızca inceleme için değil kodlama için de kullanılabilir.
 3. Yazan ile inceleyen farklı model ailesinden olur: Claude'un yazdığını sol, sol'un yazdığını Claude inceler. Aynı iş iki modele yazdırılmaz.
@@ -81,6 +85,16 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 7. Eşzamanlı agent sayısı sınırlı değildir (kullanıcı, 2026-11-19); kart tek olduğu için kart işleri sırayla yürür, aynı dosyaya dokunan işler aynı anda koşmaz ve zamanlamaya duyarlı bir ölçüm sürerken aynı makineye ağır yük bindirilmez.
 
 **2026-11-25 kullanıcı kararı (K31):** Sonnet agent'ları (`ida-hafif-uygulayici`, `ida-kayit`) ve mimar oturumu `xhigh` effort ile çalışır. Bu karar, `xhigh`'ı yasaklayan eski kuralın ve K28'deki harcama azaltma ilkesinin effort'a ilişkin kısmının önüne geçer. Öteki agent'lar `high`'da kalır.
+
+**2026-11-30 kullanıcı kararı (K39):** Testler durmaya devam eder (K35). Normal yazılım işleri Sol'e (`gpt-6.2-sol`) verilebilir; Antigravity'deki Gemini 4 Neon ve Opus da kullanılabilir. Hedef, projeyi hızla bitiş aşamasına getirmektir.
+
+**2026-12-01 kullanıcı kararı (K40, K41):** Bir model bir işi yapmazsa (güvenlik koruması, kendi reddi) önce kullanıcıya bildirilir; kullanıcının bu tür işler için talimatı işin Neon'a verilmesidir. Boşalan modele başka iş verilir. Mimar yorumu: bu, atış kontrol kodunu (`core/src/atis`) ve kilitlenme/ateş arayüzünü kapsamaz; onlar hiçbir modele verilmez (K34, K35).
+
+**2026-12-01 öğleden sonra kullanıcı kararları (K42–K46):** Kullanıcı kalan işlerin hızla tamamlanmasını istedi ("bunları hızlı bir şekilde tamamla […]"), 3B görünümün tamamlanmasını, Windows'ta derlenebilirliği ve 16:00 teslimini söyledi; dal GitHub'a gönderilip taslak PR açıldı (polite10/ida#62; `main`'e birleştirilmedi). "Fable'a çok yük biniyorsa bunlardan bazılarını Fable komutanlığında Sonnet agent'lara da verebilirsin" sözüyle kart ölçümü ve doğrulama türü işler Sonnet'e verilebilir. Mimar yorumu (kullanıcı sözü değil): kamera hattı hakkındaki cümle kapsam dışı kararı olarak okundu; kamera sensörü hattı yazılmaz. 2026-12-01 15:20 (K47): "Düşen testleri sonnet agentlara yaptırmaya başla" sözüyle yalnız CI'da düşen testler Sonnet agent'lara verilir; K35'in genel test durdurması sürer ve atış izni ile hedef algılama testlerine dokunulmaz (mimar yorumu). Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K42–K47.
+
+**2026-12-01 akşam kullanıcı kararları (K49, K50):** "hemen bitir CI a sonra bırakırsın": biten iş CI beklenmeden gönderilir, CI arka planda koşar (mimar yorumu: K20 vazgeçilmezleri ve `main`'e birleştirme kuralı değişmez). "Tamam hedef algılama vs ben yazarım": hedef algılama, atış kontrol kodu, kilitlenme/ateş arayüzü ve torpido fiziğini kullanıcı kendisi yazar; hiçbir agent'a verilmez (K34, K35 sürer). Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K49–K50.
+
+**2026-12-01 gece kullanıcı kararı (K51):** "Sen bunları yine de main'e al. Main'de dursun. […] Olmazsa tekrar eski branch'e döneriz.": PR 62 `main`'e birleştirildi; çalışma dalı silinmedi. Mimar yorumu: K20/K35'in emniyet zinciri birleştirme kuralına yalnız bu birleştirme için istisnadır; bağımsız kabul testleri borç olarak durur. Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K51.
 
 Agent tanımları `.claude/agents/` altındadır. `max` effort kullanılmaz; `xhigh` yalnız K31'in saydıklarında kullanılır.
 

@@ -286,5 +286,26 @@ VAKA("A1-K23.t_bag_asimi") {
     }
 }
 
+// AB-277 (A1 1.1): PARAM_DISCARD'ı bilmeyen eski kart (BOARD_HELLO.proto_minor = 0) yeni sim'le
+// çalışamaz. Ret AÇIK bir el sıkışma sonucudur (IDAW_SESSION_RESULT_REJECT_PROTO = 2, ida.xml);
+// oturum kurulmaz, karta parti ve komut gitmez (sessiz bozulma yok).
+VAKA("A1-K14.eski_alt_surum_reddi") {
+    SahteKart::Ayar ka;
+    ka.proto_minor = 0;
+    Duzenek d(ida::kopru::CalistirmaKipi::hil_1x, nullptr, &ka);
+    KONTROL(!d.kur(), "eski alt sürümlü kartla oturum kurulmaz");
+    KONTROL(d.k.durum() == ida::kopru::OturumDurumu::reddedildi, "durum reddedildi (A1-K14, H25)");
+    KONTROL(!d.kart.kabuller.empty(), "sim kartı SESSION_ACCEPT ile bilgilendirdi");
+    if (!d.kart.kabuller.empty()) {
+        KONTROL_ESIT(d.kart.kabuller.back().result, std::uint8_t{2}, "sonuç REJECT_PROTO (2)");
+    }
+    d.ilerle(400);   // 0,5 s sim zamanı; reddedilmiş oturum kendiliğinden yeniden denenmez
+    KONTROL(!d.kart.kosuyor(), "kart oturumsuz kalır");
+    KONTROL(d.kart.partiler.empty() && d.kart.komutlar.empty(), "karta parti ya da komut gitmedi");
+    // Karşı deneme: aynı düzenek 1.1 kartla kurulur (varsayılan Ayar).
+    Duzenek e;
+    KONTROL(e.kur(), "1.1 kartla oturum kurulur");
+}
+
 }  // namespace
 }  // namespace kabul

@@ -48,12 +48,14 @@ struct Komut {
     int dar_tur = -1;
     std::int64_t t_hazir = 0;
     std::uint32_t rev = 0;                 // kabul edildiği emniyet revizyonu (A1-K129)
+    bool rev_sayildi = false;              // daraltıcının artışı kabulde sayıldı (A3-K101)
     // Tipli yapı (sess yazımda doldurulur).
     mavlink_ida_cmd_simple_t basit{};
     mavlink_ida_cmd_guided_t guided{};
     mavlink_ida_cmd_param_set_t param{};
     mavlink_ida_cmd_fc_t fc{};
     mavlink_ida_cmd_mission_item_t gorev{};
+    mavlink_ida_cmd_manual_t manual{};
 };
 
 struct Yuva {
@@ -252,6 +254,8 @@ struct Kopru::Ic {
     // ---- Yuvalar ve sürekli çıktılar ----
     std::map<std::uint32_t, Yuva> yuvalar;
     std::map<std::uint64_t, std::uint32_t> adim_yuva;  // a_n adımı -> seq
+    std::int64_t bariyer_bas = -1;                     // >= 0: bariyerde bekleniyor (duvar; A1-K75)
+    std::uint32_t bariyer_seq = 0;                     // beklenen yuva
     SiraliHarita<mavlink_ida_actuator_t> gecen_yanit{64};   // kabul edilen yanıtlar (A1-K118)
     SiraliHarita<std::int64_t> yanit_sure{64};              // TF yazımından yanıt alımına
     std::vector<std::int64_t> yanit_sureleri;           // çalıştırma boyunca (ölçüm)
@@ -334,6 +338,8 @@ struct Kopru::Ic {
     // ---- Komutlar ----
     std::uint32_t c = 1;                    // A1-K66
     std::deque<Komut> toplu;
+    std::optional<Komut> manual_bekleyen;
+    std::int64_t manual_son_t_ns = -Kopru::kManualPeriyotNs;
     std::array<std::optional<Komut>, kDarTurSayisi> dar_bekleyen{};
     std::array<bool, kDarTurSayisi> dar_bu_pencerede{};
     // A1-K61, K119 (sol #10): daraltıcı tür başına duvar saatli kova (patlama 1, 5 ms'de 1).
@@ -395,7 +401,8 @@ struct Kopru::Ic {
     void sonuc_kuyruga(std::uint64_t event_id, std::uint8_t sonuc, std::int64_t t_apply, std::uint8_t kind = 255,
                        std::uint8_t tube = 255);
     bool yuva_tamam(const Yuva& y) const;
-    void yuva_tamamlandi_mi(std::uint32_t seq);
+    bool bariyer_suresi_gecti(std::uint32_t seq) const;
+    void yuva_tamamlandi(std::uint32_t seq, Yuva& y);
     std::uint32_t nonce_sec();
     std::uint16_t sess_sec(std::uint16_t prev_sess);
 };

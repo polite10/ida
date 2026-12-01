@@ -716,6 +716,285 @@ static void test_k83_ayni_durum_koduyla_tamamlanma(void)
     TEST_ASSERT_EQUAL_UINT32(45u, sonuc_al(5u)->save.gen); /* taban yükseldi */
 }
 
+/* ---- AB-277 (A4 1.1): PARAM_DISCARD ve oturum sonunda bekleyenlerin atılması --------------- */
+/* Beklenen davranış belgelenmiş karardan gelir (docs/gorevler/W5-param-zincir-2.md; A4 1.1):
+   PARAM_DISCARD yalnız bekleyen PARAM_SET değerlerini atar, silahlıyken de kabul edilir, hiçbir
+   parametreyi uygulamaz; yürürlük, param_ok, kayıt kuşağı ve PARAM_COMMIT günlüğü değişmez.
+   SESSION_END de yalnız bekleyenleri atar. */
+
+#define PID_A 0x0305u /* GUD_SP_ASIM_MS: U32, A sınıfı, 500–60000, varsayılan 3000 */
+#define PID_B 0x0101u /* T_imu_stale: U32, B sınıfı, 5–30, varsayılan 20 */
+#define A_VARSAYILAN 3000u
+#define B_VARSAYILAN 20u
+
+static void discard_komutu(uint32_t i, uint32_t id)
+{
+    komut(i, id, (uint8_t)IDA_CMD_PARAM_DISCARD);
+}
+
+static uint32_t a_degeri(void)
+{
+    return ida_prm_u32(&C.prm, IDA_PRM_gud_sp_asim_ms);
+}
+
+static uint32_t b_degeri(void)
+{
+    return ida_prm_u32(&C.prm, IDA_PRM_imu_stale_ms);
+}
+
+static void kabul_bekle(uint32_t id)
+{
+    TEST_ASSERT_EQUAL_UINT8(IDA_ACK_ACCEPTED, sonuc_al(id)->ack);
+    TEST_ASSERT_EQUAL_UINT16(IDA_REASON_NONE, sonuc_al(id)->reason);
+}
+
+/* Oturum sonu çağrısı (A4-K122): tick, tf ve IMU yok, link_event = SESSION_END. n_cmds, çağrıyı
+   geçersiz kılmak için zorlanabilir. */
+static ida_rc_t oturum_sonu_cagrisi(ida_out_t *cikti, uint8_t n_cmds)
+{
+    g_t += 5 * DS_MS;
+    ds_girdi(&IN, g_t, 0u, false);
+    IN.tf.present = false;
+    IN.plat.link_event = (uint8_t)IDA_LINKEV_SESSION_END;
+    IN.plat.link_state = (uint8_t)IDA_LINK_NONE;
+    IN.n_cmds = n_cmds;
+    return ida_core_tick(&C, &IN, cikti);
+}
+
+/* Yeni oturumun ilk çağrısı için girdi: SESSION_START, komut yok. */
+static void yeni_oturum_girdisi(void)
+{
+    ds_girdi(&IN, g_t, g_seq, true);
+    IN.plat.link_event = (uint8_t)IDA_LINKEV_SESSION_START;
+}
+
+static void test_discard_sizinti_kapanir(void)
+{
+    /* Kontrol: DISCARD yokken yarıda kalan zincirin bekleyeni sonraki ilgisiz commit'e sızar. A4-K81'in
+       çağrılar arası davranışı DEĞİŞMEDİ; sızıntıyı kapatan, zincirin başındaki DISCARD'dır. */
+    hazirla(true);
+    param_set(0u, 1u, PID_A, 7000u); /* yarıda kalan zincir: SET kabul, COMMIT hiç gelmedi */
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    TEST_ASSERT_EQUAL_UINT8(IDA_ACK_ACCEPTED, sonuc_al(1u)->ack);
+    IN.n_cmds = 0u;
+    param_set(0u, 2u, PID_B, 25u); /* ilgisiz yeni zincir (DISCARD yok) */
+    komut(1u, 3u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(3u);
+    TEST_ASSERT_EQUAL_UINT32(25u, b_degeri());
+    TEST_ASSERT_EQUAL_UINT32(7000u, a_degeri()); /* sızdı (AB-277'nin gözlemi) */
+
+    /* AB-277 kapandı: aynı yarım zincir, ardından DISCARD ile başlayan ilgisiz zincir. */
+    hazirla(true);
+    param_set(0u, 1u, PID_A, 7000u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    IN.n_cmds = 0u;
+    discard_komutu(0u, 2u);
+    param_set(1u, 3u, PID_B, 25u);
+    komut(2u, 4u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    ds_cikti_degismezleri(IDA_RC_OK, &IN, &OUT);
+    kabul_bekle(2u);
+    TEST_ASSERT_EQUAL_UINT8(IDA_RES_ACK, sonuc_al(2u)->kind);
+    kabul_bekle(3u);
+    kabul_bekle(4u);
+    TEST_ASSERT_EQUAL_UINT32(25u, b_degeri());
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri()); /* sızmadı */
+
+    /* DISCARD ayrı bir çağrıda gelirse de aynı. */
+    hazirla(true);
+    param_set(0u, 1u, PID_A, 7000u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    IN.n_cmds = 0u;
+    discard_komutu(0u, 2u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(2u);
+    IN.n_cmds = 0u;
+    param_set(0u, 3u, PID_B, 25u);
+    komut(1u, 4u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(4u);
+    TEST_ASSERT_EQUAL_UINT32(25u, b_degeri());
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri());
+}
+
+static void test_discard_ayni_cagrida_sirayla(void)
+{
+    /* [SET a, DISCARD, SET b, COMMIT]: DISCARD kendinden ÖNCEKİ SET'i atar, sonrakini commit'e bırakır. */
+    hazirla(true);
+    param_set(0u, 1u, PID_A, 7000u);
+    discard_komutu(1u, 2u);
+    param_set(2u, 3u, PID_B, 25u);
+    komut(3u, 4u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(1u);
+    kabul_bekle(2u);
+    kabul_bekle(3u);
+    kabul_bekle(4u);
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri());
+    TEST_ASSERT_EQUAL_UINT32(25u, b_degeri());
+
+    /* [DISCARD, SET a, COMMIT]: DISCARD'dan sonraki SET atılmaz. */
+    hazirla(true);
+    discard_komutu(0u, 1u);
+    param_set(1u, 2u, PID_A, 7000u);
+    komut(2u, 3u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(3u);
+    TEST_ASSERT_EQUAL_UINT32(7000u, a_degeri());
+
+    /* [SET a, COMMIT, DISCARD]: commit kararı çağrı sonundadır (A4-K81) ve o ana kadar işlenen
+       DISCARD'ın bıraktığını görür: a atıldığı için uygulanmaz, commit etkisiz kabuldür. */
+    hazirla(true);
+    param_set(0u, 1u, PID_A, 7000u);
+    komut(1u, 2u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    discard_komutu(2u, 3u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(2u);
+    kabul_bekle(3u);
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri());
+
+    /* Boşa DISCARD zararsızdır; art arda iki DISCARD da. */
+    hazirla(true);
+    discard_komutu(0u, 1u);
+    discard_komutu(1u, 2u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(1u);
+    kabul_bekle(2u);
+}
+
+static void test_discard_silahliyken_kabul_ve_uygulamaz(void)
+{
+    hazirla(true);
+    C.emn.armed = true; /* test kancası: silahlı */
+    param_set(0u, 1u, PID_A, 7000u); /* A sınıfı silahlıyken de beklemeye alınır */
+    param_set(1u, 2u, PID_B, 25u);   /* B sınıfı silahlıyken reddedilir (değişmedi) */
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(1u);
+    TEST_ASSERT_EQUAL_UINT8(IDA_ACK_REJECTED, sonuc_al(2u)->ack);
+    TEST_ASSERT_EQUAL_UINT16(IDA_REASON_ARMED, sonuc_al(2u)->reason);
+
+    /* DISCARD silahlıyken kabul edilir (ACCEPTED / NONE), emniyet durumuna dokunmaz. */
+    const ida_prm_kume_t yururluk_once = C.prm.yururluk;
+    const bool uygulandi_once = C.prm.commit_uygulandi;
+    const uint32_t kusak_once = C.prm.kayit_gen;
+    const bool ok_once = C.prm.param_ok;
+    const uint32_t ret_once = OUT.status.cnt.cmd_rejected;
+    IN.n_cmds = 0u;
+    discard_komutu(0u, 3u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    ds_cikti_degismezleri(IDA_RC_OK, &IN, &OUT);
+    kabul_bekle(3u);
+    TEST_ASSERT_EQUAL_UINT8(IDA_RES_ACK, sonuc_al(3u)->kind);
+    TEST_ASSERT_TRUE(C.emn.armed); /* silahlılık değişmedi */
+    TEST_ASSERT_EQUAL_UINT32(ret_once, OUT.status.cnt.cmd_rejected); /* ret sayılmadı */
+    /* Hiçbir parametre uygulanmadı; yürürlük, uygulanmış-commit bayrağı, kuşak ve param_ok aynı. */
+    TEST_ASSERT_EQUAL_MEMORY(&yururluk_once, &C.prm.yururluk, sizeof(yururluk_once));
+    TEST_ASSERT_EQUAL(uygulandi_once, C.prm.commit_uygulandi);
+    TEST_ASSERT_EQUAL_UINT32(kusak_once, C.prm.kayit_gen);
+    TEST_ASSERT_EQUAL(ok_once, C.prm.param_ok);
+    TEST_ASSERT_EQUAL_UINT32(0u, ds_gunluk_say(&OUT, (uint16_t)IDA_LOG_PARAM_COMMIT));
+
+    /* Bekleyen a atılmıştı: silahlıyken gelen boş commit etkisiz kabuldür ve a uygulanmaz. */
+    IN.n_cmds = 0u;
+    komut(0u, 4u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(4u);
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri());
+    TEST_ASSERT_EQUAL_UINT32(B_VARSAYILAN, b_degeri());
+
+    /* Silahlıyken DISCARD'tan sonraki A sınıfı yazma yine uygulanır; B sınıfı yine reddedilir. */
+    IN.n_cmds = 0u;
+    discard_komutu(0u, 5u);
+    param_set(1u, 6u, PID_A, 9000u);
+    param_set(2u, 7u, PID_B, 25u);
+    komut(3u, 8u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(5u);
+    kabul_bekle(6u);
+    TEST_ASSERT_EQUAL_UINT16(IDA_REASON_ARMED, sonuc_al(7u)->reason);
+    kabul_bekle(8u);
+    TEST_ASSERT_EQUAL_UINT32(9000u, a_degeri());
+    TEST_ASSERT_EQUAL_UINT32(B_VARSAYILAN, b_degeri());
+}
+
+static void test_discard_yururluk_ve_kayit_degismez(void)
+{
+    hazirla(true);
+    param_set(0u, 1u, PID_B, 25u);
+    komut(1u, 2u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(2u);
+    TEST_ASSERT_EQUAL_UINT32(1u, ds_gunluk_say(&OUT, (uint16_t)IDA_LOG_PARAM_COMMIT));
+    TEST_ASSERT_TRUE(C.prm.commit_uygulandi);
+    /* Bekleyen bir a ve ardından DISCARD: yürürlük, kuşak ve sayaçlar değişmez; günlük üretilmez. */
+    const ida_prm_kume_t yururluk_once = C.prm.yururluk;
+    const uint32_t kusak_once = C.prm.kayit_gen;
+    IN.n_cmds = 0u;
+    param_set(0u, 3u, PID_A, 7000u);
+    discard_komutu(1u, 4u);
+    get_komutu(2u, 5u, PID_A);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    ds_cikti_degismezleri(IDA_RC_OK, &IN, &OUT);
+    kabul_bekle(3u);
+    kabul_bekle(4u);
+    TEST_ASSERT_EQUAL_UINT8(IDA_RES_ACK, sonuc_al(4u)->kind);
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, sonuc_al(5u)->value.v.u32);
+    TEST_ASSERT_EQUAL_UINT32(0u, ds_gunluk_say(&OUT, (uint16_t)IDA_LOG_PARAM_COMMIT));
+    TEST_ASSERT_EQUAL_MEMORY(&yururluk_once, &C.prm.yururluk, sizeof(yururluk_once));
+    TEST_ASSERT_TRUE(C.prm.commit_uygulandi);
+    TEST_ASSERT_EQUAL_UINT32(kusak_once, C.prm.kayit_gen);
+    TEST_ASSERT_TRUE(OUT.status.param_ok);
+    TEST_ASSERT_EQUAL_UINT32(25u, b_degeri());
+}
+
+static void test_oturum_sonu_bekleyenleri_atar(void)
+{
+    /* Yürürlükteki değer b = 25 (commit'lenmiş); a = 7000 yalnız bekliyor. */
+    hazirla(true);
+    param_set(0u, 1u, PID_B, 25u);
+    komut(1u, 2u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    IN.n_cmds = 0u;
+    param_set(0u, 3u, PID_A, 7000u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(3u);
+    /* Oturum sonu (çıktı var): bekleyen atılır. Sonraki oturumda DISCARD'sız doğrudan COMMIT, eski
+       a'yı uygulamaz; uygulanmış b ve param_ok korunur. */
+    TEST_ASSERT_EQUAL(IDA_RC_OK, oturum_sonu_cagrisi(&OUT, 0u));
+    TEST_ASSERT_EQUAL_UINT32(25u, b_degeri());
+    TEST_ASSERT_TRUE(OUT.status.param_ok);
+    yeni_oturum_girdisi();
+    komut(0u, 4u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(4u);
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri());
+    TEST_ASSERT_EQUAL_UINT32(25u, b_degeri());
+    TEST_ASSERT_TRUE(OUT.status.param_ok);
+
+    /* Çıktı işaretçisi boşken de (b2): temizlik yapılır; çağrı BAD_INPUT döner. */
+    hazirla(true);
+    param_set(0u, 1u, PID_A, 7000u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    TEST_ASSERT_EQUAL(IDA_RC_BAD_INPUT, oturum_sonu_cagrisi(NULL, 0u));
+    yeni_oturum_girdisi();
+    komut(0u, 2u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(2u);
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri());
+
+    /* Çağrı geçersiz bulunup reddedilse de (komut sayısı sınırı aşıldı) temizlik yapılır. */
+    hazirla(true);
+    param_set(0u, 1u, PID_A, 7000u);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    TEST_ASSERT_EQUAL(IDA_RC_BAD_INPUT, oturum_sonu_cagrisi(&OUT, (uint8_t)(IDA_PORT_MAX_CMDS + 1u)));
+    yeni_oturum_girdisi();
+    komut(0u, 2u, (uint8_t)IDA_CMD_PARAM_COMMIT);
+    TEST_ASSERT_EQUAL(IDA_RC_OK, cagir());
+    kabul_bekle(2u);
+    TEST_ASSERT_EQUAL_UINT32(A_VARSAYILAN, a_degeri());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -732,5 +1011,10 @@ int main(void)
     RUN_TEST(test_k78_bos_commit_ve_save_ayni_cagri);
     RUN_TEST(test_k82_gen_kurali_ve_doyma);
     RUN_TEST(test_k83_ayni_durum_koduyla_tamamlanma);
+    RUN_TEST(test_discard_sizinti_kapanir);
+    RUN_TEST(test_discard_ayni_cagrida_sirayla);
+    RUN_TEST(test_discard_silahliyken_kabul_ve_uygulamaz);
+    RUN_TEST(test_discard_yururluk_ve_kayit_degismez);
+    RUN_TEST(test_oturum_sonu_bekleyenleri_atar);
     return UNITY_END();
 }

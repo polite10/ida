@@ -1,0 +1,324 @@
+<section class="bolum" id="uc-boyut">
+  <h1>3B görünüm</h1>
+  <p class="giris">3B pencere, aracın simülatördeki hareketini bir deniz sahnesinde gösterir: panellerdeki sayıların yanında aracın nerede olduğunu, ne kadar derinde bulunduğunu ve hangi yöne baktığını gözle izlersin. Pencereyi <code>tools\canli.ps1</code> açar. İstemezsen <code>-B3Yok</code> ver; simülatör ve paneller 3B olmadan da çalışır.</p>
+
+  <aside class="not"><strong>Not.</strong> 3B pencere bu kılavuz yazılırken hiçbir Windows bilgisayarında açılmadı; Windows derlemesi yalnız GitHub Actions'ta derlendi ve sınandı. Bölümdeki ekran görüntüleri ve kare süreleri macOS'ta alındı. İlk açılışta sorun çıkarsa "Görmezsen" tablosuna bak ve hatanın tam metnini sakla.</aside>
+
+  <h2>Pencere ne gösterir</h2>
+  <p>Görünüm yalnız çizimdir: simülatörün gönderdiği araç konumu ve yönüyle sahneyi çizer; fiziğe, sensörlere ve karta dokunmaz.</p>
+  <table>
+    <thead><tr><th>Öğe</th><th>Ne görürsün</th><th>Bilmen gereken</th></tr></thead>
+    <tbody>
+      <tr><td>Araç</td><td>İDA-0'ın 3B modeli: sarı üst gövde, kubbe, yan bölmeler, iticiler, sonar başı, GNSS direği</td><td>Pervaneler dönmez; simülatör 3B'ye itici hızını göndermiyor.</td></tr>
+      <tr><td>Gök ve yüzey</td><td>Gökyüzü, güneş, bulut; yüzeyde gök yansıması ve güneş parıltısı; ufukta pus</td><td>Güneşin yönü ve şiddeti senaryodan gelir; renkler ve bulutlar görsel seçimdir.</td></tr>
+      <tr><td>Su altı</td><td>Derinlikle kararan mavi-yeşil su, askıda parçacıklar; yüzeyi alttan görürsün</td><td>Su rengi senaryonun <code>ortam.su_optigi</code> ve <code>ortam.isik</code> değerlerinden gelir.</td></tr>
+      <tr><td>Deniz tabanı</td><td>Açık denizde kum, kaya, deniz çayırı; havuzda karo desenli beton taban ve duvarlar</td><td>Kaya ve bitkiler yalnız görseldir.</td></tr>
+      <tr><td>Aracın izi</td><td>Aracın yolunu çizen ince çizgi; köpük ve su izi; dalış ve çıkışta yayılan halka</td><td>Yalnız çizimdir; çizgi <kbd>I</kbd> ile kapanır.</td></tr>
+      <tr><td>Şamandıra</td><td>Görünmez</td><td>Modeli <code>acik_su</code> kümesinde var, ama simülatörde tanımlı olmadığı için çıkmaz; simülatörde yalnız araç tanımlıdır.</td></tr>
+    </tbody>
+  </table>
+
+  <figure><img src="gorsel/uc-boyut-su-alti-tam.jpg" alt="İDA-0 su altında, 1,5 m derinlikte; altta kumlu taban, kaya ve deniz çayırı, üstte su yüzeyi"><figcaption>Araç 1,5 m derinlikte, takip kamerası, tam kademe: altta taban ve kayalar, üstte su yüzeyi, solda aracın ince iz çizgisi. <code>gorev-acik-su-3b.toml</code> ile macOS'ta alınmış görüntü.</figcaption></figure>
+
+  <p>Kamera su yüzeyine 17 cm'den daha yakınsa kare ikiye bölünür: üst yarı su üstünü, alt yarı su altını gösterir. Araç dalarken ya da çıkarken gövde su çizgisini keser ve suda 3 saniye süren bir halka ile köpük belirir.</p>
+
+  <figure><img src="gorsel/uc-boyut-su-cizgisi.jpg" alt="Kamera su çizgisinde: üst yarıda yüzeyde duran araç ve gökyüzü, alt yarıda su altı taban ve deniz çayırı"><figcaption>Kamera su çizgisinin hizasında: üst yarı su üstü, alt yarı su altı. Tam kademe, macOS.</figcaption></figure>
+
+  <h2>3B pencere ne zaman açılır, ne zaman bağlanır</h2>
+  <p><code>canli.ps1</code> önce simülatörü başlatır; simülatör 3B için A2 dinleyicisini (varsayılan port 47210) açınca betik Godot'yu aynı porta yönlendirir. Koşu panelde <strong>Başlat</strong>'a basılınca başlar; pencere o ana kadar bağlanamaz, 3 saniyede bir yeniden dener ve Başlat'tan sonra bağlanır.</p>
+  <ol class="adimlar">
+    <li><strong>Betiği çalıştır.</strong> Depo kökünde (<code>C:\ida</code>), düşük donanım için sade kademe ve küçük pencereyle:
+      <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -Kademe sade -Cozunurluk 1280x720</code></pre>
+      Terminalde <code>canli.ps1: başlatılıyor: kartsız (SIL); senaryo scenarios/gorev-acik-su-sil.toml; 3B kademesi sade</code> satırını, ardından panel adresini, <code>3B    : pencere açıldı; panelden Başlat verince bağlanır</code> ve <code>Durdur: Ctrl-C</code> satırlarını görürsün. Godot projesi ilk kez içe aktarılıyorsa <code>Godot projesi ilk kez içe aktarılıyor</code> yazar; en çok 180 saniye beklenir.</li>
+    <li><strong>Başlat'a bas.</strong> Tarayıcıda açılan panelde, durum şeridinin altındaki çalıştırma denetimi satırında <strong>Başlat</strong>'a bas.</li>
+    <li><strong>3B pencereye bak.</strong> Birkaç saniye içinde sahne gelir ve sol üstteki zaman sayacı akmaya başlar. Pencerede kırmızımsı <code>BAĞLANTI YOK</code> yazısı kalıyorsa Başlat'a basılmamış ya da bağlantı kurulamamıştır.</li>
+  </ol>
+  <p>Senaryo süresi dolunca simülatör açık kalır; panelden <strong>Sıfırla</strong> ve yeniden <strong>Başlat</strong> ile yeni koşu başlarsın. A2 sözleşmesine göre pencere yeni koşuda yeniden bağlanır ve HUD'daki <code>nesil</code> artar (Windows'ta denenmedi). 3B pencereyi kapatırsan betik <code>3B penceresi kapandı</code> yazar, simülatör ve paneller sürer; pencereyi yeniden açmak için betiği <kbd>Ctrl</kbd>+<kbd>C</kbd> ile kapatıp yeniden başlat.</p>
+
+  <h3>Görmezsen</h3>
+  <table>
+    <thead><tr><th>Belirti</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td><code>3B    : açılamadı</code>; <code>sim A2 dinleyicisini açamadı</code></td><td>Başka bir <code>ida_sim</code> (önceki çalıştırmadan kalmış olabilir) A2'yi tutuyor ya da <code>-A2Port</code> meşgul. <code>Get-Process ida_sim</code> ile bul ve kapat; paneller yine çalışır.</td></tr>
+      <tr><td><code>Godot 4.7.2 ikilisi yok</code>; <code>3B eklentisi derlenmemiş</code></td><td>Betik eksik parçayı ve onu üreten komutu yazıp çıkar, kendiliğinden derlemez. Aşağıdaki "Godot ikilisi ve eklenti" tablosuna bak; 3B istemiyorsan <code>-B3Yok</code> ver.</td></tr>
+      <tr><td>Pencere hemen kapanıyor ya da sahne gelmiyor</td><td>Çıkışta yazılan <code>canli.ps1: Godot günlüğü: &lt;yol&gt;</code> dosyasının metnini sakla. Çizici Forward+'tır; dahili ekran kartında açılıp açılmayacağı denenmedi. Pencere açık ama boşsa Başlat'a bas.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Kamera, klavye ve fare</h2>
+  <p>Tuşlar pencere odaktayken çalışır; pencereye bir kez tıkla. <strong>Takip</strong> kipinde kamera aracı yumuşak biçimde izler: açılışta araca önden çapraz ve hafif yukarıdan (yüzeyde yaklaşık 21°) bakar, araca yaklaşık 1,5 m uzaktadır; araç dalınca bakış açısı kendiliğinden 13° azalır, fareyle sürüklersen bu ayar kapanır. <strong>Serbest</strong> kipte kamera aracı izlemez, bulunduğu yerde kalır ve sen gezdirirsin.</p>
+  <table>
+    <thead><tr><th>Tuş / fare</th><th>Kip</th><th>Ne yapar</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>C</kbd></td><td>ikisi</td><td>Kamera kipini değiştirir: takip ↔ serbest. Takibe dönünce kamera yeniden araca bağlanır.</td></tr>
+      <tr><td>Sol fare tuşu + sürükle</td><td>takip</td><td>Kamerayı aracın çevresinde döndürür (yatay sürükleme yan yana, dikey sürükleme bakış eğimi).</td></tr>
+      <tr><td>Fare tekerleği</td><td>takip</td><td>Yukarı çevirince yaklaşır, aşağı çevirince uzaklaşır (0,5 m – 60 m).</td></tr>
+      <tr><td>Sağ fare tuşu + sürükle</td><td>serbest</td><td>Bakış yönünü çevirir.</td></tr>
+      <tr><td><kbd>W</kbd> <kbd>S</kbd> / <kbd>A</kbd> <kbd>D</kbd> / <kbd>Q</kbd> <kbd>E</kbd></td><td>serbest</td><td>İleri-geri / sola-sağa / aşağı-yukarı gider (kameranın kendi eksenine göre).</td></tr>
+      <tr><td><kbd>Shift</kbd> (basılı tut)</td><td>serbest</td><td>Hızlı gider: 2,5 m/s yerine 10 m/s.</td></tr>
+      <tr><td><kbd>G</kbd></td><td>ikisi</td><td>Gövde eksenlerini açar / kapatır (varsayılan kapalı): kırmızı ileri (x), yeşil sancak (y), mavi aşağı (z).</td></tr>
+      <tr><td><kbd>I</kbd></td><td>ikisi</td><td>İz çizgisini açar / kapatır (varsayılan açık).</td></tr>
+      <tr><td><kbd>H</kbd></td><td>ikisi</td><td>Bütün ekran yazılarını gizler / gösterir.</td></tr>
+      <tr><td><kbd>F12</kbd></td><td>ikisi</td><td>Ekran görüntüsünü <code>ida_&lt;unix zamanı&gt;.png</code> olarak Godot'nun kullanıcı veri klasörüne kaydeder; tam yol Godot günlüğüne <code>ida-viz: ekran görüntüsü &lt;yol&gt;</code> diye yazılır. Klasör genellikle <code>%APPDATA%\Godot\app_userdata\</code> altındadır (genel bilgi; denenmedi).</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Ekrandaki yazılar</h2>
+  <p>Yazılar küçük ve yarı saydamdır; <kbd>H</kbd> hepsini gizler. <kbd>F12</kbd> görüntüsünde de görünürler.</p>
+  <figure><img src="gorsel/uc-boyut-yuzey-tam.jpg" alt="Araç yüzeyde; sol üstte özet şeridi, sağ üstte kare süresi, sol altta tuş ipucu"><figcaption>Araç yüzeyde, tam kademe, takip kamerası. Sol üstte özet şeridi, sağ üstte kare süresi ve bağlantı bilgisi, sol altta soluk tuş ipucu. macOS.</figcaption></figure>
+  <table>
+    <thead><tr><th>Yer</th><th>Yazı</th><th>Anlamı</th></tr></thead>
+    <tbody>
+      <tr><td>Sol üst, başlık</td><td><code>İDA-0</code></td><td>Araç adı. Sarı <code>SAHTE VERİ</code> rozeti yalnız sahte veri kaynağıyla çıkar; <code>canli.ps1</code> ile görmezsin.</td></tr>
+      <tr><td>Sol üst, 1. satır</td><td><code>00:14,00 · derinlik 0,04 m · baş 008°</code></td><td>Sim zamanı (dakika:saniye,yüzdelik), derinlik (aşağı yönde pozitif), baş yönü (derece, kuzey 0°).</td></tr>
+      <tr><td>Sol üst, 2. satır</td><td><code>SIL · 3B tam · kamera takip</code></td><td>Çalıştırma kipi (<code>SIL</code>, <code>HIL 1x</code>, <code>HIL 1x + bariyer</code>, <code>tekrar izleme</code>), 3B kademesi, kamera kipi.</td></tr>
+      <tr><td>Uyarı satırı (varsa)</td><td><code>BAĞLANTI YOK — son sahne donduruldu (…)</code></td><td>Simülatörle bağlantı yok; sahne son durumunda kalır. <code>dalga kümesi tutarsız (A2-K28)</code> dalga verisinin tutarsız geldiğini bildirir.</td></tr>
+      <tr><td>Sağ üst</td><td><code>kare 8,3 ms · 120 fps</code>; <code>127.0.0.1:47210 · nesil 1</code>; <code>su altında</code></td><td>Son kare süresi ve kare sayısı; 3B'nin bağlandığı A2 portu ve çalıştırma nesli (yeni koşuda artar); kamera su altındayken <code>su altında</code>.</td></tr>
+      <tr><td>Sol alt</td><td><code>C kamera kipi · G eksenler · I iz · H göstergeleri gizle</code></td><td>Soluk tuş ipucu (<kbd>F12</kbd> yazmaz).</td></tr>
+    </tbody>
+  </table>
+  <p>Proje kare sayısını 120 ile sınırlar. <code>8,3 ms · 120 fps</code> çizimin bu sınıra dayandığını gösterir; bilgisayarın daha fazlasını yapıp yapamadığı bu sayıdan anlaşılmaz. Kare süresi 8,3 ms'nin belirgin üstüne çıkarsa çizim 120 kare/sn'ye yetişemiyordur.</p>
+
+  <h2>Kalite kademeleri</h2>
+  <p>3B görünümün iki kademesi vardır: <code>sade</code> ve <code>tam</code>. Fizik, sensörler ve kart her kademede aynı çalışır; fark yalnız çizimdedir. Kademe senaryonun <code>kalite.gorunum</code> alanından gelir ve bir koşu boyunca değişmez. Su çizgisi geçişi, iz, köpük, halka, gök ve güneş iki kademede de açıktır.</p>
+  <table>
+    <thead><tr><th>Özellik</th><th><code>sade</code></th><th><code>tam</code></th></tr></thead>
+    <tbody>
+      <tr><td>Su yüzeyi</td><td>İki ölçekli ince dalgacık katmanı; arkasındaki cismi tek saydamlıkla soldurur</td><td>Dört ölçekli katman; arka plan kırılarak okunur, renk kanalı başına soğurulur</td></tr>
+      <tr><td>Dalga</td><td>Yüzey düz bir düzlemdir; yüksekliği aracın bulunduğu noktadaki simülatör dalga yüksekliğine eşitlenir</td><td>Yüzey geometrisi simülatörün dalga verisini izler</td></tr>
+      <tr><td>Su altı</td><td>Godot sisi; ışık huzmesi yok; kostik (ışık ağı) yalnız tabanda</td><td>Piksel başına soğurma, geri saçılım, kostik ağı ve ışık huzmeleri</td></tr>
+      <tr><td>Güneş gölgesi · glow · kenar yumuşatma</td><td>Kapalı · kapalı · yok</td><td>Açık · açık · MSAA 4x</td></tr>
+      <tr><td>Askıdaki parçacık</td><td>220</td><td>700</td></tr>
+    </tbody>
+  </table>
+  <figure><img src="gorsel/uc-boyut-yuzey-sade.jpg" alt="Aynı kare, sade kademe: yüzey ince dalgacıklı, tabandaki kayalar görünmüyor"><figcaption>Önceki yüzey karesinin sade kademedeki eşi (aynı an, aynı kamera): yüzey daha ince dalgacıklı, tabandaki kayalar yüzeyden seçilmiyor. macOS.</figcaption></figure>
+  <p>Düşük donanımlı Windows bilgisayarı için <code>sade</code> kademeyi seç. Hedef bilgisayar 8 GB bellekli ve dahili ekran kartlıdır; mimari belge (07 §5) sade kademenin koşabileceğini, tam kademenin yetmeyebileceğini bekler. Bu bir tahmindir; hiçbiri ölçülmedi.</p>
+  <aside class="uyari"><strong>Dikkat.</strong> <code>gorev-acik-su-sil.toml</code> ve <code>gorev-acik-su-hil.toml</code> dosyalarında <code>kalite.gorunum = "tam"</code> yazılıdır. <code>-Kademe</code> vermezsen ağır kademe açılır; düşük donanımda her zaman <code>-Kademe sade</code> ekle.</aside>
+  <p>Kademeyi iki yoldan seçersin: <code>-Kademe sade</code> (ya da <code>tam</code>) verirsin; betik değeri senaryonun yanındaki geçici <code>scenarios\.canli-gecici-&lt;pid&gt;.toml</code> kopyasında yazar ve çıkışta siler. Ya da senaryodaki <code>[kalite]</code> tablosuna <code>gorunum = "sade"</code> yazarsın; alan yoksa <code>sade</code> sayılır. Üçüncü değer <code>kapali</code> A2'yi hiç açmaz ve pencere bağlanamaz; 3B istemiyorsan <code>-B3Yok</code> kullan.</p>
+
+  <h3>Kare süresi (macOS'ta ölçüldü, Windows'ta ölçülmedi)</h3>
+  <p>Ölçüm Apple M3 Pro'lu bir Mac'te, 1920×1080'de, gerçek simülatörle ve kare sınırı kapatılarak alındı. Kare süresi iki çizim arasındaki süredir; küçük olan hızlıdır. p50 ortancayı, p95 en yavaş yüzde 5'in başlangıcını gösterir.</p>
+  <table>
+    <thead><tr><th>Sahne</th><th>Kademe</th><th>p50 (ms)</th><th>p95 (ms)</th></tr></thead>
+    <tbody>
+      <tr><td>Havuz (<code>gorev-havuz-3b.toml</code>)</td><td>sade / tam</td><td>1,73–1,75 / 4,76–4,77</td><td>2,49–2,50 / 6,36–6,40</td></tr>
+      <tr><td>Açık deniz (<code>gorev-acik-su-3b.toml</code>)</td><td>sade / tam</td><td>1,69 / 5,68</td><td>2,63 / 8,24</td></tr>
+    </tbody>
+  </table>
+  <p>Bu rakamlar hedef bilgisayar için bir şey söylemez; yalnız kademelerin oranını gösterir: bu Mac'te tam kademe, sade kademenin yaklaşık 2,7–3,4 katı kare süresiydi (hesap). Ekran kartı süresi ölçülemedi; ölçümden sonra eklenen su çizgisi geçişi, köpük ve iz için kare süresi yeniden ölçülmedi.</p>
+
+  <h3>Çözünürlük ve kare sınırı</h3>
+  <p><code>-Cozunurluk &lt;G&gt;x&lt;Y&gt;</code> pencere çözünürlüğünü verir; varsayılan <code>1920x1080</code>'dir. README düşük donanım için <code>1280x720</code> önerir; taşınabilir paketin <code>sade</code> kademesi de bunu kullanır. Biçim yanlışsa betik durur. <code>canli.ps1</code> Godot'ya kare sınırı vermez: projenin kendi sınırı 120 kare/sn'dir ve dikey eşzamanlama kapalıdır; paket başlatıcısı <code>sade</code> kademede 30 kare/sn sınırı verir. Düşük çözünürlüğün ve bu sınırların düşük donanımdaki etkisi ölçülmedi.</p>
+
+  <h2>Godot ikilisi ve eklenti</h2>
+  <p>3B için Godot'nun kendisi ve proje eklentisi gerekir; kurulum adımları kurulum bölümündedir (README "Adım 6" ve "Adım 7"). Burada yalnız betiğin nereye baktığı yazılıdır.</p>
+  <table>
+    <thead><tr><th>Parça</th><th>Ne ve nereden</th></tr></thead>
+    <tbody>
+      <tr><td>Godot</td><td>Sürüm 4.7.2-stable, <code>Godot_v4.7.2-stable_win64.exe</code>; godotengine/godot-builds sürüm sayfasından indirilir (adres ve SHA-512 özeti README'de). Betik önce <code>$env:GODOT</code>'a, yoksa <code>%LOCALAPPDATA%\ida\godot\4.7.2\</code> klasörüne bakar (<code>IDA_CACHE</code> tanımlıysa <code>%IDA_CACHE%\godot\4.7.2\</code>); <code>_console.exe</code> verirsen GUI ikilisine çevirir.</td></tr>
+      <tr><td>Eklenti</td><td><code>viz\proje\bin\ida_viz.dll</code>; derlemen gerekir. Godot ve eklenti yalnız 3B içindir; <code>-B3Yok</code> ile ikisi de gerekmez.</td></tr>
+    </tbody>
+  </table>
+
+  <aside class="not"><strong>Doğrulanmadı.</strong>
+    <ul>
+      <li>3B pencerenin Windows'ta (dahili ekran kartı) açılması ve hızı.</li>
+      <li>Tuşlar ve fare GDScript kodundan okunarak yazıldı; gerçek klavye ve fareyle denenmedi. Girdi eşlemeleri <code>project.godot</code>'ta değil, betik kodundadır.</li>
+      <li>Başlat'tan önce pencerede ne göründüğü (<code>BAĞLANTI YOK</code> uyarısı koddan çıkarıldı) ve ikinci koşuda yeniden bağlanma.</li>
+    </ul>
+  </aside>
+</section>
+
+<section class="bolum" id="senaryolar">
+  <h1>Senaryolar</h1>
+  <p class="giris">Senaryo, bir koşuyu baştan sona tanımlayan metin dosyasıdır: hangi araç, nerede başlar, ortam nasıl, hangi görevi yapar, ne zaman ne olur. Dosyalar <code>scenarios\</code> klasöründe, TOML biçimindedir; simülatör yüklemeden önce doğrular, hatalıysa koşu başlamaz.</p>
+
+  <h2>Depodaki dosyalar</h2>
+  <p>Tablolar her dosyanın ne yaptığını başındaki açıklamadan özetler. Birinci tablodaki dosyalar 3B pencerede izlenebilir; <code>canli.ps1</code>'in varsayılanları ilk ikisidir.</p>
+  <table>
+    <thead><tr><th>Dosya</th><th>Ne yapar</th><th>Kip · süre</th><th>3B</th></tr></thead>
+    <tbody>
+      <tr><td><code>gorev-acik-su-sil.toml</code></td><td>Açık deniz gösterimi: yüzeyde kuzeye 8 m, bulunduğu yerde 3 m'ye dalış, 3 m derinlikte dört noktalı güzergâhın iki turu, yüzeye çıkış, 590. saniyede DISARM. Sonarlı, gerçek zaman</td><td>SIL · 600 s</td><td><code>tam</code>; <code>-Sil</code> varsayılanı</td></tr>
+      <tr><td><code>gorev-acik-su-hil.toml</code></td><td>Aynı görevin kartlı eşi</td><td>HIL 1x · 600 s</td><td><code>tam</code>; kartlı varsayılan</td></tr>
+      <tr><td><code>gorev-acik-su-3b.toml</code></td><td>Kısa gösterim: yüzeyde iki yol noktası, dalış, su altında yol noktası, yüzeye çıkış. Üç bileşenli JONSWAP dalgası (hs 0,15 m, tepe periyodu 3 s); olabildiğince hızlı koşar</td><td>SIL · 240 s</td><td><code>tam</code>; dalgalı yüzeyi gösteren tek senaryo</td></tr>
+      <tr><td><code>gorev-havuz-3b.toml</code></td><td>Kapalı havuzda (25 m × 12,5 m, 3 m derin) aynı kısa görev; dalış 1,5 m'ye</td><td>SIL · 240 s</td><td><code>sade</code> (kademe yazılı değil)</td></tr>
+    </tbody>
+  </table>
+  <p>İkinci tablo sınama ve örnek senaryolarıdır. İlk üç satır <code>ornek</code> varlık kümesini kullanır; bu kümede <code>.glb</code> dosyası yoktur, bu yüzden 3B pencere sahneyi kuramaz ve sonar açıkken yüklenemezler.</p>
+  <table>
+    <thead><tr><th>Dosya</th><th>Ne yapar</th><th>Kip · süre</th><th>3B</th></tr></thead>
+    <tbody>
+      <tr><td><code>gorev-havuz.toml</code>, <code>gorev-havuz-hil.toml</code></td><td><code>gorev-havuz-3b.toml</code> ile aynı görev, <code>ornek</code> kümesiyle; ikincisi HIL eşi</td><td>SIL / HIL 1x · 240 s</td><td>Hayır</td></tr>
+      <tr><td><code>z1.toml</code>, <code>z1-hil.toml</code></td><td>Z1: kapalı havuzda yüzeyde dengede başlar; ARM, GUIDED kipi, itici arızası, DISARM; ikincisi HIL eşi</td><td>SIL / HIL 1x · 90 s</td><td>Hayır</td></tr>
+      <tr><td><code>ornek-havuz.toml</code></td><td>En küçük geçerli senaryo (sözleşme örneği): tek yol noktasına gidip yüzeye dönen kısa görev</td><td>SIL · 60 s</td><td>Hayır</td></tr>
+      <tr><td><code>sonar-havuz.toml</code></td><td>Havuzda batık başlayan araç; Ping1D ve Ping360 açık; zaman çizelgesinde sonar arızaları</td><td>SIL · 30 s</td><td><code>havuz</code> kümesi, <code>sade</code></td></tr>
+      <tr><td><code>sonar-acik-su.toml</code></td><td>Aynısının açık su biçimi (<code>acik_su_sonar</code> kümesi)</td><td>SIL · 30 s</td><td>Denenmedi</td></tr>
+    </tbody>
+  </table>
+  <p>Klasördeki öteki dosyalar senaryo değildir: <code>ida0.toml</code> İDA-0 araç tanımıdır (senaryolar <code>[arac] dosya = "ida0.toml"</code> ile ona atıf verir; Senaryo panelinin listesinde de görünür, ama yüklemeye çalışma); <code>sema\a5.schema.json</code> şemadır; <code>ornek-havuz.cozumlenmis.json</code> sınama dosyasıdır.</p>
+
+  <h2>SIL ve HIL eşleri</h2>
+  <p>Aynı görevin iki sürümü vardır: SIL dosyası çekirdeği PC'de koşturur (kartsız), HIL dosyası gerçek karta bağlanır. İkisi yalnız <code>[meta]</code> ad ve açıklamasında ve <code>[calistirma]</code> tablosunda ayrılır: HIL dosyasında <code>kip = "hil_1x"</code> yazılır ve <code>sil_hiz_carpani</code> ile <code>sil_azami_hiz</code> verilemez, çünkü HIL gerçek zamandır. Üçüncü kip <code>hil_bariyer</code> sözleşmede tanımlıdır; depoda hazır senaryosu yoktur ve bu kılavuz onu anlatmaz.</p>
+  <p><code>canli.ps1</code> <code>-Sil</code> ile <code>scenarios/gorev-acik-su-sil.toml</code>'i, <code>-Sil</code> olmadan <code>scenarios/gorev-acik-su-hil.toml</code>'i alır. Başka senaryo için <code>-Senaryo</code> ver; yol depo köküne göre göreli yazılır:</p>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -Senaryo scenarios/gorev-acik-su-3b.toml -Kademe sade -Cozunurluk 1280x720</code></pre>
+  <p>Betik senaryonun <code>calistirma.kip</code> değerini seçtiğin kiple karşılaştırır; uyuşmazsa durur ve eşini söyler (kartsız senaryoya <code>-Sil</code> vermezsen ya da kartlıya verirsen). <code>gorev-acik-su-3b.toml</code> <code>sil_azami_hiz = true</code> taşıdığı için gerçek zamandan hızlı koşar; gerçek zamanda izlemek için panelde çalıştırma denetimi satırındaki <strong>Hız</strong>'ı kullan (SIL'de açık, HIL'de kapalı).</p>
+  <aside class="uyari"><strong>Dikkat.</strong> <code>canli.ps1</code> sonarı varsayılan olarak açar. <code>ornek</code> kümeli senaryolar sonar açıkken A7 hatasıyla reddedilir; onları denemek için <code>-SonarYok -B3Yok</code> ver (bu birleşim denenmedi). <code>gorev-havuz-3b.toml</code>'un sonarla denenip denenmediği depoda yazmıyor; sorun çıkarsa <code>-SonarYok</code> ekle.</aside>
+
+  <h2>Bir senaryonun yapısı</h2>
+  <p>Aşağıdaki parça <code>scenarios/gorev-acik-su-sil.toml</code>'dan kısaltılarak alındı; <code># …</code> satırları atlanan yerleri gösterir. Süreler tamsayı nanosaniye, uzunluklar metre, açılar radyandır; sayılardaki alt çizgi (<code>600_000_000_000</code>) okunurluk içindir; <code>depth</code> aşağı yönde pozitiftir.</p>
+  <pre><code class="toml">[meta]
+sema_surumu = "1.0"
+tur = "senaryo"
+ad = "gorev-acik-su-sil"
+
+[arac]
+dosya = "ida0.toml"
+
+[varliklar]
+kume = "acik_su"
+manifest_ozeti = "2a90a8bf…095d69"    # dosyada 64 karakterin tamamı yazılıdır
+
+[calistirma]
+kip = "sil"
+sure_ns = 600_000_000_000     # 600 s
+sil_hiz_carpani = 1.0         # gerçek zaman (gösterim)
+sil_azami_hiz = false
+
+# [otopilot] …   kart parametreleri
+# [ortam] …      tur = "acik_su", derinlik = 6.0, su optiği, ışık
+
+[kalite]
+kamera = "kapali"
+gorunum = "tam"
+sonar = "sade"
+
+[baslangic]
+konum = [0.0, 0.0, 0.04471300408133902]
+yonelim = [1.0, 0.0, 0.0, 0.0]
+
+[gorev]
+yukleme_zamani_ns = 1_000_000_000
+
+[[gorev.ogeler]]                # 0: yüzeyde kuzeye 8 m (kısa seyir)
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.4, 0.0, 0.0]        # kabul yarıçapı 0,5 m; seyir hızı 0,4 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 8.0
+east_m = 0.0
+depth = 0.0
+# … 1: DIVE_TO (3 m'ye dalış), 2–9: iki tur A B C D, 10: SURFACE
+
+[[olaylar]]
+kimlik = "arm"
+sinif = "gcs_komutu"
+zaman_ns = 10_000_000_000
+komut = "ARM"
+# … 10,5 s: SET_MODE → AUTO (görev başlar); 590 s: DISARM</code></pre>
+  <table>
+    <thead><tr><th>Tablo</th><th>Ne anlatır</th><th>Değiştirmek</th></tr></thead>
+    <tbody>
+      <tr><td><code>[meta]</code></td><td>Sözleşme sürümü (<code>"1.0"</code>), dosya türü, ad, açıklama</td><td>Yalnız <code>ad</code>, <code>aciklama</code>.</td></tr>
+      <tr><td><code>[arac]</code>, <code>[varliklar]</code>, <code>[otopilot]</code></td><td>Araç tanım dosyası; 3B ve sonar sahnesinin varlık kümesi, sürümü, manifest özeti; kart parametreleri</td><td>Dokunma.</td></tr>
+      <tr><td><code>[calistirma]</code></td><td>Kip, sim süresi, SIL hızı</td><td><code>sure_ns</code>, SIL hızı; <code>kip</code> seçtiğin kiple uyuşmalı.</td></tr>
+      <tr><td><code>[ortam]</code></td><td>Açık su ya da havuz, sahne, derinlik, manyetik alan, su ve ışık; <code>gorev-acik-su-3b</code>'de dalga</td><td>Aynı ortam içinde değerler; ortamı değiştirme.</td></tr>
+      <tr><td><code>[rastgelelik]</code></td><td>Sensör gürültüsü için ana tohum</td><td><code>ana_tohum</code>.</td></tr>
+      <tr><td><code>[kalite]</code></td><td>3B kademesi (<code>gorunum</code>), sonar, kamera, kayıt (<code>kayit</code>)</td><td><code>gorunum</code>, <code>kayit</code>.</td></tr>
+      <tr><td><code>[baslangic]</code></td><td>Başlangıç konumu (kuzey, doğu, aşağı; m) ve yönelimi</td><td>Dokunma; başlangıç derinliği <code>[otopilot]</code> içindeki <code>BARO_KAL_D</code> ile uyumludur.</td></tr>
+      <tr><td><code>[gorev]</code>, <code>[[gorev.ogeler]]</code>, <code>[[olaylar]]</code></td><td>Sıralı görev öğeleri ve zaman çizelgesi</td><td>Evet; aşağıya bak.</td></tr>
+    </tbody>
+  </table>
+  <p><code>[baslangic]</code> içindeki <code>yuklu_tupler</code> ve <code>[hedefler]</code> tablosu gibi tüp, hedef ve atışla ilgili alanlar bu kılavuzun kapsamı dışındadır; kopyaladığın dosyada olduğu gibi bırak.</p>
+
+  <h3>Görev öğeleri</h3>
+  <p>Görev, <code>[[gorev.ogeler]]</code> bloklarının dosyadaki sırasıyla yürüyen listesidir (en çok 128 öğe). Görev <code>yukleme_zamani_ns</code> anında karta yüklenir; araç <code>AUTO</code> kipine girince başlatır. Her öğede <code>item_type</code>, <code>frame</code>, <code>p</code> (dört sayı), <code>lat_e7</code>, <code>lon_e7</code>, <code>north_m</code>, <code>east_m</code> ve <code>depth</code> zorunludur; kullanılmayan alanlar tam 0 olmalıdır.</p>
+  <table>
+    <thead><tr><th><code>item_type</code></th><th>Ne yapar</th><th><code>p[0]</code> · <code>p[1]</code></th><th><code>frame</code> ve konum</th></tr></thead>
+    <tbody>
+      <tr><td><code>WAYPOINT</code></td><td>Yol noktasına seyir</td><td>Kabul yarıçapı (m) · seyir hızı (m/s)</td><td><code>LOCAL</code>: <code>north_m</code>, <code>east_m</code> metre; <code>depth</code> 0–100</td></tr>
+      <tr><td><code>DIVE_TO</code></td><td>Bulunduğu yerde dalış</td><td>Dikey hız (m/s) · derinlik toleransı (m)</td><td><code>NONE</code>: konum alanları 0; <code>depth</code> &gt; 0</td></tr>
+      <tr><td><code>SURFACE</code></td><td>Yüzeye çıkış</td><td>Çıkış hızı (m/s) · 0</td><td><code>NONE</code>; <code>depth</code> = 0</td></tr>
+    </tbody>
+  </table>
+  <p>Aralıklar A1 sözleşmesinin Tablo 3.6a'sındadır (ör. <code>WAYPOINT</code> seyir hızı 0,05–3 m/s); dışına çıkan değer doğrulamada reddedilir. A5 ayrıca <code>HOLD</code>, <code>SCAN_LINES</code>, <code>SCAN_POINT</code> ve <code>WAIT_GNSS</code> türlerini tanır; depodaki örnekler yalnız yukarıdaki üçünü kullanır ve ötekilerin koşusu denenmedi.</p>
+
+  <h3>Olaylar</h3>
+  <p>Her olay bir <code>kimlik</code> (harfle başlayan, en çok 32 karakter; <code>E</code> ve rakamlardan oluşan adlar elle enjeksiyona ayrılmıştır), bir <code>sinif</code> ve ya <code>zaman_ns</code> (sim zamanı) ya da bir <code>kosul</code> (derinlik ya da görev öğesi indisi) taşır. Örnek dosyada üç olay vardır: 10 s'de <code>ARM</code> (aracın itici silahlandırması), 10,5 s'de <code>SET_MODE</code> ile <code>AUTO</code>, 590 s'de <code>DISARM</code>. Olay zamanlarını <code>sure_ns</code> içinde tut.</p>
+  <table>
+    <thead><tr><th><code>sinif</code></th><th>Ne yapar</th><th>Örnek <code>tur</code> / <code>komut</code></th></tr></thead>
+    <tbody>
+      <tr><td><code>gcs_komutu</code></td><td>Yer istasyonu komutu gönderir</td><td><code>ARM</code>, <code>DISARM</code>, <code>SET_MODE</code></td></tr>
+      <tr><td><code>sensor</code></td><td>Sensör arızası enjekte eder (<code>hedef</code> sensör adı, ör. <code>ping1d0</code>; <code>sure_ns</code> süre)</td><td><code>kayip</code>, <code>donma</code>, <code>ofset</code>, <code>gec_teslim</code></td></tr>
+      <tr><td><code>aktuator</code>, <code>guc</code>, <code>baglanti</code>, <code>protokol</code>, <code>sistem</code></td><td>İtici, güç, kart bağlantısı, çerçeve ve sistem düzeyinde arıza (itici için <code>hedef</code> <code>t1</code>…<code>t8</code> ya da <code>tumu</code>)</td><td><code>itki_carpani</code>, <code>bara_kopmasi</code>, <code>kesinti</code>, <code>kart_sifirlama</code></td></tr>
+      <tr><td><code>emniyet_girdisi</code></td><td>Sanal emniyet girdisi ataması</td><td>Bu kılavuzun kapsamı dışındadır.</td></tr>
+    </tbody>
+  </table>
+  <p>Her türün zorunlu <code>siddet</code> alanları A5 sözleşmesinin Tablo 3.10-A'sındadır. Arızaları panelden elle enjekte etmek için bkz. <em>Panel 08 – Arıza</em>.</p>
+
+  <h2>Senaryoyu seçmek ve yüklemek</h2>
+  <p>Başlatırken <code>-Senaryo</code> kullan (yukarıda). Panelden, Senaryo panelinde dosyayı listeden seç, <strong>Doğrula</strong> ile A5 raporunu gör, <strong>Yükle</strong> ile yükle ve <strong>Başlat</strong>'a bas; ayrıntı için bkz. <em>Panel 07 – Senaryo</em>. Bilmen gerekenler: senaryo çalışırken (koşuyor ya da duraklatıldı) yüklenemez ve doğrulanamaz, önce <strong>Durdur</strong>'a bas; panelin dosya listesi sayfa açılırken bir kez okunur, yeni dosya yoksa tarayıcı sekmesini yenile; dosyanın metni listeden seçtiğin her seferde yeniden okunur; süreci başlatırken seçtiğin kiple (SIL ya da HIL) uyumlu bir senaryo seç.</p>
+
+  <h2>Kendi senaryonu yazmak</h2>
+  <p>Sıfırdan yazma; çalışan bir dosyayı kopyala ve yalnız görev öğelerini, olay zamanlarını ve süreyi değiştir. Panelde senaryo düzenlenemez (metin salt okunurdur); dosyayı bir metin düzenleyicide düzenlersin.</p>
+  <ol class="adimlar">
+    <li><strong>Kopyala.</strong> Dosya adı yalnız küçük harf, rakam, alt çizgi ve tireden oluşmalı (en çok 64 karakter) ve <code>.toml</code> ile bitmeli; aksi hâlde panel dosyayı listelemez.
+      <pre><code class="powershell">Copy-Item scenarios\gorev-acik-su-sil.toml scenarios\benim-gorev-sil.toml</code></pre></li>
+    <li><strong>Düzenle.</strong> Dosyayı UTF-8 olarak kaydeden bir düzenleyicide aç (BOM'suz tercih et; BOM'lu dosyanın kabul edilip edilmediği denenmedi). <code>[meta]</code> içindeki <code>ad</code>'ı değiştir; sonra <code>[[gorev.ogeler]]</code> bloklarındaki yol noktalarını, <code>depth</code> değerlerini ve hızları, gerekirse <code>[[olaylar]]</code> zamanlarını ve <code>sure_ns</code>'i değiştir.</li>
+    <li><strong>Kuralları gözet.</strong> Yol noktalarını su derinliğinin içinde tut (açık denizde 6 m, havuzda 3 m; havuz 25 m × 12,5 m, orijin ortada). <code>ARM</code> ve <code>AUTO</code> görev yüklemesinden sonra gelsin, <code>DISARM</code> <code>sure_ns</code>'ten önce olsun. <code>sure_ns</code>, <code>zaman_ns</code> gibi tamsayı alanlara <code>3.0</code> yazma; tanımsız anahtar ve aynı anahtarın iki kez yazılması reddedilir.</li>
+    <li><strong>Doğrula.</strong> Dosya hazırken <code>canli.ps1</code>'i varsayılan senaryoyla başlat ve <strong>Başlat</strong>'a basma. <em>Panel 07 – Senaryo</em>'da dosyanı seç ve <strong>Doğrula</strong>'ya bas. Rapor <strong>GEÇERLİ</strong> ya da <strong>GEÇERSİZ</strong> yazar ve bulguları kural, anahtar yolu ve satır numarasıyla listeler. Hatayı düzelt, dosyayı listeden yeniden seç, tekrar doğrula.</li>
+    <li><strong>Çalıştır.</strong>
+      <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -Senaryo scenarios/benim-gorev-sil.toml -Kademe sade -Cozunurluk 1280x720</code></pre></li>
+  </ol>
+  <aside class="uyari"><strong>Dikkat.</strong> <code>[varliklar]</code>, <code>[otopilot]</code>, <code>[arac]</code> ve <code>ida0.toml</code>'a dokunma. <code>[ortam]</code>'ı başka bir ortama (açık deniz ↔ havuz) çevirmek sahne, derinlik, başlangıç konumu ve varlık kümesini birlikte değiştirmeyi gerektirir; bunun yerine uygun örnek dosyayı kopyala.</aside>
+
+  <aside class="not"><strong>Doğrulanmadı.</strong>
+    <ul>
+      <li>Senaryo dosyalarının hiçbiri Windows'ta çalıştırılmadı; süre ve davranışlar dosya başlıklarından ve macOS koşularından gelir.</li>
+      <li>Kopyalanıp düzenlenmiş bir senaryonun Windows'ta panelde doğrulanıp yüklenmesi; BOM'lu dosya; panelden başka kipte (SIL ↔ HIL) senaryo yüklenmesi.</li>
+      <li><code>HOLD</code>, <code>SCAN_LINES</code>, <code>SCAN_POINT</code>, <code>WAIT_GNSS</code> koşusu; <code>ornek</code> kümeli senaryoların <code>-SonarYok -B3Yok</code> ile, <code>gorev-havuz-3b.toml</code>'un sonarla ve <code>sonar-acik-su.toml</code>'un 3B ile koşusu.</li>
+    </ul>
+  </aside>
+</section>
+
+<section class="bolum" id="kayit-tekrar">
+  <h1>Kayıtlar ve tekrar</h1>
+  <p class="giris">Her koşu dosyaya kaydedilebilir. Kaydı sonradan panelde izleyebilir, koşunun sayısal çıktısını CSV olarak alabilir ve uygun kayıtları fizik düzeyinde yeniden koşturabilirsin. Kayıt isteğe bağlıdır ve varsayılan olarak kapalıdır.</p>
+
+  <h2>Kayıt dosyası nereye yazılır</h2>
+  <p>Kayıt yalnız <code>-KayitDizini</code> verirsen açılır; vermezsen hiçbir kayıt dosyası oluşmaz ve Kayıtlar paneli boş görünür. Her koşu için <code>&lt;dizin&gt;\&lt;run_id&gt;.mcap</code> yazılır; <code>run_id</code> <code>YYYYMMDD-hhmmss-xxxxxx</code> biçimindedir. Dizin yoksa simülatör oluşturur, aynı adlı dosya varsa ezmez. Göreli yol, betiği çalıştırdığın dizine göredir (depo kökünde <code>kayitlar</code> yazarsan <code>C:\ida\kayitlar</code> olur).</p>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -KayitDizini kayitlar</code></pre>
+  <p>Dosya panelden <strong>Başlat</strong>'a basınca açılır, koşu bitince ya da durdurulunca kapanır; <code>Get-ChildItem kayitlar</code> ile görürsün. Kapanışta sim günlüğünde <code>ida_sim: kayıt: kapandı; dosya …</code> satırı beklenir.</p>
+  <ul>
+    <li><strong>Kademe:</strong> senaryonun <code>[kalite]</code> tablosundaki <code>kayit</code> alanıdır: <code>olaylar</code> (en az ayrıntı), <code>telemetri</code> (varsayılan), <code>tam</code> (en ayrıntılı ve en büyük). Örnek senaryolar bu alanı yazmaz, yani <code>telemetri</code> geçerlidir.</li>
+    <li><strong>Boyut ve disk:</strong> macOS'ta 600 saniyelik kartsız bir koşu yaklaşık 26 MB'lık dosya üretti (tek ölçüm; Windows'ta ölçülmedi). Kayıt diskinde en az 1 GiB boş yer olmalıdır; yoksa ön denetim kalır ve koşu başlamaz.</li>
+  </ul>
+
+  <h2>CSV çıktısı</h2>
+  <p><code>ida_sim --csv &lt;yol&gt;</code> kontrol adımı başına bir satır yazar: gerçek durum (derinlik, yön, yalpa, baş-kıç), kartın bildirdiği seyrüsefer, darbe genişlikleri, kip, oturum ve kaçırma sayaçları, uçtan uca yanıt süresi. Sütunların tam listesi <code>sim/sunucu/BENIOKU.md</code>'nin "CSV" bölümündedir. <code>canli.ps1</code> ile almak için seçeneği <code>IDA_SIM_SECENEKLER</code> ortam değişkeniyle ilet; değişken o PowerShell penceresinde sonraki koşularda da geçerli kalır, <code>Remove-Item Env:IDA_SIM_SECENEKLER</code> ile kaldırılır:</p>
+  <pre><code class="powershell">$env:IDA_SIM_SECENEKLER = '--csv kos.csv'
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -B3Yok</code></pre>
+  <p>Paneli ve 3B'yi açmadan yalnız simülatörü koşturmak da mümkündür (depo kökünde; kartsız, kendiliğinden başlar ve biter, <code>z1.toml</code> olabildiğince hızlı koşar). Çıktı çalışma dizinindeki <code>z1.csv</code>'ye yazılır, kapanış özeti ekrana gelir, başarılıysa çıkış kodu 0'dır. <code>ida_sim.exe --yardim</code> bütün seçenekleri (<code>--sonar-csv</code> dahil) listeler.</p>
+  <pre><code class="powershell">build\host-release\sim\sunucu\ida_sim.exe --senaryo scenarios/z1.toml --csv z1.csv</code></pre>
+
+  <h2>Kayıttan izleme</h2>
+  <p>Kayıtlar paneli, <code>-KayitDizini</code> ile alınmış koşuları listeler (tarih, senaryo, süre, kademe, tekrar güvencesi, kapanmış mı), seçilen kaydın üst verisini gösterir, dosyayı indirir, onay kutusuyla siler ve kaydı <em>izleme</em> olarak oynatır: başlat, oynat / duraklat, konuma git, hız seç (0,1× – 20×), bitir. Oynatma sırasında öteki paneller kaydın verisiyle dolar. Ayrıntı için bkz. <em>Panel 09 – Kayıtlar</em>.</p>
+  <p>İzlemede fizik, köprü ve kart koşmaz; yalnız kaydedilmiş veri yeniden yayınlanır. Bu sürede canlı koşu komutları (Başlat, Durdur, Sıfırla, senaryo yükleme), arıza enjeksiyonu, sanal emniyet girdileri ve yer istasyonu komutları reddedilir; <strong>Bitir</strong> önceki duruma döner. Etkin koşunun kaydı izlenemez ve silinemez. Yarım kalmış ya da bozuk kayıtta okunabilen ilk bölüm oynatılır ve neden bir uyarı olayıyla bildirilir.</p>
+
+  <h2>Fizik düzeyinde yeniden koşturma</h2>
+  <p>Fizik tekrarı, kaydın çözümlenmiş senaryosundan dünyayı yeniden kurar, kayıttaki itici kararlarını kaydedildikleri fizik adımında uygular ve fiziği yeniden koşturur; kart, çekirdek, sensörler ve sonar koşmaz. Tekrarın durum izi kaynak kayıtla karşılaştırılır; ilk ayrışan adım standart hataya ve bir uyarı olayına yazılır. Kaydın kapanışta aldığı <em>tekrar güvencesi</em> <code>yok</code>, <code>izleme</code>, <code>fizik</code> ya da <code>girdi</code>'dir; SIL'de <code>telemetri</code> ve <code>tam</code> kademeli kayıt <code>fizik</code>, <code>olaylar</code> kademeli kayıt en çok <code>izleme</code> verir.</p>
+  <ul>
+    <li>Yalnız SIL (kartsız) kayıtları yeniden koşturulur; HIL kaydı ve elle arıza eklenmiş ya da sanal emniyet girdisi değiştirilmiş kayıt bu düzeye uygun değildir.</li>
+    <li>Tekrar, kaydı alan yazılım sürümü ve platformla aynı olmasını ister; koşul sağlanmazsa istek reddedilir. Mac'te alınmış kaydı Windows'ta tekrar etmeyi bekleme; kaydı tekrar edeceğin bilgisayarda al.</li>
+    <li>Tekrar sırasında elle müdahale (arıza ekleme) güvenceyi <code>yok</code> yapar.</li>
+  </ul>
+  <aside class="uyari"><strong>Dikkat.</strong> Fizik tekrarı bu sürümde kullanıcı arayüzünden başlatılamaz: Kayıtlar panelinde bunun için düğme yoktur, çağrı yalnız simülatörün HTTP arayüzündedir ve bu kılavuz onu anlatmaz. Bilinen eksikler: sanal acil durdurma tekrar kipinde reddedilir; <code>girdi</code> ve <code>yeniden_kurma</code> düzeyleri yazılmadı.</aside>
+
+  <aside class="not"><strong>Doğrulanmadı.</strong>
+    <ul>
+      <li>Kayıt, izleme ve fizik tekrarı Windows'ta hiç denenmedi; elle deneme macOS'ta ve kartsız yapıldı. Kayıt açıkken kartlı (HIL) koşu da denenmedi.</li>
+      <li>İzleme sırasında 3B pencerenin araç hareketini gösterip göstermediği; <code>--a3-surekli</code> ile art arda koşularda <code>--csv</code> dosyasının davranışı.</li>
+      <li>Çok büyük kayıtta konuma atlama dünya iş parçacığında koşar (açık bulgu AB-292); etkisi ölçülmedi. Kayıt dosyası MCAP biçimindedir; içine bakmak için depoda <code>ida_kayit_dok</code> aracı vardır (<code>--target ida_kayit_dok</code> ile derlenir), Windows'ta denenmedi.</li>
+    </ul>
+  </aside>
+</section>

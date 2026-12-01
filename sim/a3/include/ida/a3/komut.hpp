@@ -13,12 +13,16 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace ida::a3 {
+
+class TekrarPlani;
+struct KayitBaslatIstegi;
 
 enum class CalistirmaDurumu : std::uint8_t {
     bos = 0, yuklendi = 1, hazirlaniyor = 2, kosuyor = 3, duraklatildi = 4, bitti = 5, durduruldu = 6, hata = 7,
@@ -70,7 +74,21 @@ enum class KomutTuru : std::uint8_t {
     senaryo_yukle,       // A3-K77 (W5-a3-senaryo): çalıştırma denetimi gibi `beklenen_*` taşır
     emniyet_degistir,
     yer_istasyonu_komut,
+    ariza_ekle,          // A3-K81…K88: elle arıza enjeksiyonu
+    ariza_kaldir,        // A3-K87: etkin arızayı kaldırma
+    izleme_baslat,
+    izleme_oynat,
+    izleme_duraklat,
+    izleme_ara,
+    izleme_hiz,
+    izleme_bitir,
+    calistirma_yeniden_kostur,
 };
+
+constexpr bool izleme_mi(KomutTuru t) noexcept
+{
+    return t >= KomutTuru::izleme_baslat && t <= KomutTuru::izleme_bitir;
+}
 
 enum class EmniyetGirdisi : std::uint8_t { acil_durdurma, silahlandirma_fisi, emniyet_pimi };
 enum class GirdiDurumu : std::uint8_t { serbest, basili, takili, cikarilmis };
@@ -97,6 +115,7 @@ struct Komut {
     // calistirma/baslat
     std::optional<std::string> kayit_kademesi;   // olaylar | telemetri | tam
     std::optional<std::string> kamera_kareleri;  // kapali | pencereli | surekli
+    std::shared_ptr<const KayitBaslatIstegi> kayit_baslat_istegi;
     // calistirma/duraklat
     bool gecersizligi_onayla = false;
     // calistirma/adimla
@@ -105,6 +124,15 @@ struct Komut {
     double carpan = 0.0;
     // senaryo/yukle: `SenaryoHizmeti::hazirla`nın verdiği aday (senaryo içeriği dünyaya taşınmaz).
     std::uint64_t senaryo_aday = 0;
+    // izleme: kaynak kaydı ve arama konumu (ns).
+    std::string izleme_run_id;
+    std::int64_t izleme_t_ns = 0;
+    std::shared_ptr<TekrarPlani> tekrar_plani;
+
+    // arizalar (A3-K81…K88): ekle için `ArizaHizmeti::hazirla`nın adayı ve kimliği (E<n>);
+    // kaldir için kaldırılacak fault_id.
+    std::uint64_t ariza_aday = 0;
+    std::string ariza_id;
 
     // emniyet/degistir (A3-K89…K95)
     EmniyetGirdisi girdi = EmniyetGirdisi::acil_durdurma;

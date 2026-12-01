@@ -22,7 +22,7 @@ public:
     Tur tur = Tur::bos;
     bool mantik = false;
     double sayi = 0.0;
-    std::string metin;
+    std::string metin;  // metin değeri ya da çözülen sayının özgün yazımı
     std::vector<Deger> dizi;
     std::vector<std::pair<std::string, Deger>> nesne;
 

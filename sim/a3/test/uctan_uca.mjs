@@ -56,7 +56,7 @@ try {
   b.olaylar((o) => olaylar.push(o));
   b.baslat();
   await bekle(() => b.bilgi.durum === 'bagli', 5000, 'bağlantı');
-  dogrula(b.bilgi.surum?.a3_surumu === '1.0' && b.bilgi.surum?.ws_alt_protokolu === 'ida-a3.v1', 'GET /surum');
+  dogrula(b.bilgi.surum?.a3_surumu === '1.1' && b.bilgi.surum?.ws_alt_protokolu === 'ida-a3.v1', 'GET /surum');
   dogrula(b.bilgi.uyarilar.length === 0, `uyarı yok (katalog özeti aynı): ${b.bilgi.uyarilar.join('; ')}`);
   dogrula(b.bilgi.merhaba?.tur === 'merhaba' && b.bilgi.merhaba.yayin_tavani_hz === 50, 'merhaba');
   await bekle(() => b.abonelikSonuclari.size >= PANEL_KANALLARI.length - 2, 3000, 'abonelik yanıtları');

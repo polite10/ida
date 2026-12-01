@@ -139,6 +139,18 @@ if(NOT WIN32)
   add_test(NAME butunleme.a3_hazirlik_son_durdur COMMAND ida_butunleme_test a3_hazirlik_son_durdur)
   set_tests_properties(butunleme.a3_hazirlik_son_durdur PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 endif()
+# EMNİYET (K21; Sol akşam-1201 #1): HTTP kapasitesi kayıt indirme istekleriyle doluyken acil durdurma isteği kabul
+# edilir ve kabul edildiği sınırda uygulanır; başlamış indirmeler kesilmez.
+add_test(NAME butunleme.a3_kayit_dolu_acil COMMAND ida_butunleme_test a3_kayit_dolu_acil)
+set_tests_properties(butunleme.a3_kayit_dolu_acil PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+# EMNİYET (K21 üçüncü tur; Sol dar denetimi 1201 a, d1, d2): öteki HTTP bağlantılarının durumu ne olursa olsun
+# kimliği doğrulanmış istemcinin acil durdurma isteği alıcıya ulaşır ve kabul edildiği sınırda uygulanır.
+add_test(NAME butunleme.a3_emniyet_payi_dolu_acil COMMAND ida_butunleme_test a3_emniyet_payi_dolu_acil)
+set_tests_properties(butunleme.a3_emniyet_payi_dolu_acil PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+add_test(NAME butunleme.a3_ret_tamponlu_acil COMMAND ida_butunleme_test a3_ret_tamponlu_acil)
+set_tests_properties(butunleme.a3_ret_tamponlu_acil PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+add_test(NAME butunleme.a3_kapasite_reddi_ardindan_acil COMMAND ida_butunleme_test a3_kapasite_reddi_ardindan_acil)
+set_tests_properties(butunleme.a3_kapasite_reddi_ardindan_acil PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 # W4-duraklat (docs/gorevler/W4-duraklat.md kabul 2–5; sim/sunucu/BENIOKU.md "Duraklatma").
 foreach(_ad duraklat_sil_esitlik duraklat_senaryo_operator duraklat_ayni_tur_cikis duraklat_bas_birak duraklat_ayirma
            duraklat_taban_ozet)
@@ -179,6 +191,12 @@ if(IDA_NODE_BUTUNLEME)
     COMMAND "${IDA_NODE_BUTUNLEME}" "${CMAKE_CURRENT_SOURCE_DIR}/a3_senaryo_uctan_uca.mjs" "$<TARGET_FILE:ida_sim>"
             "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/web" "${CMAKE_CURRENT_BINARY_DIR}/node_senaryo")
   set_tests_properties(butunleme.a3_senaryo_uctan_uca_web PROPERTIES TIMEOUT 300)
+  # AB-277 (A4 1.1, A1 1.1): param_apply/param_save zincirinin sızıntısız olması; gerçek ida_sim, A3 REST
+  # (yerleşik `bos` senaryo; web/node_modules gerekmez, yalnız Node'un yerleşik fetch'i).
+  add_test(NAME butunleme.a3_param_zinciri
+    COMMAND "${IDA_NODE_BUTUNLEME}" "${CMAKE_CURRENT_SOURCE_DIR}/a3_param_zinciri.mjs" "$<TARGET_FILE:ida_sim>"
+            "${PROJECT_SOURCE_DIR}")
+  set_tests_properties(butunleme.a3_param_zinciri PROPERTIES TIMEOUT 180)
   if(NOT IDA_BAGIMLILIK_ZORUNLU)  # CI'da 77 (atlama) hata sayılır
     set_tests_properties(butunleme.a3_uctan_uca_web butunleme.a3_sonar_web butunleme.a3_emniyet_web butunleme.a3_senaryo_uctan_uca_web PROPERTIES SKIP_RETURN_CODE 77)
   endif()
@@ -376,7 +394,7 @@ add_test(NAME butunleme.ida_sim_kayit_ozet
   COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:ida_sim> -DBEKLENEN=0
           "-DARGUMANLAR=--senaryo;scenarios/z1.toml;--kayit-dizini;${CMAKE_CURRENT_BINARY_DIR}/kayit_ozet;--gunluk;1;--kok;${PROJECT_SOURCE_DIR}"
           "-DTEMIZLE=${CMAKE_CURRENT_BINARY_DIR}/kayit_ozet"
-          "-DILETILER=ida_sim: kapanış: düzgün|ida_sim: kayıt: kapandı; dosya |bitiş bitti, güvence izleme (kanal_uretilmiyor:|,ust_veri_bilinmiyor:sim_surumu+|+dalga_listesi_ozeti); üretilen |üretilmeyen kanallar ["
+          "-DILETILER=ida_sim: kapanış: düzgün|ida_sim: kayıt: kapandı; dosya |bitiş bitti, güvence fizik; üretilen |üretilmeyen kanallar ["
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cikis_kodu.cmake")
 set_tests_properties(butunleme.ida_sim_kayit_yok_cikti butunleme.ida_sim_kayit_yerlesik_senaryo butunleme.ida_sim_kayit_ozet PROPERTIES TIMEOUT 600)
 
@@ -403,6 +421,20 @@ if(NOT WIN32)
   add_test(NAME butunleme.senaryo_sifirla_hil COMMAND ida_butunleme_senaryo_test senaryo_sifirla_hil)
   set_tests_properties(butunleme.senaryo_sifirla_hil PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
 endif()
+
+# W5-tekrar-fizik (docs/gorevler/W5-tekrar-fizik.md; A6 §4.6 (b), A3-K68, A3-K120): kaydın `fizik` düzeyinde yeniden
+# koşturulması. Ayrı program: kayıt dosyasını `Okuyucu` okur, yanıtlar nlohmann ile çözülür.
+add_executable(ida_butunleme_tekrar_test test_tekrar_fizik.cpp a3_istemci.cpp)
+target_compile_definitions(ida_butunleme_tekrar_test PRIVATE "IDA_DEPO_KOKU=\"${PROJECT_SOURCE_DIR}\"")
+target_link_libraries(ida_butunleme_tekrar_test PRIVATE ida_sunucu ida_kayit nlohmann_json::nlohmann_json Threads::Threads)
+ida_ayar_uygula(ida_butunleme_tekrar_test)
+if(NOT MSVC)
+  target_compile_options(ida_butunleme_tekrar_test PRIVATE -Wshadow)
+endif()
+foreach(_ad tekrar_fizik_esitlik tekrar_fizik_ret tekrar_fizik_kaynaklar tekrar_fizik_mudahale)
+  add_test(NAME butunleme.${_ad} COMMAND ida_butunleme_tekrar_test ${_ad})
+  set_tests_properties(butunleme.${_ad} PROPERTIES TIMEOUT 600)
+endforeach()
 
 # W5-a3-senaryo: komut satırı seçenekleri. --senaryo-dizini göreli ve dizin dışına çıkamaz; --a3-surekli ve
 # --senaryo-dizini --a3-port ister (W5-K48: A3'süz koşular bugünkü gibi).

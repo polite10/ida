@@ -76,6 +76,14 @@ func izi_ac(acik: bool) -> void:
 	_iz.visible = acik
 
 
+## İz çizgisinin görünürlüğü (0 … 1). Kamera su altındayken çizgi soğurulmadan çizildiği için göze batar;
+## ana.gd orada kısar.
+func iz_soluklugu(oran: float) -> void:
+	var m := _iz.material_override as StandardMaterial3D
+	if m != null and not is_equal_approx(m.albedo_color.a, oran):
+		m.albedo_color = Color(1.0, 1.0, 1.0, oran)
+
+
 func izi_temizle() -> void:
 	_iz_noktalari.clear()
 	_iz_mesh.clear_surfaces()
@@ -98,6 +106,6 @@ func iz_ekle(konum: Vector3, delta: float) -> void:
 	var n := _iz_noktalari.size()
 	for i in n:
 		var a := float(i) / float(n - 1)
-		_iz_mesh.surface_set_color(Color(0.2, 0.95, 1.0, 0.15 + 0.75 * a))
+		_iz_mesh.surface_set_color(Color(0.45, 0.9, 1.0, 0.04 + 0.42 * a))
 		_iz_mesh.surface_add_vertex(_iz_noktalari[i])
 	_iz_mesh.surface_end()

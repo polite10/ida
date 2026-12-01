@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Arızalar · İDA</title>
+    <link rel="icon" href="/panel/varlik/simge.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/panel/varlik/tema.css" />
+    <style>
+      .ariza-izgara {
+        display: grid;
+        gap: 1rem;
+        grid-template-columns: minmax(19rem, 26rem) minmax(0, 1fr);
+        align-items: start;
+      }
+      /* Etkin arızalar tablosu 1024 px genişlikte kaydırma kabına sığsın ("Kaldır" düğmesi kart
+         kenarında kesilmesin): ortak `.tablo th { white-space: nowrap }` yüzünden uzun başlıklar
+         tabloyu kabından geniş yapıyordu; burada başlıklar satıra kırılabilir. */
+      .ariza-izgara .tablo th {
+        white-space: normal;
+      }
+      /* Uzun tür adları (`donma_zaman_damgasi`, `suruklenme_dogrusal`) başlıkları kırmak yetmeyince
+         tabloyu 1024 px'te kabından ~70 px geniş yapıyordu; yalnız bu tabloda adlar satıra kırılır. */
+      .ariza-izgara .tablo td.sabit {
+        overflow-wrap: anywhere;
+      }
+      @media (max-width: 960px) {
+        .ariza-izgara {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .ariza-form {
+        display: grid;
+        gap: 0.75rem;
+      }
+      .ariza-satir {
+        display: grid;
+        gap: 0.3rem;
+      }
+      .ariza-satir-iki {
+        display: grid;
+        gap: 0.6rem;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .ariza-etiket {
+        font-size: 0.85rem;
+        opacity: 0.85;
+      }
+      .ariza-girdi {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .ariza-onay-satir {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.9rem;
+      }
+      .ariza-eylem {
+        display: flex;
+        gap: 0.6rem;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .ariza-hata {
+        font-size: 0.82rem;
+        color: var(--kotu, #f87171);
+      }
+      .ariza-ileti {
+        font-size: 0.88rem;
+        min-height: 1.25rem;
+      }
+      .ariza-bulgular {
+        margin: 0.25rem 0 0;
+        padding-left: 1.1rem;
+        font-size: 0.84rem;
+      }
+      .ariza-kaldir-dugme {
+        padding: 0.2rem 0.55rem;
+        font-size: 0.82rem;
+      }
+    </style>
+    <script type="module" src="/panel/ariza.js"></script>
+  </head>
+  <body></body>
+</html>

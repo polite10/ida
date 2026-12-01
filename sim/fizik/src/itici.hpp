@@ -23,6 +23,10 @@ public:
     double sekil(double u_mutlak) const;
     // Bara gerilimindeki azami itki (N), yön: true ileri; 7 V altında 0 (04 §2.7.4).
     double azami_itki(double v_bara, bool ileri) const;
+    // Bara gerilimindeki tam gaz akımı (A); 7 V altında 0 (04 §2.7.4).
+    double tam_gaz_akimi(double v_bara) const;
+    // Arızasız itki (N) ve bara gerilimi (V) için itici akımı (A, ≥ 0; 04 §2.7.4).
+    double akim(double v_bara, double itki_n) const;
     // Durağan itki isteği F_ss (N).
     double durgun_itki(double pwm_us, double v_bara) const;
     // Havalanma çarpanı β(h/R); h itici konumunun yüzeyden derinliği (m).
@@ -51,7 +55,8 @@ private:
     double N_ = 1.0;
     std::vector<double> tepeler_;      // F'nin [0, 1]'deki yerel en büyükleri (u)
     std::vector<double> tepe_degeri_;  // o noktalardaki F
-    std::vector<double> V_, Fi_, Fg_;
+    std::vector<double> V_, Fi_, Fg_, Im_;
+    double akim_ussu_ = 1.5;
     std::vector<double> hr_, beta_;
     double R_ = 1.0;
     double notr_ = 1500.0, olu_ = 25.0, min_ = 1100.0, max_ = 1900.0;

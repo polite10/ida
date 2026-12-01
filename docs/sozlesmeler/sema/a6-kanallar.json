@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ida:sozlesme:a6:1.0",
+  "$id": "urn:ida:sozlesme:a6:1.1",
   "title": "IDA A6 sözleşmesi: kayıt kanal ve üst veri kataloğu",
   "description": "`docs/sozlesmeler/A6-kayit.md` belgesinin makinece okunur parçası. x_ida_ anahtarları katalog verisidir; $defs üst veri ve kapanış kayıtlarının JSON Schema tanımlarıdır. Ortak kanalların yükleri A3 kataloğundakiyle aynıdır. Belgeyle çelişemez.",
   "x_ida_sozlesme": {
     "ad": "A6",
-    "surum": "1.0",
-    "belge_durumu": "1.0-aday",
+    "surum": "1.1",
+    "belge_durumu": "1.0.2",
     "belge": "docs/sozlesmeler/A6-kayit.md",
     "mcap": {
       "buyuk_surum": "0 (sihirli baytlar 0x89 'MCAP' 0x30 '\\r\\n')",
@@ -907,6 +907,27 @@
         "birim": "us",
         "yok_degeri": "0xFFFFFFFF",
         "anlam": "tanısal: kartın son adım süresi; bilinmiyorsa 0xFFFFFFFF"
+      },
+      {
+        "ad": "gorev_durumu",
+        "tip": "u8",
+        "birim": "-",
+        "degerler": {
+          "0": "IDLE",
+          "1": "LOADED",
+          "2": "RUNNING",
+          "3": "PAUSED",
+          "4": "COMPLETE",
+          "5": "ABORTED"
+        },
+        "yok_degeri": "255",
+        "anlam": "görev durumu (A1 `IDA_STATUS.mission_state` = A4 `status.mission_state`, `IDA_MS_*`; dönüşümsüz); bilinmiyorsa (henüz `IDA_STATUS` alınmadıysa) 255"
+      },
+      {
+        "ad": "gorev_ogesi",
+        "tip": "u16",
+        "birim": "-",
+        "anlam": "yürütülen görev öğesinin sıfır tabanlı sırası (A1 `IDA_STATUS.mission_item` = A4 `status.mission_item`; dönüşümsüz); `gorev_durumu` yok (255) ise anlamsızdır ve 0 yazılır"
       }
     ],
     "yuk_atis_durum": [
@@ -4851,7 +4872,7 @@
     },
     {
       "ad": "kart/durum",
-      "kanal_surumu": 1,
+      "kanal_surumu": 2,
       "yuk": "yuk_kart_durum",
       "kademe": "telemetri",
       "kayit_hizi": "her_uretimde",
@@ -4865,7 +4886,7 @@
     },
     {
       "ad": "yer_istasyonu/durum",
-      "kanal_surumu": 1,
+      "kanal_surumu": 2,
       "yuk": "yuk_kart_durum",
       "kademe": "telemetri",
       "kayit_hizi": "her_uretimde",

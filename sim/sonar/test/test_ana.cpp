@@ -38,6 +38,14 @@ int test_ag_esitlik();
 int test_ag_hareket();
 int test_ag_hucre();
 int test_ag_cozumsel();
+int test_isci_gecikme_bagimsiz();
+int test_isci_bariyer_hil();
+int test_isci_yasam_dongusu();
+int test_isci_ariza_tutarli();
+int test_isci_p1d_gecikme_bagimsiz();
+int test_isci_p1d_bariyer_hil();
+int test_isci_havuz_siniri();
+int test_isci_p1d_yasam_ariza();
 
 }  // namespace ida::sonar::test
 
@@ -82,6 +90,14 @@ int main(int argc, char** argv)
         {"ag_hareket", test_ag_hareket},
         {"ag_hucre", test_ag_hucre},
         {"ag_cozumsel", test_ag_cozumsel},
+        {"isci_gecikme_bagimsiz", test_isci_gecikme_bagimsiz},
+        {"isci_bariyer_hil", test_isci_bariyer_hil},
+        {"isci_yasam_dongusu", test_isci_yasam_dongusu},
+        {"isci_ariza_tutarli", test_isci_ariza_tutarli},
+        {"isci_p1d_gecikme_bagimsiz", test_isci_p1d_gecikme_bagimsiz},
+        {"isci_p1d_bariyer_hil", test_isci_p1d_bariyer_hil},
+        {"isci_havuz_siniri", test_isci_havuz_siniri},
+        {"isci_p1d_yasam_ariza", test_isci_p1d_yasam_ariza},
     };
     if (argc < 2) {
         std::printf("kullanım: %s <test>\n", argv[0]);

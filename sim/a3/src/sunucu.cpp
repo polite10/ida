@@ -31,9 +31,18 @@ struct Sunucu::Ic {
     std::thread tik_is;  // A3-K33: 50 Hz yayın tiki (yüksek çözünürlüklü bekleme; zaman.hpp)
     ag::Tutamac uyan_oku = ag::gecersiz();
     ag::Tutamac uyan_yaz = ag::gecersiz();
+    std::mutex uyan_kilidi;
     std::atomic<bool> dur{false};
     mutable std::mutex sayac_kilidi;
     SunucuSayaclari son_sayaclar;
+
+    void uyandir_bayt(std::uint8_t bayt)
+    {
+        std::lock_guard<std::mutex> k(uyan_kilidi);
+        if (uyan_yaz != ag::gecersiz()) {
+            (void)ag::yaz(uyan_yaz, &bayt, 1);  // tampon doluysa uyandırma zaten bekliyor
+        }
+    }
 
     void kapat_bag(BagId id)
     {
@@ -79,12 +88,11 @@ struct Sunucu::Ic {
             if (simdi - sonraki > std::chrono::milliseconds(100)) {
                 sonraki = simdi;  // uzun takılmadan sonra birikmiş tikleri koşma
             }
-            const std::uint8_t b = 1;
-            (void)ag::yaz(uyan_yaz, &b, 1);  // tampon doluysa tik zaten bekliyor demektir
+            uyandir_bayt(1);
         }
     }
 
-    // Uyandırma soketindeki baytları boşaltır; bekleyen tik sayısını döndürür.
+    // Uyandırma soketindeki baytları boşaltır; yalnız tik baytlarını (1) sayar (2: işçi uyanması).
     int tikleri_al()
     {
         std::uint8_t b[64];
@@ -94,7 +102,11 @@ struct Sunucu::Ic {
             if (r <= 0) {
                 return n;
             }
-            n += static_cast<int>(r);
+            for (long long i = 0; i < r; ++i) {
+                if (b[i] == 1) {
+                    ++n;
+                }
+            }
         }
     }
 
@@ -276,6 +288,7 @@ std::unique_ptr<Sunucu> Sunucu::baslat(const SunucuAyari& ayar, KomutAlicisi& al
     // Sol #10: kısmi başlatmaya dayanıklı: iş parçacıklarından biri başlatılamazsa dur işareti
     // verilir, başlayan birleştirilir, soketler kapanır ve hata döndürülür (std::terminate yok).
     try {
+        ic->cekirdek->senaryo_isci_ac([p] { p->uyandir_bayt(2); });
         ic->tik_is = std::thread([p] { p->tik_dongusu(); });
         if (sinama::is_parcacigi_hatasi.exchange(false)) {
             throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again), "sinama");
@@ -300,14 +313,21 @@ std::unique_ptr<Sunucu> Sunucu::baslat(const SunucuAyari& ayar, KomutAlicisi& al
     });
     } catch (const std::exception& h) {
         ic->dur.store(true, std::memory_order_release);
-        if (ic->tik_is.joinable()) {
-            ic->tik_is.join();
-        }
+        ic->uyandir_bayt(2);
         if (ic->is.joinable()) {
             ic->is.join();
         }
-        ag::kapat(ic->uyan_oku);
-        ag::kapat(ic->uyan_yaz);
+        ic->cekirdek->senaryo_isci_durdur();
+        if (ic->tik_is.joinable()) {
+            ic->tik_is.join();
+        }
+        {
+            std::lock_guard<std::mutex> k(ic->uyan_kilidi);
+            ag::kapat(ic->uyan_oku);
+            ag::kapat(ic->uyan_yaz);
+            ic->uyan_oku = ag::gecersiz();
+            ic->uyan_yaz = ag::gecersiz();
+        }
         ag::kapat(ic->dinleyici);
         hata = std::string("G/Ç iş parçacığı başlatılamadı: ") + h.what();
         return nullptr;
@@ -319,17 +339,30 @@ Sunucu::~Sunucu() { durdur(); }
 
 void Sunucu::durdur()
 {
-    if (ic_ && ic_->is.joinable()) {
-        ic_->dur.store(true, std::memory_order_release);
+    if (!ic_) {
+        return;
+    }
+    ic_->dur.store(true, std::memory_order_release);
+    ic_->uyandir_bayt(2);
+    if (ic_->is.joinable()) {
         ic_->is.join();
     }
-    if (ic_ && ic_->tik_is.joinable()) {
-        ic_->dur.store(true, std::memory_order_release);
+    if (ic_->cekirdek) {
+        ic_->cekirdek->senaryo_isci_durdur();
+    }
+    if (ic_->tik_is.joinable()) {
         ic_->tik_is.join();
-        ag::kapat(ic_->uyan_oku);
-        ag::kapat(ic_->uyan_yaz);
-        ic_->uyan_oku = ag::gecersiz();
-        ic_->uyan_yaz = ag::gecersiz();
+    }
+    {
+        std::lock_guard<std::mutex> k(ic_->uyan_kilidi);
+        if (ic_->uyan_oku != ag::gecersiz()) {
+            ag::kapat(ic_->uyan_oku);
+            ic_->uyan_oku = ag::gecersiz();
+        }
+        if (ic_->uyan_yaz != ag::gecersiz()) {
+            ag::kapat(ic_->uyan_yaz);
+            ic_->uyan_yaz = ag::gecersiz();
+        }
     }
 }
 

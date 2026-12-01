@@ -30,6 +30,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -325,6 +327,31 @@ Komut yi(ida::a3::AnlikDurum a, const std::string& ad, ida::a3::KomutSinifi sini
     return k;
 }
 
+// ---- Genel halkayı dolduran nötr dolgu (W5-ci-test-butunleme) ----
+//
+// `manual` artık dolgu olamaz: ağ geçidi `manual`'ı tek yuvalı üçlü tampona ezerek alır (853c2e1; A3-K59 Ö-1),
+// genel 256'lık halkaya girmez ve çekirdekte uygulanır (8c03769, e9e1952). Dolgu iki biçimdedir:
+//  * `dolgu_ariza_kaldir`: kosuyor/duraklatildi durumunda etkin olmayan bir `fault_id`'yi kaldırma isteği (A3-K87);
+//    genel halkaya girer, hiçbir sürece dokunmaz ve A1 akışına tek bayt eklemez (dünya `bulunamadi` ile reddeder).
+//    A1 akışı eşitliği sınanan koşularda kullanılır.
+//  * `dolgu_param_get`: yalnız okuyan `param_get` (katalogda `notr`); hazırlıkta da kabul edilir. Köprüye PARAM_GET
+//    çıkar; bu yüzden yalnız A1 akışı karşılaştırılmayan, koşunun başlamadığı ya da durdurulduğu sınamalarda.
+Komut dolgu_ariza_kaldir(const ida::a3::AnlikDurum& a)
+{
+    Komut k;
+    k.komut_no = ++g_komut_no;
+    k.istemci_id = 7;
+    k.tur = KomutTuru::ariza_kaldir;
+    k.beklenen_run_id = a.run_id;
+    k.ariza_id = "E999999";   // etkin değil
+    return k;
+}
+
+Komut dolgu_param_get(const ida::a3::AnlikDurum& a)
+{
+    return yi(a, "param_get", ida::a3::KomutSinifi::notr, "{\"param_id\":65535}");
+}
+
 Komut calistirma(ida::a3::AnlikDurum a, KomutTuru t)
 {
     Komut k;
@@ -425,14 +452,14 @@ int test_a3_emniyet_yolu()
             if (b == kBas) {
                 const ida::a3::AnlikDurum a = al.anlik();
                 if (dolu_kuyruk) {
-                    // Komut kuyruğu doluyken (A3-K59): köprüye dokunmayan 256 komut (karşılığı olmayan
-                    // `manual`), 257.si dolu; kısıtlayan ayrı yuvadan girer.
+                    // Komut kuyruğu doluyken (A3-K59): köprüye dokunmayan 256 komut, 257.si dolu; kısıtlayan ayrı
+                    // yuvadan girer. Dolgu etkin olmayan arızayı kaldırma isteğidir (`manual` artık tek yuvaya
+                    // ezilir, genel halkayı doldurmaz: 853c2e1; dolgu açıklaması için `dolgu_ariza_kaldir`).
                     int kuyrukta = 0;
                     for (int i = 0; i < 256; ++i) {
-                        kuyrukta += al.al(yi(a, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}")).tur ==
-                                            ida::a3::AlimSonucu::Tur::kuyrukta ? 1 : 0;
+                        kuyrukta += al.al(dolgu_ariza_kaldir(a)).tur == ida::a3::AlimSonucu::Tur::kuyrukta ? 1 : 0;
                     }
-                    const auto d = al.al(yi(a, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}"));
+                    const auto d = al.al(dolgu_ariza_kaldir(a));
                     dogrula_a3(kuyrukta == 256 && d.tur == ida::a3::AlimSonucu::Tur::dolu, "genel kuyruk 256'da doldu");
                 }
                 Komut k = emniyet(a, ida::a3::EmniyetGirdisi::acil_durdurma, -1, ida::a3::GirdiDurumu::basili, true);
@@ -1012,10 +1039,13 @@ int test_a3_kapanis_sel()
 //     iç geçişi onu bayatlatamaz, çalıştırma `durduruldu` biter.
 int test_a3_durdur_dolu_depo()
 {
-    auto manual = [](ida::a3::KomutAlicisi& al, const ida::a3::AnlikDurum& d, int n) {
+    // Genel halkayı dolduran nötr dolgu (`manual` artık ezildiği için dolgu olamaz: 853c2e1; bkz. `dolgu_ariza_kaldir`).
+    // Hazırlıkta arıza isteği kabul edilmez (A3-K82), bu yüzden (a)'da yalnız okuyan `param_get` (koşu zaten
+    // başlamıyor); koşarken (b)'de A1 akışına dokunmayan `ariza_kaldir`.
+    auto dolgu = [](ida::a3::KomutAlicisi& al, const ida::a3::AnlikDurum& d, int n, bool hazirlik) {
         int kuyrukta = 0;
         for (int i = 0; i < n; ++i) {
-            kuyrukta += al.al(yi(d, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}")).tur ==
+            kuyrukta += al.al(hazirlik ? dolgu_param_get(d) : dolgu_ariza_kaldir(d)).tur ==
                                 ida::a3::AlimSonucu::Tur::kuyrukta
                             ? 1
                             : 0;
@@ -1032,7 +1062,7 @@ int test_a3_durdur_dolu_depo()
                 return;
             }
             if (dolum < 2) {
-                kuyrukta += manual(al, d, 256);   // her yoklamada halka dünyaya (depoya) aktarılır
+                kuyrukta += dolgu(al, d, 256, true);   // her yoklamada halka dünyaya (depoya) aktarılır
                 ++dolum;
                 return;
             }
@@ -1055,11 +1085,8 @@ int test_a3_durdur_dolu_depo()
         const Kosu k = kos(z1_yerlesik(8.0), true, nullptr, [&](std::uint64_t b, ida::a3::KomutAlicisi& al) {
             const ida::a3::AnlikDurum d = al.anlik();
             if (b == 4000 && no == 0u && d.durum == ida::a3::CalistirmaDurumu::kosuyor) {
-                (void)manual(al, d, 256);
-                dolu = al.al(yi(d, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}")).tur ==
-                               ida::a3::AlimSonucu::Tur::dolu
-                           ? 1
-                           : 0;
+                (void)dolgu(al, d, 256, false);
+                dolu = al.al(dolgu_ariza_kaldir(d)).tur == ida::a3::AlimSonucu::Tur::dolu ? 1 : 0;
                 const Komut kd = calistirma(d, KomutTuru::calistirma_durdur);
                 no = kd.komut_no;
                 (void)al.al(kd);
@@ -1317,8 +1344,312 @@ int test_a3_sinyal()
     return 0;
 }
 
+// ---- EMNİYET (K21; Sol akşam-1201 #1): HTTP kapasitesi kayıt istekleriyle doluyken acil durdurma ----
+//
+// Beklenen davranış (A3 §3.9 emniyet uçları; A3-K59: kısıtlayan istek reddedilmez ve alıcıya ulaşır; W4-K23:
+// kısıtlayan istek hiçbir koşulda atlanmaz): A3 sunucusunun HTTP bağlantı sınırı (64) kadar bağlantı, kimliği
+// doğrulanmış kayıt indirme isteği (`GET /kayitlar/{run_id}/dosya`) yapıp yanıtı OKUMAZKEN yeni bir bağlantıdan
+// gelen `acil_durdurma: basili` isteği 202 `kuyrukta` alır ve yüksüz durumdaki gibi kabul edildiği sınırda uygulanır
+// (`a3_kisitlayan_ardisik` yüksüz durumda aynı sınırı doğrular). Kayıt isteklerinin her biri yanıt alır (indirme ya
+// da 503 `mesgul`); başlamış indirme kesilmez (tam boyda iner; W5 Neon-3 Ö-9 geri gelmez).
+
+struct HamYanit {
+    int durum = 0;
+    std::size_t bildirilen = 0;   // Content-Length
+    std::size_t govde = 0;        // okunan gövde baytı
+    bool bozuk = false;           // gövde beklenen örüntüyle uyuşmuyor
+};
+
+HamYanit ham_yanit_oku(ida::kopru::Tasima& t, int bekle_ms, std::uint8_t beklenen)
+{
+    HamYanit y;
+    std::vector<std::uint8_t> b(std::size_t{1} << 18u);
+    std::string bas;
+    bool baslik = false;
+    const auto son = std::chrono::steady_clock::now() + std::chrono::milliseconds(bekle_ms);
+    while (std::chrono::steady_clock::now() < son) {
+        std::size_t n = 0;
+        const ida::kopru::OkumaSonucu r = t.oku(b.data(), b.size(), 20'000, n);
+        if (r == ida::kopru::OkumaSonucu::tamam && n > 0) {
+            if (!baslik) {
+                bas.append(reinterpret_cast<const char*>(b.data()), n);
+                const std::size_t e = bas.find("\r\n\r\n");
+                if (e != std::string::npos) {
+                    baslik = true;
+                    y.durum = bas.size() >= 12u ? std::atoi(bas.c_str() + 9) : 0;
+                    const std::size_t c = bas.find("Content-Length: ");
+                    if (c != std::string::npos && c < e) {
+                        y.bildirilen = static_cast<std::size_t>(std::strtoull(bas.c_str() + c + 16, nullptr, 10));
+                    }
+                    // Başlıkla aynı okumalarda gelen gövde baytları `bas`ın sonundadır.
+                    for (std::size_t i = e + 4u; i < bas.size(); ++i) {
+                        y.bozuk = y.bozuk || (y.durum == 200 && static_cast<std::uint8_t>(bas[i]) != beklenen);
+                    }
+                    y.govde = bas.size() - (e + 4u);
+                }
+            } else {
+                for (std::size_t i = 0; i < n; ++i) {
+                    y.bozuk = y.bozuk || (y.durum == 200 && b[i] != beklenen);
+                }
+                y.govde += n;
+            }
+        }
+        if (baslik && y.govde >= y.bildirilen) {
+            break;
+        }
+        if (r == ida::kopru::OkumaSonucu::kapandi) {
+            break;
+        }
+    }
+    return y;
+}
+
+int test_a3_kayit_dolu_acil()
+{
+    namespace fs = std::filesystem;
+    constexpr std::size_t kBaglanti = 64;                        // A3 HTTP bağlantı sınırı (SunucuAyari::azami_http)
+    constexpr std::size_t kDosyaBayt = std::size_t{24} << 20u;   // çekirdek tamponlarından büyük: okunmayan indirme bitmez
+    constexpr std::uint8_t kBayt = 0xA5;
+    const std::string kimlik = "20260101-000000-abcdef";         // A3 run_id biçimi; indirme ucu içeriği doğrulamaz
+    const fs::path dizin = fs::temp_directory_path() /
+                           ("ida-a3-kayit-dolu-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(dizin, ec);
+    {
+        std::ofstream f(dizin / (kimlik + ".mcap"), std::ios::binary);
+        const std::vector<char> blok(std::size_t{1} << 20u, static_cast<char>(kBayt));
+        for (std::size_t i = 0; i < kDosyaBayt / blok.size(); ++i) {
+            f.write(blok.data(), static_cast<std::streamsize>(blok.size()));
+        }
+    }
+    ida::sunucu::Ayar a = z1_dosya();
+    a.kayit_acik = true;
+    a.kayit_dizini = dizin.string();
+    A3Uc uc;
+    a.a3_hazir = [&uc](std::uint16_t p, const std::string& j) {
+        uc.port = p;
+        uc.jeton = j;
+    };
+    constexpr std::uint64_t kB = 400;
+    bool verildi = false, kayit = false;
+    std::size_t baglanan = 0;
+    ida::test::a3::HttpSonuc acil;
+    std::vector<HamYanit> yanitlar;
+    const Kosu k = kos(a, true, nullptr, [&](std::uint64_t b, ida::a3::KomutAlicisi& al) {
+        if (!kayit) {
+            kayit = uc.kaydol();
+        }
+        const ida::a3::AnlikDurum d = al.anlik();
+        if (b != kB || d.durum != ida::a3::CalistirmaDurumu::kosuyor || verildi || !kayit) {
+            return;
+        }
+        verildi = true;
+        // Kapasiteyi dolduran kayıt istekleri: yanıt okunmaz (bağlantılar açık kalır).
+        std::vector<std::unique_ptr<ida::kopru::Tasima>> yuk;
+        const std::string istek = "GET /api/v1/kayitlar/" + kimlik + "/dosya HTTP/1.1\r\nHost: 127.0.0.1:" +
+                                  std::to_string(uc.port) + "\r\nAuthorization: Bearer " + uc.jeton + "\r\n\r\n";
+        for (std::size_t i = 0; i < kBaglanti; ++i) {
+            std::string hata;
+            auto t = ida::kopru::tcp_baglan(uc.port, hata);
+            if (t && t->yaz(reinterpret_cast<const std::uint8_t*>(istek.data()), istek.size())) {
+                ++baglanan;
+                yuk.push_back(std::move(t));
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));   // istekler işçiye/indirmeye geçsin
+        acil = uc.post("/emniyet/degistir", "{\"beklenen_run_id\":null,\"girdi\":\"acil_durdurma\",\"hedef_durum\":\"basili\"}");
+        // Kayıt isteklerinin akıbeti (acil durdurma isteğinden SONRA okunur).
+        for (auto& t : yuk) {
+            yanitlar.push_back(ham_yanit_oku(*t, 20'000, kBayt));
+            t->kapat();
+        }
+    });
+    fs::remove_all(dizin, ec);
+    dogrula_a3(k.s.tamam && verildi, "kayıt dolu: koşu tamam, istekler verildi " + k.s.hata);
+    dogrula_a3(baglanan == kBaglanti, "kayıt dolu: " + std::to_string(baglanan) + "/64 kayıt isteği bağlantısı kuruldu");
+    dogrula_a3(acil.durum == 202 && acil.komut_no() != 0u,
+               "kayıt dolu: acil durdurma isteği 202 kuyrukta (durum " + std::to_string(acil.durum) + " " + acil.kod() + ")");
+    const auto* ac = a3_sonucu(k.s, acil.komut_no());
+    const std::int64_t t_b = static_cast<std::int64_t>(kB) * 1'250'000;
+    dogrula_a3(ac != nullptr && ac->sonuc == "uygulandi" && ac->t_ns == t_b,
+               "kayıt dolu: acil durdurma kabul edildiği sınırda (b = 400) uygulandı (" +
+                   (ac != nullptr ? ac->sonuc + " " + ac->neden + " t_ns " + std::to_string(ac->t_ns) : std::string("sonuç yok")) + ")");
+    std::size_t tam = 0, kesik = 0, mesgul = 0, yanitsiz = 0, bozuk = 0;
+    for (const HamYanit& y : yanitlar) {
+        if (y.durum == 200) {
+            (y.bildirilen == kDosyaBayt && y.govde == kDosyaBayt ? tam : kesik) += 1;
+            bozuk += y.bozuk ? 1u : 0u;
+        } else if (y.durum == 503) {
+            ++mesgul;
+        } else {
+            ++yanitsiz;
+        }
+    }
+    std::printf("  TANI: kayıt istekleri: tam inen %zu, kesik %zu, 503 %zu, yanıtsız %zu, bozuk içerik %zu\n", tam, kesik, mesgul,
+                yanitsiz, bozuk);
+    dogrula_a3(tam >= 1 && kesik == 0 && bozuk == 0, "kayıt dolu: başlamış indirmeler kesilmedi, tam ve doğru indi");
+    dogrula_a3(yanitsiz == 0, "kayıt dolu: her kayıt isteği yanıt aldı (indirme ya da 503)");
+    return 0;
+}
+
+// ---- EMNİYET (K21 üçüncü tur; Sol dar denetimi 1201: a, d1, d2) ----
+//
+// Beklenti sözleşmeden (A3-K59: kısıtlayan istek hiçbir sınır yüzünden reddedilmez; W4-K23: kısıtlayan istek
+// hiçbir koşulda atlanmaz, tamponda tam bulunan kısıtlayan istek kapanışta da işlenir): kimliği doğrulanmış ve
+// kayıtlı bir istemcinin `acil_durdurma: basili` isteği, öteki HTTP bağlantılarının durumu ne olursa olsun
+// alıcıya ulaşır ve kabul edildiği sınırda (b = 400; kanca dünyayı o sınırda bekletir) uygulanır. Üç durum:
+//   pay_dolu      (a) : 56 bağlantıda kimliği doğrulanmış genel isteğin, 8 bağlantıda emniyet ucuna giden
+//                       isteğin başlığı gönderilmiş, gövdeleri bekletiliyor; acil durdurma YENİ bağlantıdan gelir.
+//   ret_tamponlu  (d1): 56 genel istek sürerken önceden doğrulanmış 8 boş bağlantı genel istek gönderir (kapasite
+//                       reddi); acil durdurma aynı anda YENİ bağlantıdan gelir (yarış G/Ç iş parçacığı meşgul
+//                       tutularak zorlanır; beklenti yarışın sonucundan bağımsızdır).
+//   ayni_baglanti (d2): 56 genel istek sürerken tek bağlantıda, tek yazımda genel bir istek ve ardından TAM bir
+//                       acil durdurma isteği gönderilir (yanıtı beklenmez: bağlantı kapasite reddiyle kapanır).
+// Testler düzeltmenin iç sayılarına (pencere süresi, sınıf sırası) bağlı değildir; yalnız A3'ün belgelenmiş
+// bağlantı sınırını (64) ve genel/emniyet payı ayrımını (56/8; `ace0b4f`) senaryoyu kurmak için kullanır.
+
+enum class DarDurum { pay_dolu, ret_tamponlu, ayni_baglanti };
+
+int emniyet_dar_test(DarDurum dz, const std::string& ad)
+{
+    ida::sunucu::Ayar a = z1_dosya();
+    A3Uc uc;
+    a.a3_hazir = [&uc](std::uint16_t p, const std::string& j) {
+        uc.port = p;
+        uc.jeton = j;
+    };
+    constexpr std::uint64_t kB = 400;
+    constexpr std::size_t kGenel = 56, kPay = 8;
+    constexpr std::size_t kGovde = std::size_t{2} << 20u;   // bekletilen genel gövde (senaryo sınırı 4 MiB'ın altında)
+    bool verildi = false, kayit = false;
+    std::size_t baglanan = 0, on_yanit = 0;
+    double sure_ms = 0.0;
+    ida::test::a3::HttpSonuc acil;
+    const Kosu k = kos(a, true, nullptr, [&](std::uint64_t b, ida::a3::KomutAlicisi& al) {
+        if (!kayit) {
+            kayit = uc.kaydol();
+        }
+        const ida::a3::AnlikDurum d = al.anlik();
+        if (b != kB || d.durum != ida::a3::CalistirmaDurumu::kosuyor || verildi || !kayit) {
+            return;
+        }
+        verildi = true;
+        const std::string ortak = " HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(uc.port) + "\r\nAuthorization: Bearer " +
+                                  uc.jeton + "\r\n";
+        const std::string genel_bas = "POST /api/v1/senaryo/dogrula" + ortak +
+                                      "Content-Type: application/json\r\nContent-Length: " + std::to_string(kGovde) + "\r\n\r\n";
+        const std::string emniyet_bas = "POST /api/v1/emniyet/degistir" + ortak + uc.istemci +
+                                        "Content-Type: application/json\r\nContent-Length: 200\r\n\r\n";
+        const std::string genel_kisa = "GET /api/v1/emniyet" + ortak + "\r\n";
+        const std::string acil_govde =
+            "{\"istek_kimligi\":\"0000000000000000000000d2\",\"beklenen_run_id\":null,\"girdi\":\"acil_durdurma\","
+            "\"hedef_durum\":\"basili\"}";
+        const std::string acil_istek = "POST /api/v1/emniyet/degistir" + ortak + uc.istemci +
+                                       "Content-Type: application/json\r\nContent-Length: " + std::to_string(acil_govde.size()) +
+                                       "\r\n\r\n" + acil_govde;
+        std::vector<std::unique_ptr<ida::kopru::Tasima>> genel, pay;
+        const auto ac = [&](std::vector<std::unique_ptr<ida::kopru::Tasima>>& l, const std::string& istek) {
+            std::string hata;
+            auto t = ida::kopru::tcp_baglan(uc.port, hata);
+            if (t && t->yaz(reinterpret_cast<const std::uint8_t*>(istek.data()), istek.size())) {
+                ++baglanan;
+                l.push_back(std::move(t));
+            }
+        };
+        if (dz == DarDurum::ret_tamponlu) {
+            // Önce 8 bağlantı: kimliği doğrulanmış birer istek yapar, yanıtı okur, boşta (keep-alive) kalır.
+            for (std::size_t i = 0; i < kPay; ++i) {
+                ac(pay, genel_kisa);
+            }
+            for (auto& t : pay) {
+                on_yanit += ham_yanit_oku(*t, 5'000, 0).durum == 200 ? 1u : 0u;
+            }
+        }
+        for (std::size_t i = 0; i < kGenel; ++i) {
+            ac(genel, genel_bas);
+        }
+        if (dz == DarDurum::pay_dolu) {
+            for (std::size_t i = 0; i < kPay; ++i) {
+                ac(pay, emniyet_bas);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));   // başlıklar okunsun (bağlantılar korunan olur)
+        const auto bas = std::chrono::steady_clock::now();
+        if (dz == DarDurum::pay_dolu) {
+            acil = uc.post("/emniyet/degistir", "{\"beklenen_run_id\":null,\"girdi\":\"acil_durdurma\",\"hedef_durum\":\"basili\"}");
+        } else if (dz == DarDurum::ret_tamponlu) {
+            // G/Ç iş parçacığını meşgul tut: bekletilen genel gövdelere (tamamlamadan) veri akıt; o sürerken 8 boş
+            // bağlantıdan genel istek ve hemen ardından yeni bağlantıdan acil durdurma.
+            std::atomic<bool> dur{false};
+            std::thread akit([&] {
+                const std::vector<std::uint8_t> blok(std::size_t{64} << 10u, static_cast<std::uint8_t>(' '));
+                for (std::size_t tur = 0; tur < 24 && !dur.load(); ++tur) {   // bağlantı başına en çok 1,5 MiB < kGovde
+                    for (auto& t : genel) {
+                        (void)t->yaz(blok.data(), blok.size(), 200'000);
+                    }
+                }
+            });
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            for (auto& t : pay) {
+                (void)t->yaz(reinterpret_cast<const std::uint8_t*>(genel_kisa.data()), genel_kisa.size());
+            }
+            acil = uc.post("/emniyet/degistir", "{\"beklenen_run_id\":null,\"girdi\":\"acil_durdurma\",\"hedef_durum\":\"basili\"}");
+            dur.store(true);
+            akit.join();
+        } else {
+            std::string hata;
+            auto t = ida::kopru::tcp_baglan(uc.port, hata);
+            const std::string ikili = genel_kisa + acil_istek;   // tek yazım: iki istek aynı okumada
+            if (t && t->yaz(reinterpret_cast<const std::uint8_t*>(ikili.data()), ikili.size())) {
+                const HamYanit y = ham_yanit_oku(*t, 5'000, 0);   // genel isteğin yanıtı (kapasite reddi) ve kapanış
+                acil.durum = y.durum;                              // yalnız tanı: acil durdurmanın yanıtı beklenmez
+                t->kapat();
+            }
+        }
+        sure_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bas).count();
+        for (auto& t : genel) {
+            t->kapat();
+        }
+        for (auto& t : pay) {
+            t->kapat();
+        }
+    });
+    const std::size_t beklenen_baglanti = kGenel + (dz == DarDurum::ayni_baglanti ? 0u : kPay);
+    dogrula_a3(k.s.tamam && verildi, ad + ": koşu tamam, istekler verildi " + k.s.hata);
+    dogrula_a3(baglanan == beklenen_baglanti,
+               ad + ": " + std::to_string(baglanan) + "/" + std::to_string(beklenen_baglanti) + " yük bağlantısı kuruldu");
+    if (dz == DarDurum::ret_tamponlu) {
+        dogrula_a3(on_yanit == kPay, ad + ": 8 bağlantı önceden doğrulandı (200: " + std::to_string(on_yanit) + ")");
+    }
+    std::printf("  TANI: %s: acil durdurma isteğinin gönderiminden yanıtına/kapanışa %.1f ms (HTTP %d)\n", ad.c_str(), sure_ms,
+                acil.durum);
+    if (dz != DarDurum::ayni_baglanti) {
+        dogrula_a3(acil.durum == 202 && acil.komut_no() != 0u,
+                   ad + ": acil durdurma isteği 202 kuyrukta (durum " + std::to_string(acil.durum) + " " + acil.kod() + ")");
+        const auto* s = a3_sonucu(k.s, acil.komut_no());
+        const std::int64_t t_b = static_cast<std::int64_t>(kB) * 1'250'000;
+        dogrula_a3(s != nullptr && s->sonuc == "uygulandi" && s->t_ns == t_b,
+                   ad + ": acil durdurma kabul edildiği sınırda (b = 400) uygulandı (" +
+                       (s != nullptr ? s->sonuc + " " + s->neden + " t_ns " + std::to_string(s->t_ns) : std::string("sonuç yok")) + ")");
+    }
+    dogrula_a3(k.acil.size() > kB && k.acil[kB] == 1u, ad + ": fiziğe giden ilk sınırda (b = 400) acil durdurma etkin");
+    return 0;
+}
+
 int a3_testi(const std::string& ad, int /*argc*/, char** /*argv*/)
 {
+    if (ad == "a3_emniyet_payi_dolu_acil") {
+        (void)emniyet_dar_test(DarDurum::pay_dolu, "emniyet payı dolu");
+        return g_hata_a3;
+    }
+    if (ad == "a3_ret_tamponlu_acil") {
+        (void)emniyet_dar_test(DarDurum::ret_tamponlu, "ret tamponlu");
+        return g_hata_a3;
+    }
+    if (ad == "a3_kapasite_reddi_ardindan_acil") {
+        (void)emniyet_dar_test(DarDurum::ayni_baglanti, "kapasite reddi ardından");
+        return g_hata_a3;
+    }
     if (ad == "a3_belirlenim") {
         (void)test_a3_belirlenim();
     } else if (ad == "a3_emniyet_yolu") {
@@ -1335,6 +1666,8 @@ int a3_testi(const std::string& ad, int /*argc*/, char** /*argv*/)
         (void)test_a3_durdur_dolu_depo();
     } else if (ad == "a3_kisitlayan_ardisik") {
         (void)test_a3_kisitlayan_ardisik();
+    } else if (ad == "a3_kayit_dolu_acil") {
+        (void)test_a3_kayit_dolu_acil();
     } else if (ad == "a3_hazirlik_kapanis") {
         (void)test_a3_hazirlik_kapanis();
     } else if (ad == "a3_hazirlik_son_durdur") {

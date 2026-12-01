@@ -129,8 +129,8 @@ void Kopru::Ic::el_sikis(std::int64_t duvar_ns)
     h.nonce = nonce;
     h.run_id = run_id;
     h.ctrl_period_ns = static_cast<std::uint32_t>(kP);
-    h.proto_major = 1;
-    h.proto_minor = 0;
+    h.proto_major = IDA_LINK_PROTO_MAJOR;
+    h.proto_minor = IDA_LINK_PROTO_MINOR;
     cerceve(MAVLINK_MSG_ID_IDA_SIM_HELLO, &h, sizeof h);
     son_hello = duvar_ns;
 }
@@ -190,6 +190,12 @@ void Kopru::Ic::oturum_bitti(bool planli, bool yeniden)
         ++say.komut_sonucsuz;
     }
     toplu.clear();
+    if (manual_bekleyen) {
+        yerel_sonuc(manual_bekleyen->cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
+                    static_cast<std::uint16_t>(IDAW_REASON_LINK_SESSION_END));
+        ++say.komut_sonucsuz;
+        manual_bekleyen.reset();
+    }
     for (auto& d : dar_bekleyen) {
         if (d) {
             yerel_sonuc(d->cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
@@ -274,7 +280,7 @@ void Kopru::Ic::hello_isle(const mavlink_ida_board_hello_t& h)
                            a.hold_ns <= 450 * kMs;
     if (!yap_tamam) {
         sonuc = static_cast<std::uint8_t>(IDAW_SESSION_RESULT_REJECT_CONFIG);
-    } else if (h.proto_major != 1 || h.proto_minor != 0) {
+    } else if (h.proto_major != IDA_LINK_PROTO_MAJOR || h.proto_minor != IDA_LINK_PROTO_MINOR) {
         sonuc = static_cast<std::uint8_t>(IDAW_SESSION_RESULT_REJECT_PROTO);
     } else if (h.dialect_hash != a.dialect_hash) {
         sonuc = static_cast<std::uint8_t>(IDAW_SESSION_RESULT_REJECT_DIALECT);
@@ -562,6 +568,8 @@ void Kopru::Ic::kart_cercevesi(const ida_link_cerceve_t& fr)
         kart.durum.param_store = m.param_store;
         kart.durum.param_blob_crc = m.param_blob_crc;
         kart.durum.boot_count = m.boot_count;
+        kart.durum.mission_state = m.mission_state;
+        kart.durum.mission_item = m.mission_item;
         break;
     }
     case MAVLINK_MSG_ID_IDA_NAV: {
@@ -698,6 +706,8 @@ bool Kopru::Ic::sonuc_al(const mavlink_ida_cmd_result_t& m)
     s.value_bits = m.value_bits;
     s.param_type = m.param_type;
     s.save_crc = m.save_crc;
+    s.save_gen = m.save_gen;
+    s.save_len = m.save_len;
     s.t_ns = tf_var ? tf_zamani(son_seq) : 0;
     sonuclar[m.cmd_id] = s;
     return true;
@@ -800,8 +810,8 @@ void Kopru::zamanla(std::int64_t duvar_ns)
             h.nonce = i.nonce;
             h.run_id = i.run_id;
             h.ctrl_period_ns = static_cast<std::uint32_t>(kP);
-            h.proto_major = 1;
-            h.proto_minor = 0;
+            h.proto_major = IDA_LINK_PROTO_MAJOR;
+            h.proto_minor = IDA_LINK_PROTO_MINOR;
             i.cerceve(MAVLINK_MSG_ID_IDA_SIM_HELLO, &h, sizeof h);
             i.son_hello = duvar_ns;
         }
@@ -916,6 +926,7 @@ std::optional<KomutSonucu> Kopru::komut_sonucu(std::uint32_t cmd_id) const
 std::size_t Kopru::bekleyen_komut() const
 {
     std::size_t n = ic_->toplu.size() + ic_->sonuc_bekleyen.size();
+    n += ic_->manual_bekleyen ? 1u : 0u;
     for (const auto& d : ic_->dar_bekleyen) {
         n += d ? 1u : 0u;
     }

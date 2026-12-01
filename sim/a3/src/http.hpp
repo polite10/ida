@@ -68,6 +68,8 @@ std::string durum_metni(int durum);
 // (RFC 9110 §9.3.2, RFC 9112 §6.3).
 std::string yanit(int durum, std::string_view icerik_turu, std::string_view govde, bool kapat,
                   const std::vector<std::pair<std::string, std::string>>& ek = {}, bool govdesiz = false);
+std::string yanit_basligi(int durum, std::string_view icerik_turu, std::uint64_t govde_boyu, bool kapat,
+                          const std::vector<std::pair<std::string, std::string>>& ek = {});
 
 // Başlık değerindeki virgülle ayrılmış öğeler (boşlukları kırpılmış).
 std::vector<std::string> liste(std::string_view deger);

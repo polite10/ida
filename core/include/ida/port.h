@@ -34,7 +34,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define IDA_PORT_VERSION_MAJOR 1u
-#define IDA_PORT_VERSION_MINOR 0u
+#define IDA_PORT_VERSION_MINOR 1u
 
 /* ------------------------------------------------------------------ */
 /* 2. Kapasiteler ve sabitler (A4-K31, A4-K43, A4-K46, A4-K47; 3.12)   */
@@ -317,6 +317,7 @@ typedef struct {
 #define IDA_CMD_PARAM_SAVE      14u
 #define IDA_CMD_FAILSAFE_RESET  15u   /* genişletici (A4-K104) */
 #define IDA_CMD_FC              16u   /* fc.op FC_DISARM/FC_ABORT ise daraltıcı (mandal) */
+#define IDA_CMD_PARAM_DISCARD   17u   /* bekleyen parametreleri at; etkin birlik üyesi yok */
 
 /* Kipler (set_mode.mode ve ida_status_t.mode). */
 #define IDA_MODE_INIT          0u

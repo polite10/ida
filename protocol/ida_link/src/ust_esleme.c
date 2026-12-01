@@ -322,7 +322,7 @@ static bool simple_turu_gecerli(uint8_t t)
     case IDA_CMD_HEARTBEAT: case IDA_CMD_ARM: case IDA_CMD_DISARM: case IDA_CMD_SET_MODE:
     case IDA_CMD_MISSION_BEGIN: case IDA_CMD_MISSION_END: case IDA_CMD_MISSION_CTL:
     case IDA_CMD_PARAM_GET: case IDA_CMD_PARAM_COMMIT: case IDA_CMD_PARAM_SAVE:
-    case IDA_CMD_FAILSAFE_RESET:
+    case IDA_CMD_PARAM_DISCARD: case IDA_CMD_FAILSAFE_RESET:
         return true;
     default:
         return false;
@@ -376,7 +376,7 @@ ust_komut_tur_t ust_esl_komut(uint32_t msgid, const void *mp, ust_komut_t *k)
             k->cmd.u.param.id = m->arg;
             k->param_id = m->arg;
             return UST_KOMUT_OLAGAN;
-        default:                          /* HEARTBEAT, MISSION_END, PARAM_COMMIT, PARAM_SAVE */
+        default:                          /* yüksüz nötr komutlar */
             return UST_KOMUT_OLAGAN;
         }
     }
@@ -710,8 +710,8 @@ void ust_esl_board_hello(const ida_link_ust_ayar_t *a, uint32_t peer_nonce, uint
     m->det_schema_minor = (uint16_t)IDA_DET_SCHEMA_MINOR;
     m->prev_sess = prev_sess;
     m->sessions_since_boot = sessions_since_boot;
-    m->proto_major = 1u;
-    m->proto_minor = 0u;
+    m->proto_major = IDA_LINK_PROTO_MAJOR;
+    m->proto_minor = IDA_LINK_PROTO_MINOR;
     m->role = (uint8_t)(a->rol == IDA_LINK_UST_ROL_SIL ? IDAW_ROLE_SIL : IDAW_ROLE_BOARD);
     m->reset_cause = a->reset_cause;
     m->consecutive_faults = a->consecutive_faults;
