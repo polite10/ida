@@ -40,25 +40,17 @@ function Seri-Bul {
 function Arguman-Dizgesi([string[]]$Liste) {
     ($Liste | ForEach-Object {
         $deger = $_ -replace '(\\*)"', '$1$1\"'
-        '"' + ($deger -replace '(\\+)$', '$1$1') + '"'
+        '"' + ($deger -replace '(\\+)\z', '$1$1') + '"'
     }) -join ' '
 }
 
 function Gunluk-Oku([string]$Yol) {
     if (-not [IO.File]::Exists($Yol)) { return '' }
     $akis = [IO.File]::Open($Yol, 'Open', 'Read', 'ReadWrite')
-    $okuyucu = [IO.StreamReader]::new($akis)
-    try { return $okuyucu.ReadToEnd() } finally { $okuyucu.Dispose() }
-}
-
-function Surec-Kapat([Diagnostics.Process]$Surec, [int]$BekleMs) {
-    if ($null -eq $Surec) { return }
     try {
-        if (-not $Surec.WaitForExit($BekleMs)) {
-            try { $Surec.Kill() } catch { if (-not $Surec.HasExited) { throw } }
-            if (-not $Surec.WaitForExit(5000)) { throw "Süreç kapanmadı (PID $($Surec.Id))." }
-        }
-    } finally { $Surec.Dispose() }
+        $okuyucu = [IO.StreamReader]::new($akis, [Text.UTF8Encoding]::new($false))
+        try { return $okuyucu.ReadToEnd() } finally { $okuyucu.Dispose() }
+    } finally { $akis.Dispose() }
 }
 
 if ($env:OS -ne 'Windows_NT') { throw 'Bu paket Windows x64 içindir.' }
@@ -74,7 +66,7 @@ if (-not $Senaryo) {
 }
 if (-not [IO.Path]::IsPathRooted($Senaryo)) { $Senaryo = Join-Path $kok $Senaryo }
 $Senaryo = Dosya-Bul $Senaryo 'Paket içinden veya mutlak yolla bir A5 .toml dosyası seçin.'
-if ([IO.Path]::GetExtension($Senaryo) -ne '.toml') { throw '-Senaryo bir A5 .toml dosyası ister.' }
+if ([IO.Path]::GetExtension($Senaryo) -cne '.toml') { throw '-Senaryo bir A5 .toml dosyası ister.' }
 $senaryoMetni = [IO.File]::ReadAllText($Senaryo, $utf8)
 $ornekKumesi = $senaryoMetni -cmatch '(?m)^\s*kume[ \t]*=[ \t]*["'']ornek["''][ \t]*(?:#.*)?\r?$'
 if ($ornekKumesi -and -not $UcBoyutYok) {
@@ -94,6 +86,196 @@ if (-not $UcBoyutYok) {
 }
 if (-not $Sil -and -not $Seri) { $Seri = Seri-Bul }
 
+# Sim aynı konsolda, Ctrl-C almayan ayrı bir süreç grubunda çalışır. Grup kimliği sim'in PID'sidir.
+if (-not ('Ida.SimKonsol' -as [type])) {
+    Add-Type -Namespace Ida -Name SimKonsol -UsingNamespace System.ComponentModel,System.Diagnostics,System.IO,System.Runtime.InteropServices,System.Text,Microsoft.Win32.SafeHandles -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)]
+private struct Guvenlik {
+    public int Boyut;
+    public IntPtr Tanim;
+    public bool Devral;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+private struct Baslangic {
+    public int Boyut;
+    public IntPtr Ayrilmis, Masaustu, Baslik;
+    public int X, Y, Genislik, Yukseklik, Sutun, Satir, Dolgu, Bayrak;
+    public short Pencere, AyrilmisBoyut;
+    public IntPtr AyrilmisVeri, Girdi, Cikti, Hata;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+private struct SurecBilgisi {
+    public IntPtr Surec, IsParcacigi;
+    public int Pid, IsParcacigiId;
+}
+
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+private static extern SafeFileHandle CreateFile(string yol, uint erisim, uint paylasim,
+    ref Guvenlik guvenlik, uint kip, uint bayrak, IntPtr sablon);
+
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+private static extern bool CreateProcess(string dosya, StringBuilder komut,
+    IntPtr surecGuvenlik, IntPtr parcacikGuvenlik, bool tutamacDevral, uint bayrak,
+    IntPtr ortam, string dizin, ref Baslangic baslangic, out SurecBilgisi bilgi);
+
+[DllImport("kernel32.dll", SetLastError = true)]
+private static extern uint ResumeThread(IntPtr parcacik);
+
+[DllImport("kernel32.dll")]
+private static extern bool CloseHandle(IntPtr tutamac);
+
+[DllImport("kernel32.dll")]
+private static extern bool TerminateProcess(IntPtr surec, uint kod);
+
+[DllImport("kernel32.dll", SetLastError = true)]
+private static extern bool GenerateConsoleCtrlEvent(uint olay, uint grup);
+
+public static Process Baslat(string dosya, string argumanlar, string dizin, string cikti, string hata)
+{
+    const int STARTF_USESTDHANDLES = 0x100;
+    const uint CREATE_NEW_PROCESS_GROUP = 0x200;
+    const uint CREATE_SUSPENDED = 0x4;
+    const FileShare paylasim = FileShare.ReadWrite | FileShare.Inheritable;
+    var guvenlik = new Guvenlik { Boyut = Marshal.SizeOf(typeof(Guvenlik)), Devral = true };
+    // GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING
+    using (var girdi = CreateFile("NUL", 0x80000000, 3, ref guvenlik, 3, 0, IntPtr.Zero))
+    {
+        if (girdi.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        using (var ciktiAkisi = new FileStream(cikti, FileMode.CreateNew, FileAccess.Write, paylasim))
+        using (var hataAkisi = new FileStream(hata, FileMode.CreateNew, FileAccess.Write, paylasim))
+        {
+            var baslangic = new Baslangic {
+                Boyut = Marshal.SizeOf(typeof(Baslangic)), Bayrak = STARTF_USESTDHANDLES,
+                Girdi = girdi.DangerousGetHandle(),
+                Cikti = ciktiAkisi.SafeFileHandle.DangerousGetHandle(),
+                Hata = hataAkisi.SafeFileHandle.DangerousGetHandle()
+            };
+            var komut = new StringBuilder("\"" + dosya + "\" " + argumanlar);
+            SurecBilgisi bilgi;
+            if (!CreateProcess(dosya, komut, IntPtr.Zero, IntPtr.Zero, true,
+                    CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED, IntPtr.Zero, dizin, ref baslangic, out bilgi))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+
+            Process surec = null;
+            try
+            {
+                // Çocuk çalışmaya başlamadan tutamacı .NET nesnesine al. PID ile sonradan açmaya güvenme.
+                surec = Process.GetProcessById(bilgi.Pid);
+                var tutamac = surec.Handle;
+                if (ResumeThread(bilgi.IsParcacigi) == uint.MaxValue)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                return surec;
+            }
+            catch
+            {
+                TerminateProcess(bilgi.Surec, 1);
+                if (surec != null) surec.Dispose();
+                throw;
+            }
+            finally
+            {
+                CloseHandle(bilgi.IsParcacigi);
+                CloseHandle(bilgi.Surec);
+            }
+        }
+    }
+}
+
+public static bool Durdur(Process surec)
+{
+    const uint CTRL_BREAK_EVENT = 1;
+    return GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, (uint)surec.Id);
+}
+'@
+}
+
+function Surec-BekleKapat([Diagnostics.Process]$Surec, [int]$BekleMs) {
+    if ($null -eq $Surec) { return }
+    try {
+        if (-not $Surec.WaitForExit($BekleMs)) {
+            try { $Surec.Kill() } catch { if (-not $Surec.HasExited) { throw } }
+            if (-not $Surec.WaitForExit(1000)) { throw "Süreç kapanmadı (PID $($Surec.Id))." }
+        }
+    } catch {
+        [Console]::Error.WriteLine("Uyarı: süreç kapatılamadı. $($_.Exception.Message)")
+    } finally {
+        $Surec.Dispose()
+    }
+}
+
+function Surecleri-Kapat([Diagnostics.Process]$Sim, [Diagnostics.Process]$Godot) {
+    $simBekleMs = 0
+    try {
+        if ($null -ne $Sim -and -not $Sim.HasExited) {
+            if ([Ida.SimKonsol]::Durdur($Sim)) { $simBekleMs = 5000 }
+            elseif (-not $Sim.HasExited) { [Console]::Error.WriteLine('Uyarı: ida_sim süreç grubuna Ctrl-Break gönderilemedi.') }
+        }
+    } catch {
+        [Console]::Error.WriteLine("Uyarı: ida_sim kapanış isteği gönderilemedi. $($_.Exception.Message)")
+    }
+    $godotBekleMs = 0
+    try {
+        if ($null -ne $Godot -and -not $Godot.HasExited) {
+            if ($Godot.CloseMainWindow()) { $godotBekleMs = 3000 }
+        }
+    } catch {
+        [Console]::Error.WriteLine("Uyarı: Godot kapatma isteği gönderilemedi. $($_.Exception.Message)")
+    }
+    # Kapanışları birlikte başlat, kısa GUI süresini önce bekle.
+    $sure = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        Surec-BekleKapat $Godot $godotBekleMs
+    } finally {
+        Surec-BekleKapat $Sim ([Math]::Max(0, $simBekleMs - [int]$sure.ElapsedMilliseconds))
+    }
+}
+
+# A5'in standart [kalite] tablosunda tek bir satırı değiştir.
+function Kademe-Metni([string]$Metin, [string]$Istenen) {
+    if ($Istenen -eq 'sade' -and -not $Metin.Contains('gorunum')) { return $Metin } # A5 varsayılanı
+    $kaliteBasligi = $null
+    $kalitede = $false
+    $tabloVar = $false
+    $derinlik = 0
+    foreach ($satir in [regex]::Matches($Metin, '[^\r\n]+')) {
+        $deger = $satir.Value
+        if ($deger -match '^[ \t]*#') { continue }
+        if ($deger.Contains('"""') -or $deger.Contains("'''")) {
+            throw 'Çok satırlı TOML dizgileri ile otomatik kademe değiştirilemiyor.'
+        }
+        if ($derinlik -eq 0) {
+            if ($deger -match '^[ \t]*\[') {
+                $tabloVar = $true
+                $kalitede = $deger -cmatch '^[ \t]*\[[ \t]*kalite[ \t]*\][ \t]*(?:#.*)?$'
+                if ($kalitede) { $kaliteBasligi = $satir }
+            } elseif (-not $tabloVar -and $deger -cmatch '^[ \t]*kalite[ \t]*[.=]') {
+                throw 'Otomatik kademe seçimi için standart [kalite] tablosunu kullanın.'
+            } elseif ($kalitede -and $deger -cmatch '^[ \t]*gorunum[ \t]*=') {
+                $eslesme = [regex]::Match($deger, '^[ \t]*gorunum[ \t]*=[ \t]*(?<tirnak>["''])(?<kademe>sade|tam|kapali)\k<tirnak>[ \t]*(?:#.*)?$')
+                if (-not $eslesme.Success) { throw 'kalite.gorunum değeri okunamadı.' }
+                $gorunum = $eslesme.Groups['kademe']
+                if ($gorunum.Value -eq $Istenen) { return $Metin }
+                $konum = $satir.Index + $gorunum.Index
+                return $Metin.Remove($konum, $gorunum.Length).Insert($konum, $Istenen.ToLowerInvariant())
+            }
+        }
+        # Bir dizi içindeki köşeli parantezler tablo başlığı sayılmaz.
+        $yapisal = [regex]::Replace($deger, '"([^"\\]|\\.)*"|''[^'']*''|#.*', '')
+        $derinlik += [regex]::Matches($yapisal, '[\[{]').Count - [regex]::Matches($yapisal, '[\]}]').Count
+    }
+
+    if ($Istenen -eq 'sade') { return $Metin }
+    $yeniSatir = 'gorunum = "' + $Istenen.ToLowerInvariant() + '"'
+    $satirSonu = "`n"
+    if ($Metin.Contains("`r`n")) { $satirSonu = "`r`n" }
+    if ($null -eq $kaliteBasligi) {
+        return $Metin + $satirSonu + $satirSonu + '[kalite]' + $satirSonu + $yeniSatir + $satirSonu
+    }
+    return $Metin.Insert($kaliteBasligi.Index + $kaliteBasligi.Length, $satirSonu + $yeniSatir)
+}
+
 $gecici = Join-Path ([IO.Path]::GetTempPath()) "ida-paket-$([guid]::NewGuid().ToString('N'))"
 $simCikti = Join-Path $gecici 'sim.out'
 $simHata = Join-Path $gecici 'sim.err'
@@ -104,30 +286,8 @@ try {
     [void][IO.Directory]::CreateDirectory($gecici)
     if (-not $UcBoyutYok) {
         # A2 kademesi senaryodan gelir. Gerekiyorsa araç dosyasına göreli yolları koruyan bir kardeş kopya yaz.
-        $kaliteBasligi = [regex]::Match($senaryoMetni, '(?m)^[ \t]*\[[ \t]*kalite[ \t]*\][ \t]*(?:#[^\r\n]*)?\r?$')
-        if (-not $kaliteBasligi.Success) {
-            throw '3B kademe seçimi için senaryoda [kalite] tablosu gerekli. Tabloyu ekleyin veya -UcBoyutYok verin.'
-        }
-        $baslangic = $kaliteBasligi.Index + $kaliteBasligi.Length
-        $sonraki = [regex]::Match($senaryoMetni.Substring($baslangic), '(?m)^[ \t]*\[')
-        $uzunluk = $senaryoMetni.Length - $baslangic
-        if ($sonraki.Success) { $uzunluk = $sonraki.Index }
-        $kalite = $senaryoMetni.Substring($baslangic, $uzunluk)
-        $desen = [regex]::new('(?m)^(?<anahtar>[ \t]*gorunum[ \t]*=[ \t]*)["''](?<deger>sade|tam|kapali)["''](?=[ \t]*(?:#.*)?\r?$)')
-        $gorunum = $desen.Match($kalite)
-        $mevcutKademe = 'sade' # A5 şemasının varsayılanı
-        if ($gorunum.Success) { $mevcutKademe = $gorunum.Groups['deger'].Value }
-        if ($mevcutKademe -ne $Kademe) {
-            if ($senaryoMetni.Contains('"""') -or $senaryoMetni.Contains("'''")) {
-                throw 'Çok satırlı TOML dizgisi olan bir senaryoda başlatıcı kademe değiştiremez. [kalite] gorunum değerini dosyada belirtin.'
-            }
-            $yeniSatir = 'gorunum = "' + $Kademe.ToLowerInvariant() + '"'
-            if ($gorunum.Success) {
-                $kalite = $desen.Replace($kalite, $yeniSatir, 1)
-            } else {
-                $kalite = "`n$yeniSatir" + $kalite + "`n"
-            }
-            $yeniMetin = $senaryoMetni.Remove($baslangic, $uzunluk).Insert($baslangic, $kalite)
+        $yeniMetin = Kademe-Metni $senaryoMetni $Kademe
+        if ($yeniMetin -cne $senaryoMetni) {
             $geciciSenaryo = Join-Path (Split-Path -Parent $Senaryo) ".ida-$([guid]::NewGuid().ToString('N')).toml"
             [IO.File]::WriteAllText($geciciSenaryo, $yeniMetin, $utf8)
         }
@@ -137,9 +297,12 @@ try {
             Write-Host 'Godot projesi ilk kez içe aktarılıyor.'
             $argumanlar = Arguman-Dizgesi @('--headless', '--path', $viz, '--import')
             $godotSurec = Start-Process -FilePath $Godot -WorkingDirectory $kok -ArgumentList $argumanlar -NoNewWindow -PassThru
+            [void]$godotSurec.Handle # PowerShell 5.1'de süreç bitmeden çıkış kodu tutamacını önbelleğe al.
             $sure = [Diagnostics.Stopwatch]::StartNew()
             while (-not $godotSurec.HasExited -and $sure.Elapsed.TotalSeconds -lt 180) { Start-Sleep -Milliseconds 200 }
-            if (-not $godotSurec.HasExited -or $godotSurec.ExitCode -ne 0 -or
+            if (-not $godotSurec.HasExited) { throw 'Godot içe aktarımı 180 s içinde bitmedi.' }
+            $godotSurec.WaitForExit()
+            if ($godotSurec.ExitCode -ne 0 -or
                 -not (Test-Path -LiteralPath $eklentiListesi -PathType Leaf)) {
                 throw 'Godot projesi içe aktarılamadı. Godot 4.7.2 x64 yolunu ve paket klasörünün yazılabilir olduğunu denetleyin.'
             }
@@ -161,9 +324,7 @@ try {
     if (-not $UcBoyutYok) { $simArg += @('--a2-port', '47210') }
 
     Write-Host "Senaryo: $([IO.Path]::GetFileName($Senaryo)). Durdurmak için Ctrl-C."
-    # Sim terminali paylaşır: Ctrl-C doğrudan kendi kapanış işleyicisine ulaşır.
-    $simSurec = Start-Process -FilePath $simExe -WorkingDirectory $kok -ArgumentList (Arguman-Dizgesi $simArg) `
-        -NoNewWindow -PassThru -RedirectStandardOutput $simCikti -RedirectStandardError $simHata
+    $simSurec = [Ida.SimKonsol]::Baslat($simExe, (Arguman-Dizgesi $simArg), $kok, $simCikti, $simHata)
 
     $adres = $null
     $a2Hazir = [bool]$UcBoyutYok
@@ -198,10 +359,12 @@ try {
         }
         $argumanlar = Arguman-Dizgesi @('--path', $viz, '--resolution', $cozunurluk, '--', '--a2-port', '47210', "--max-fps=$fps")
         $godotSurec = Start-Process -FilePath $Godot -WorkingDirectory $kok -ArgumentList $argumanlar -NoNewWindow -PassThru
+        [void]$godotSurec.Handle
     }
 
     while (-not $simSurec.HasExited) {
         if ($null -ne $godotSurec -and $godotSurec.HasExited) {
+            $godotSurec.WaitForExit()
             if ($godotSurec.ExitCode -ne 0) { throw "Godot hata ile kapandı (kod $($godotSurec.ExitCode))." }
             $godotSurec.Dispose()
             $godotSurec = $null
@@ -209,17 +372,21 @@ try {
         }
         Start-Sleep -Milliseconds 200
     }
+    $simSurec.WaitForExit()
     if ($simSurec.ExitCode -notin @(0, 5)) { throw "ida_sim kapanış kodu $($simSurec.ExitCode).`n$(Gunluk-Oku $simHata)" }
 } finally {
     try {
-        Surec-Kapat $godotSurec 0
+        Surecleri-Kapat $simSurec $godotSurec
     } finally {
         try {
-            # Konsol olayını yeniden gönderme. Aynı konsoldaki başka süreçleri etkileme.
-            Surec-Kapat $simSurec 10000
-        } finally {
-            if ($geciciSenaryo) { [IO.File]::Delete($geciciSenaryo) }
+            if ($geciciSenaryo -and [IO.File]::Exists($geciciSenaryo)) { [IO.File]::Delete($geciciSenaryo) }
+        } catch {
+            [Console]::Error.WriteLine("Uyarı: geçici senaryo silinemedi ($geciciSenaryo). $($_.Exception.Message)")
+        }
+        try {
             if ([IO.Directory]::Exists($gecici)) { [IO.Directory]::Delete($gecici, $true) }
+        } catch {
+            [Console]::Error.WriteLine("Uyarı: geçici dizin silinemedi ($gecici). $($_.Exception.Message)")
         }
     }
 }

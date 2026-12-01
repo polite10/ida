@@ -77,7 +77,7 @@ $cache = Join-Path $derleme 'CMakeCache.txt'
 Girdi-Dosyasi $cache $derleKomutu
 $ayar = @{}
 foreach ($satir in Get-Content -LiteralPath $cache -Encoding UTF8) {
-    if ($satir -match '^([^#:][^:]*):[^=]+=(.*)$') { $ayar[$Matches[1]] = $Matches[2] }
+    if ($satir -match '^([^#/:=][^:=]*):[^=]+=(.*)$') { $ayar[$Matches[1]] = $Matches[2] }
 }
 
 $altDizin = ''
@@ -88,6 +88,9 @@ if ('Release' -in ($ayar['CMAKE_CONFIGURATION_TYPES'] -split ';')) {
 }
 if ($ayar['IDA_SANITIZER'] -in @('ON', 'TRUE', '1')) {
     throw "Paket için sanitizer kapalı bir Release derlemesi gerekli. $derleKomutu -DIDA_SANITIZER=OFF ile yapılandırın."
+}
+if ($ayar['IDA_VIZ'] -notin @('ON', 'TRUE', 'YES', 'Y', '1')) {
+    throw "Paket için IDA_VIZ açık bir Release derlemesi gerekli. $derleKomutu"
 }
 
 $sim = Join-Path $derleme "sim/sunucu/${altDizin}ida_sim.exe"
@@ -103,7 +106,7 @@ $web = Join-Path $depo 'web/dist'
 Girdi-Dosyasi (Join-Path $web 'index.html') $webKomutu
 Girdi-Dosyasi (Join-Path $web 'panel/varlik/tema.css') $webKomutu
 $webModulleri = @()
-foreach ($panel in @('index', 'durum', 'grafik', 'harita', 'sonar', 'atis', 'emniyet', 'senaryo')) {
+foreach ($panel in @('index', 'durum', 'grafik', 'harita', 'sonar', 'atis', 'emniyet', 'senaryo', 'ariza')) {
     $modul = Join-Path $web "panel/$panel.js"
     Girdi-Dosyasi $modul $webKomutu
     $webModulleri += $modul
@@ -130,10 +133,10 @@ foreach ($ad in $vizDizinleri) {
     $girdi = Join-Path $proje $ad
     if (-not (Test-Path -LiteralPath $girdi -PathType Container)) { throw "Girdi eksik: $girdi. $kaynakKomutu" }
 }
-foreach ($ad in @('ana', 'gltf_indeks', 'gostergeler', 'hud', 'operator_kamerasi', 'su', 'varlik_yukleyici')) {
+foreach ($ad in @('ana', 'gltf_indeks', 'gorsel_ortak', 'gostergeler', 'hud', 'operator_kamerasi', 'su', 'varlik_yukleyici')) {
     Girdi-Dosyasi (Join-Path $proje "betikler/$ad.gd") $kaynakKomutu
 }
-foreach ($ad in @('dalga.gdshaderinc', 'su_alt.gdshader', 'su_alti_son.gdshader', 'su_ust_sade.gdshader', 'su_ust_tam.gdshader')) {
+foreach ($ad in @('dalga.gdshaderinc', 'gok.gdshader', 'su_alt.gdshader', 'su_alti_son.gdshader', 'su_ust_sade.gdshader', 'su_ust_tam.gdshader')) {
     Girdi-Dosyasi (Join-Path $proje "golgelendiriciler/$ad") $kaynakKomutu
 }
 

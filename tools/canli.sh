@@ -21,7 +21,7 @@
 #
 # 3B görünüm kademesi: görselleştiriciye komut satırından verilmez; Godot kademeyi sim'in A2 yayınından
 # (senaryonun `kalite.gorunum` alanı) alır (viz/calistir.sh --sim de böyledir). `--kademe` bu yüzden
-# senaryonun geçici bir kopyasında `gorunum` satırını değiştirir (kopya senaryonun yanında
+# senaryonun geçici bir kopyasında `kalite.gorunum` değerini yazar (kopya senaryonun yanında
 # `.canli-gecici-<pid>.toml` adıyla yazılır, çıkışta silinir).
 #
 # Ortam değişkenleri:
@@ -89,7 +89,7 @@ port_denetle() { # $1: seçenek adı, $2: değer
 port_denetle --a3-port "$A3_PORT"
 port_denetle --a2-port "$A2_PORT"
 if [ "$UC_B" = 1 ] && [ "$A3_PORT" = "$A2_PORT" ]; then kullanim_hatasi "--a3-port ile --a2-port aynı olamaz"; fi
-case "$COZ" in [0-9]*x[0-9]*) ;; *) kullanim_hatasi "--cozunurluk <G>x<Y> biçiminde olmalı: $COZ" ;; esac
+if ! [[ $COZ =~ ^[0-9]+x[0-9]+$ ]]; then kullanim_hatasi "--cozunurluk <G>x<Y> biçiminde olmalı: $COZ"; fi
 case "$KADEME" in ''|sade|tam) ;; *) kullanim_hatasi "--kademe sade ya da tam olmalı: $KADEME" ;; esac
 if [ "$SIL" = 1 ] && [ -n "$SERI" ]; then kullanim_hatasi "--sil (kartsız) ile --seri birlikte verilmez"; fi
 if [ -n "$KADEME" ] && [ "$UC_B" = 0 ]; then
@@ -199,7 +199,13 @@ fi
 # Godot projesi hiç içe aktarılmamışsa bir kez başsız içe aktarılır (viz/calistir.sh ile aynı; kısa iş).
 if [ "$UC_B" = 1 ] && [ ! -f "$PROJE/.godot/extension_list.cfg" ]; then
   mesaj "Godot projesi ilk kez içe aktarılıyor"
-  "$GODOT" --headless --path "$PROJE" --import > /dev/null 2>&1 < /dev/null || true
+  if "$GODOT" --headless --path "$PROJE" --import < /dev/null; then
+    if [ ! -f "$PROJE/.godot/extension_list.cfg" ]; then
+      hata "uyarı: Godot içe aktarımı eklenti listesini oluşturmadı"
+    fi
+  else
+    hata "uyarı: Godot projesi içe aktarılamadı (çıkış kodu $?)"
+  fi
 fi
 
 # ---------------------------------------------------------------------------------- geçici dosyalar
@@ -272,9 +278,52 @@ if [ -n "$KADEME" ]; then
   GECICI_AD=".canli-gecici-$$.toml"
   GECICI="$(dirname "$KOK/$SENARYO")/$GECICI_AD"
   SENARYO_SIM="$(dirname "$SENARYO")/$GECICI_AD"
-  sed -E "s/^([[:space:]]*gorunum[[:space:]]*=[[:space:]]*)\"[a-z]+\"/\\1\"$KADEME\"/" "$KOK/$SENARYO" > "$GECICI"
-  if ! grep -Eq "^[[:space:]]*gorunum[[:space:]]*=[[:space:]]*\"$KADEME\"" "$GECICI"; then
-    hata "$SENARYO içinde kalite.gorunum satırı yok; --kademe yalnız bu satırı olan senaryolarla kullanılır"
+  if ! awk -v kademe="$KADEME" -v tek="'" -v bom=$'\xef\xbb\xbf' '
+    BEGIN {
+      deger = "\"" kademe "\""
+      satir = "gorunum = " deger
+      desen = "^([ \t]*gorunum[ \t]*=[ \t]*)(\"[a-z]+\"|" tek "[a-z]+" tek ")"
+    }
+    {
+      baslik = $0
+      if (NR == 1 && index(baslik, bom) == 1) baslik = substr(baslik, length(bom) + 1)
+      sub(/\r$/, "", baslik)
+      if (baslik !~ /^[ \t]*#/ && (index(baslik, "\"\"\"") || index(baslik, tek tek tek))) {
+        desteklenmiyor = 1
+        exit 1
+      }
+      if (!tablo_var && !derinlik && baslik ~ /^[ \t]*kalite[ \t]*[.=]/) {
+        desteklenmiyor = 1
+        exit 1
+      }
+      if (!derinlik && baslik ~ /^[ \t]*\[/) {
+        if (kalite && !gorunum_var) print satir
+        tablo_var = 1
+        kalite = baslik ~ /^[ \t]*\[[ \t]*kalite[ \t]*\][ \t]*(#.*)?$/
+        if (kalite) kalite_var = 1
+      } else if (!derinlik && kalite && baslik ~ /^[ \t]*gorunum[ \t]*=/) {
+        if (!match($0, desen)) { desteklenmiyor = 1; exit 1 }
+        son = substr($0, RLENGTH + 1)
+        if (son !~ /^[ \t]*(#.*)?\r?$/) { desteklenmiyor = 1; exit 1 }
+        on = substr($0, 1, RLENGTH)
+        sub(/["\047].*$/, "", on)
+        $0 = on deger son
+        gorunum_var = 1
+      }
+      # Bir dizi içindeki köşeli parantezler tablo başlığı sayılmaz.
+      gsub(/"([^"\\]|\\.)*"|\047[^\047]*\047|#.*/, "", baslik)
+      derinlik += gsub(/[[{]/, "", baslik)
+      derinlik -= gsub(/[]}]/, "", baslik)
+      print
+    }
+    END {
+      if (!desteklenmiyor) {
+        if (!kalite_var) print "\n[kalite]\n" satir
+        else if (kalite && !gorunum_var) print satir
+      }
+    }
+  ' "$KOK/$SENARYO" > "$GECICI"; then
+    hata "$SENARYO için 3B kademesi yazılamadı; kalite.gorunum değerini senaryoda belirtip --kademe olmadan çalıştırın"
     exit 1
   fi
 fi
@@ -326,7 +375,7 @@ if [ "$UC_B" = 1 ]; then
   I=0
   while [ "$DURDUR" = 0 ] && [ "$I" -lt 50 ]; do
     if grep -q "A2 127.0.0.1:$A2_PORT adresinde dinliyor" "$GUNLUK" 2>/dev/null; then UC_B_ACIK=1; break; fi
-    if grep -q "A2'siz çalışılıyor\|dinleyici açılmadı" "$GUNLUK" 2>/dev/null; then break; fi
+    if grep -Eq "A2'siz çalışılıyor|dinleyici açılmadı" "$GUNLUK" 2>/dev/null; then break; fi
     sleep 0.1 || true
     I=$((I + 1))
   done

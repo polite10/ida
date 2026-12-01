@@ -42,7 +42,7 @@ Koşu kendiliğinden başlamaz: panelin çalıştırma denetimi satırındaki **
 | `--senaryo <dosya>` | `-Senaryo <dosya>` | Depo köküne göre göreli yol. Kartlıda varsayılan `scenarios/gorev-acik-su-hil.toml`; senaryonun `calistirma.kip` değeri seçilen kipe uymalıdır |
 | `--3b-yok` | `-B3Yok` | 3B pencere açılmaz (A2 de açılmaz) |
 | `--tarayici-yok` | `-TarayiciYok` | Tarayıcı açılmaz; adresi elle açın |
-| `--kademe sade\|tam` | `-Kademe` | 3B kalite kademesi. Godot'ya komut satırıyla verilmez; senaryonun `kalite.gorunum` alanından gelir, bu seçenek senaryonun geçici bir kopyasını (`scenarios/.canli-gecici-<pid>.toml`, çıkışta silinir) değiştirerek verir |
+| `--kademe sade\|tam` | `-Kademe` | 3B kalite kademesi. Başlatıcı `kalite.gorunum` değerini senaryonun yanındaki geçici `.canli-gecici-<pid>.toml` kopyasında yazar ve kopyayı çıkışta siler. `[kalite]` tablosu veya `gorunum` alanı eksik olabilir. Windows'ta seçilen kademe zaten geçerliyse kopya oluşturulmaz |
 | `--kayit-dizini <dizin>` | `-KayitDizini` | Sim'in A6 kaydı (aşağıda) |
 | `--sonar-yok` | `-SonarYok` | Sonar kurulmaz (varsayılan: açık) |
 | `--a3-port`, `--a2-port`, `--cozunurluk` | `-A3Port`, `-A2Port`, `-Cozunurluk` | Panel portu (47100), 3B portu (47210), pencere çözünürlüğü (1920x1080) |
