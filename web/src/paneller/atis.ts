@@ -61,7 +61,9 @@ panelBaslat(
     icerik.classList.add('atis-izgara');
 
     const notGosterim = el('span', { class: 'cip notr', title: 'Bu panelde atış tetikleyen ya da emniyet girdisi değiştiren denetim yoktur; acil durdur düğmesi ortak şeritte, girdi isteği Girdiler panelindedir' }, 'Yalnız gösterim');
-    const revEl = el('span', { class: 'rev', title: 'Emniyet revizyonu (iskelet §3.2; A3-K117)' }, 'rev —');
+    // Revizyon `emniyet/girdiler` kanalından gelir: o kanalın kaynak rozetini taşıyan "Sanal emniyet
+    // girdileri" kartında durur (kayıttan izlemede `atis/durum` yokken rozetsiz görünmesin).
+    const revEl = el('span', { class: 'rev', title: 'Emniyet revizyonu (iskelet §3.2; A3-K117); kaynağı emniyet/girdiler kanalıdır' }, 'rev —');
 
     // ---- 1. Zincir ----
     const zincirCip = el('span', { class: 'cip notr' }, '—');
@@ -69,7 +71,7 @@ panelBaslat(
     // `atis/durum` üç kartı besler (zincir, engel maskesi, tüpler): her birinin kendi kaynak rozeti var.
     const atisKaynaklar = [kaynakIsareti(), kaynakIsareti(), kaynakIsareti()] as const;
     const girdiKaynak = kaynakIsareti();
-    const zincir = kart('Emniyet zinciri · kartın bildirdiği durum', atisKaynaklar[0].cip, bozukCip, zincirCip, revEl, notGosterim);
+    const zincir = kart('Emniyet zinciri · kartın bildirdiği durum', atisKaynaklar[0].cip, bozukCip, zincirCip, notGosterim);
     const zincirKutu = el('div', { class: 'zincir' });
     const adimlar = ZINCIR.map((z, i) => {
       const d = el('div', { class: `zincir-adim${z.ayri ? ' ayri' : ''}` }, el('div', { class: 'ad' }, z.ad), el('div', { class: 'aciklama' }, z.aciklama));
@@ -82,7 +84,7 @@ panelBaslat(
 
     // ---- 2. Sanal emniyet girdileri ----
     const farkCip = el('span', { class: 'cip notr' }, '—');
-    const girdi = kart('Sanal emniyet girdileri', girdiKaynak.cip, farkCip);
+    const girdi = kart('Sanal emniyet girdileri', girdiKaynak.cip, farkCip, revEl);
     const govde = el('tbody');
     const SATIRLAR = [
       { ad: 'Acil durdurma', bit: 0 },

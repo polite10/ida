@@ -5,7 +5,9 @@
 // Kabul 1'in dört testi (adları aynen):
 //   "azaltan yön jetonsuz gönderilemez"
 //   "süresi dolmuş jetonla istek yinelenmez"
-//   "bağlantı kopukken acil durdurma UYGULANMADI gösterir"
+//   "bağlantı kopukken acil durdurma UYGULANMADI gösterir" → Sol akşam incelemesi 2026-12-01 bulgu 2 (K21) ile
+//     davranış bilerek değişti; yerine "soket kopukken acil durdurma isteği HTTP ile gider…" ve
+//     "sunucuya ulaşılamıyorken acil durdurma yine denenir…" testleri geçti.
 //   "gösterge sunucu verisi gelmeden değişmez"
 
 import assert from 'node:assert/strict';
@@ -170,16 +172,73 @@ test('gösterge sunucu verisi gelmeden değişmez', async () => {
   await kosul(() => o.acil() === 1, 3000, 'sunucu bildirince gösterge değişti');
 });
 
-test('bağlantı kopukken acil durdurma UYGULANMADI gösterir', async () => {
+// Sol akşam incelemesi 2026-12-01, bulgu 2 (K21): kısıtlayan istek WebSocket durumuna bağlı değildir.
+// Beklentiler sözleşmeden: A3-K92 (tek adım; onay, jeton, beklenen_emniyet_rev yok), A3-K50 (Ida-Istemci,
+// istek_kimligi), A3-K54'ün 1.0.2 notu (beklenen_run_id şemada zorunlu, kısıtlayan istekte karar için
+// kullanılmaz), A3-K56/K57 (202, nihai sonuç ayrı), A3-K60 (GET /komutlar/{komut_no}).
+test('soket kopukken acil durdurma isteği HTTP ile gider ve sonuç HTTP komut sorgusundan doğrulanır', async () => {
+  const o = await yeni();
+  o.baglanti.kapat(); // panelin telemetri soketi kapandı; sunucu ve HTTP ayakta
+  assert.notEqual(o.baglanti.bilgi.durum, 'bagli');
+  const once = o.istekler.length;
+  const r = await o.em.artir(ACIL_BAS);
+  const sonra = o.istekler.slice(once);
+  const ist = sonra.filter((i) => i.yontem === 'POST' && i.yol === '/emniyet/degistir');
+  assert.equal(ist.length, 1, 'soket kopukken tek POST /emniyet/degistir');
+  assert.equal(ist[0]!.http, 202);
+  assert.match(ist[0]!.baslik['ida-istemci'] ?? '', /^\d+$/);
+  semayaUy('istek_emniyet_degistir', ist[0]!.govde, 'soket kopukken acil durdurma isteği');
+  semayaUy('yanit_kuyrukta', ist[0]!.yanit, 'acil durdurma yanıtı');
+  const g = ist[0]!.govde as Record<string, unknown>;
+  assert.equal(g.girdi, 'acil_durdurma');
+  assert.equal(g.hedef_durum, 'basili');
+  for (const yasak of ['onay', 'onay_jetonu', 'beklenen_emniyet_rev', 'tup']) assert.equal(g[yasak], undefined, `kısıtlayan istek ${yasak} taşımaz`);
+  // Canlı olay gelemez (soket kapalı): nihai sonuç HTTP komut sorgusundan.
+  assert.equal(r.asama, 'uygulandi', r.ileti);
+  assert.ok(sonra.some((i) => i.yontem === 'GET' && i.yol === `/komutlar/${r.komut_no}`), 'sonuç GET /komutlar/{komut_no} ile soruldu');
+  assert.equal(sonucMetni(r).baslik, 'UYGULANDI');
+  // Sunucunun yetkili durumu: acil durdurma uygulandı.
+  const e = (await o.baglanti.http.istek('GET', '/emniyet')) as { yetkili: { acil_durdurma: string } };
+  assert.equal(e.yetkili.acil_durdurma, 'basili');
+  assert.equal(o.post('/emniyet/onay_jetonu'), 0, 'kısıtlayan yön jeton istemez');
+  // Gevşeten yön etkilenmez: soket kopukken jeton alınamaz, gevşetme gönderilmez.
+  assert.ok('hata' in (await o.em.jetonIste(ACIL_KALDIR)));
+  assert.equal((await o.em.gevset(ACIL_KALDIR, true)).gonderildi_mi, false);
+  assert.equal(o.post('/emniyet/degistir'), 1, 'gevşetme gönderilmedi');
+  // Yer istasyonu: `daraltici` tek adımlı komut da soket kopukken gider (A3-K104); nötr komut gitmez (değişmedi).
+  const l = await o.em.yerKomutlari();
+  assert.ok('komutlar' in l);
+  const d = await o.em.yerGonder('disarm', {});
+  assert.equal(d.gonderildi_mi, true);
+  assert.equal(d.asama, 'uygulandi', d.ileti);
+  const n = await o.em.yerGonder('mission_ctl', { action: 'PAUSE' });
+  assert.equal(n.gonderildi_mi, false, 'nötr komut bağlantı yokken gönderilmez');
+  assert.equal(n.hata_kodu, 'sunucuya_ulasilamadi');
+  assert.equal(o.post('/yer_istasyonu/komut'), 1);
+});
+
+// Eski ad: "bağlantı kopukken acil durdurma UYGULANMADI gösterir" (W5-web-emniyet kabul 1). Davranış bulgu 2
+// ile bilerek değişti: istek artık denenir; sunucuya ulaşılamıyorsa sonuç bilinmez, "UYGULANDI" yazılmaz.
+test('sunucuya ulaşılamıyorken acil durdurma yine denenir; SONUÇ BİLİNMİYOR yazar, UYGULANDI yazmaz', async () => {
   const o = await yeni();
   await o.sunucu.kapat(); // sunucu gitti: WebSocket düşer, HTTP ulaşmaz
   await kosul(() => o.baglanti.bilgi.durum !== 'bagli', 5000, 'bağlantı durumu kopuk');
   const r = await o.em.artir(ACIL_BAS);
-  assert.equal(r.asama, 'reddedildi');
-  assert.equal(r.gonderildi_mi, false);
-  assert.equal(sonucMetni(r).baslik, 'UYGULANMADI');
+  assert.equal(r.asama, 'bilinmiyor');
+  assert.equal(r.gonderildi_mi, true, 'istek denendi (yerel engel yok)');
+  assert.equal(sonucMetni(r).baslik, 'SONUÇ BİLİNMİYOR');
   assert.equal(o.acil(), 0, 'gösterge değişmedi');
-  assert.equal(o.post('/emniyet/degistir'), 0);
+});
+
+test('sonucu doğrulanamayan kısıtlayan istek GÖNDERİLDİ, SONUÇ DOĞRULANMADI diye yazılır', () => {
+  const k: KomutKaydi = {
+    yerel: 1, komut: 'emniyet_degistir', etiket: 'x', asama: 'bilinmiyor', komut_no: 7, hata_kodu: 'zaman_asimi', ileti: 'neden.', uygulama_adimi: null,
+    gonderildi: 0, sonuc_zamani: 1, gonderildi_mi: true, ozet: '',
+  };
+  const m = sonucMetni(k);
+  assert.equal(m.baslik, 'GÖNDERİLDİ, SONUÇ DOĞRULANMADI');
+  assert.match(m.ayrinti, /komut #7/);
+  assert.doesNotMatch(`${m.baslik} ${m.ayrinti}`, /UYGULANDI/);
 });
 
 test('bağlıyken yanıt gelmezse SONUÇ BİLİNMİYOR yazar ve istek yinelenmez', async () => {

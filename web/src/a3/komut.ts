@@ -87,6 +87,11 @@ export class KomutYoneticisi {
   /** `komut_sonucu` olaylarının komut numarasına göre arabelleği (olay 202'den önce gelebilir). */
   private readonly sonucArabellegi = new Map<number, Record<string, unknown>>();
   private readonly dinleyiciler = new Set<(k: readonly KomutKaydi[], son: KomutKaydi | null) => void>();
+  /**
+   * Sonucu WebSocket kopukken de HTTP sorgusuyla (`GET /komutlar/{komut_no}`; A3-K60) izlenen kayıtlar:
+   * kısıtlayan emniyet istekleri (`kopuktaIzle`). Bağlantı kopması bu kayıtların sorgusunu durdurmaz.
+   */
+  private readonly kopuktaIzlenen = new WeakSet<KomutKaydi>();
   private yerelNo = 0;
   private baglantiVardi = false;
   private kapali = false;
@@ -225,18 +230,23 @@ export class KomutYoneticisi {
    *  - `istekSureMs` içinde HTTP yanıtı gelmezse kayıt "bilinmiyor"a düşer (komut gitmiş olabilir).
    *  - Gönderim başladıktan sonra ağ hatası "bilinmiyor"dur; uygulanmış olabilir.
    *  - `cifteEngel`: açıksa yanıt beklenirken aynı komut ikinci kez gönderilmez.
+   *  - `kopuktaIzle`: açıksa WebSocket kopukken (ya da beklerken koparsa) kayıt "bilinmiyor"a
+   *    düşürülmez; nihai sonuç süre sınırına kadar `GET /komutlar/{komut_no}` ile sorulur (A3-K60).
+   *    Yalnız kısıtlayan emniyet istekleri için (Sol akşam incelemesi 2026-12-01, bulgu 2): canlı olay
+   *    gelemese de sonuç HTTP'den doğrulanır; doğrulanamazsa kayıt "bilinmiyor" kalır, "uygulandı" yazılmaz.
    * Hiçbir koşulda isteği kendiliğinden yinelemez.
    */
   async gonderGenel(
     komut: KomutAdi,
     gonder: () => Promise<{ komut_no: number }>,
-    secenek: { istekSureMs?: number; cifteEngel?: boolean; ozet?: string } = {},
+    secenek: { istekSureMs?: number; cifteEngel?: boolean; ozet?: string; kopuktaIzle?: boolean } = {},
   ): Promise<KomutKaydi> {
     if (this.kapali) throw new Error('komut yöneticisi kapatıldı');
     if (secenek.cifteEngel === true && this.gonderilirken(komut)) {
       return this.engel(komut, 'gonderiliyor', 'Aynı komut zaten gönderiliyor; yanıt bekleniyor.', secenek.ozet ?? '');
     }
     const k = this.yeni(komut, secenek.ozet ?? '');
+    if (secenek.kopuktaIzle === true) this.kopuktaIzlenen.add(k);
     const sureMs = secenek.istekSureMs ?? 10_000;
     let zamanlayici: ReturnType<typeof setTimeout> | undefined;
     const sureAsimi = new Promise<'zaman_asimi'>((coz) => {
@@ -406,8 +416,10 @@ export class KomutYoneticisi {
           },
         );
       };
-      // Olay kaçarsa sorgula; olay gelirse `olay()` bekleyeni çözer.
-      b.zamanlayicilar.push(setTimeout(yokla, Math.min(this.ayar.olayBeklemeMs, sureMs)));
+      // Olay kaçarsa sorgula; olay gelirse `olay()` bekleyeni çözer. WebSocket kopukken canlı olay
+      // gelemez: olay beklenmez, sonuç hemen HTTP'den sorulur.
+      const olayBekleme = this.baglanti.bilgi.durum === 'bagli' ? this.ayar.olayBeklemeMs : 0;
+      b.zamanlayicilar.push(setTimeout(yokla, Math.min(olayBekleme, sureMs)));
       // Süre dolunca (sorgu yanıt vermese de) bilinmiyor.
       b.zamanlayicilar.push(
         setTimeout(() => {
@@ -449,8 +461,12 @@ export class KomutYoneticisi {
     const bagli = this.baglanti.bilgi.durum === 'bagli';
     if (!bagli && this.baglantiVardi) {
       // Bağlantı koptu: kuyruktaki komutların sonucu bilinmiyor; geç gelen olay/sorgu düzeltir.
+      // İstisna: `kopuktaIzle` kayıtları (kısıtlayan emniyet isteği) HTTP sorgusuyla izlenmeyi sürdürür;
+      // sorgu süre sınırına kadar sonuç vermezse kayıt orada "bilinmiyor"a düşer.
       for (const k of this.kayitlar_) {
-        if (k.asama === 'kuyrukta') this.bitir(k, 'bilinmiyor', 'baglanti_koptu', hataIletisi('baglanti_koptu'), null);
+        if (k.asama !== 'kuyrukta') continue;
+        if (this.kopuktaIzlenen.has(k) && this.bekleyenler.has(k.yerel)) continue;
+        this.bitir(k, 'bilinmiyor', 'baglanti_koptu', hataIletisi('baglanti_koptu'), null);
       }
     }
     if (bagli && this.baglantiVardi === false) this.baglantiVardi = true;

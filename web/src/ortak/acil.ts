@@ -10,6 +10,12 @@
 // "KAYITTAN" diye ayrı işaretler ve canlı renklerini (basılı = kırmızı, serbest = yeşil) kullanmaz.
 // Düğme her durumda basılabilir kalır: basmak izleme sırasında da isteği gönderir; sunucu
 // reddederse sonuç satırı UYGULANMADI yazar.
+//
+// WebSocket kopukken (Sol akşam incelemesi 2026-12-01, bulgu 2; K21): basış telemetri soketinin
+// durumuna bakmadan isteği HEMEN HTTP ile gönderir (`EmniyetIstekleri.artir`). Sonuç canlı olaydan
+// ya da `GET /komutlar/{komut_no}` sorgusundan doğrulanır; doğrulanamazsa satır "GÖNDERİLDİ, SONUÇ
+// DOĞRULANMADI" yazar, "UYGULANDI" yazmaz. Gösterge yine yalnız sunucu çerçevesinden değişir: soket
+// kopukken "BAYAT" kalır.
 
 import type { A3Baglanti } from '../a3/baglanti';
 import { kayittanMi } from '../a3/cerceve';
