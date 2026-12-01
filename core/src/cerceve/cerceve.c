@@ -465,7 +465,11 @@ static void olagan(ida_core_t *c, const ida_in_t *in, ida_out_t *out, ida_cagri_
         ida_kes_tick(&c->kes, c);
     }
     ida_gor_adim(&c->gor, &c->emn, c);
-    ida_kon_manual_izle(&c->kon, &c->emn, ida_gor_fs_duzey(&c->gor), ida_gor_gcs_kayip(&c->gor));
+    /* Saklı MANUAL eksenleri komutlardan önce denetlenir: bu çağrının kabul edilen emniyet
+       örnekleri (acil durdurma) ve arıza değerlendirmesi (GCS_1, HOLD) işlendikten sonra; süre
+       aşımı çağrının now_w'siyle ölçülür (W5-cekirdek-manual-emniyet; EMNİYET). */
+    ida_kon_manual_izle(&c->kon, &c->emn, ida_gor_fs_duzey(&c->gor), ida_gor_gcs_kayip(&c->gor),
+                        cg->now.ns);
 
     /* Komutlar (tablo 3.17): engel maskesi bu noktadaki değerdir. */
     const ida_fc_baglam_t fb = {
@@ -611,8 +615,10 @@ ida_rc_t ida_cer_cagri(ida_core_t *c, const ida_in_t *in, ida_out_t *out, uint8_
        durumuna yazar. */
     ida_kon_acil_izle(&c->kon, &c->emn);
     ida_gor_acil_izle(&c->gor, &c->emn);
-    /* GCS_1 kabul edilen çağrının arıza değerlendirmesinde ölçülür. */
-    ida_kon_manual_izle(&c->kon, &c->emn, ida_gor_fs_duzey(&c->gor), false);
+    /* GCS_1 kabul edilen çağrının arıza değerlendirmesinde ölçülür. Etkin acil durdurma kısıtı
+       ve süre aşımı burada, reddedilen ve out NULL çağrıda da saklı MANUAL eksenlerini bırakır
+       (W5-cekirdek-manual-emniyet; EMNİYET; yalnız kontrolün kendi durumuna yazar). */
+    ida_kon_manual_izle(&c->kon, &c->emn, ida_gor_fs_duzey(&c->gor), false, cg.now.ns);
 
     /* (b2): (b) ve (b3) uygulanmış kalır; olay ve günlük bekletilir; now_w izi ve
        wall_backstep yukarıda güncellendi; bg_slices sayımı karşılaştırılmadan sıfırlanır;

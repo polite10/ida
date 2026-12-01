@@ -240,6 +240,15 @@ void ida_kom_isle(ida_core_t *c, const ida_in_t *in, const ida_komut_baglam_t *b
         } else {
             sahibine_ver(c, in, b, cmd, r, indis);
         }
+        /* Savunma derinliği (W5-cekirdek-manual-emniyet kural 3; EMNİYET; yalnız daraltır):
+           kabul edilen her ARM ve FAILSAFE_RESET saklı MANUAL eksenlerini bırakır; silahlanma
+           ya da arıza sıfırlama eski operatör isteğini geri getirmez. Silahlandırma ve arıza
+           mantığına dokunmaz: yalnız kontrolün saklı isteğine yazar. */
+        if ((r->ack == (uint8_t)IDA_ACK_ACCEPTED) &&
+            ((cmd->type == (uint8_t)IDA_CMD_ARM) ||
+             (cmd->type == (uint8_t)IDA_CMD_FAILSAFE_RESET))) {
+            ida_kon_manual_birak(&c->kon);
+        }
         if (r->ack == (uint8_t)IDA_ACK_REJECTED) {
             deger_kimligi(r, cmd);
             cnt->cmd_rejected++;

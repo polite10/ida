@@ -119,13 +119,16 @@ static void dongu_sifirla(ida_kon_t *k)
    sıfırlanır (integraller, referanslar, itki değişim hızı belleği f[], doyma belleği, son
    çıktı), mandal kurulur, süren rampa düşer. Adım zamanı izi (t_var, t_onceki_ns) korunur:
    kalkıştaki ilk adımın dt'si, acil durdurma görmemiş ve aynı anda sıfırdan başlayan bir
-   kontrolcününkiyle aynıdır. */
+   kontrolcününkiyle aynıdır. Saklı MANUAL eksenleri de bırakılır (W5-cekirdek-manual-emniyet
+   kural 1; EMNİYET): mandalın bu yoldan kurulduğu her yerde operatörün acil öncesi isteği
+   düşer ve acil durdurma bırakılınca yeni bir MANUAL komutu gelmeden geri gelmez. */
 static void acil_sifirla(ida_kon_t *k)
 {
     dongu_sifirla(k);
     k->acil_mandal = 1u;
     k->rampa_var = 0u;
     k->rampa_t0_ns = 0;
+    k->manual_var = 0u;
 }
 
 void ida_kon_kur(ida_kon_t *k)
@@ -224,12 +227,31 @@ static void rampa_uygula(ida_kon_t *k, float oran)
     }
 }
 
-void ida_kon_manual_izle(ida_kon_t *k, const ida_emn_t *e, uint8_t fs, bool gcs_kayip)
+/* Saklı eksenlerin süresi doldu mu (W5-cekirdek-manual-emniyet kural 2; EMNİYET). Süre tam sayı
+   ns'de, arıza sürelerindeki ölçütle (≥) karşılaştırılır. Kabul anı negatif ya da gelecekteyse
+   (bozuk iz) süre dolmuş sayılır (kuşkuda kısıtlayan); bu sıra çıkarmanın taşmamasını da
+   sağlar (çıkarma yalnız 0 ≤ kabul anı ≤ now_ns iken yapılır). */
+static bool manual_suresi_doldu(const ida_kon_t *k, int64_t now_ns)
+{
+    if ((k->manual_t_ns < 0) || (now_ns < k->manual_t_ns)) {
+        return true;
+    }
+    return (now_ns - k->manual_t_ns) >= ida_ms_ns(IDA_KON_MANUAL_SURE_TAHMIN_MS);
+}
+
+void ida_kon_manual_izle(ida_kon_t *k, const ida_emn_t *e, uint8_t fs, bool gcs_kayip,
+                         int64_t now_ns)
 {
     if (!e->armed || e->d.disarm || e->d.kip_izni_dus || e->d.oturum_sonu ||
-        (k->manual_mode != e->mode) || (fs >= (uint8_t)IDA_FS_HOLD) || gcs_kayip) {
+        (k->manual_mode != e->mode) || (fs >= (uint8_t)IDA_FS_HOLD) || gcs_kayip ||
+        ida_kon_acil_kisitli(e) || manual_suresi_doldu(k, now_ns)) {
         k->manual_var = 0u;
     }
+}
+
+void ida_kon_manual_birak(ida_kon_t *k)
+{
+    k->manual_var = 0u;
 }
 
 void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
@@ -257,6 +279,7 @@ void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *
         (!ida_gor_gcs_kayip(&c->gor) || (c->gor.gcs_son_ns == b->now_w.ns))) {
         (void)memcpy(c->kon.manual_axes, cmd->u.manual.axes, sizeof(c->kon.manual_axes));
         c->kon.manual_mode = mode;
+        c->kon.manual_t_ns = b->now_w.ns; /* sürenin başlangıcı: kabul edildiği çağrının saati */
         c->kon.manual_var = 1u;
     }
     r->ack = (uint8_t)IDA_ACK_ACCEPTED;
@@ -267,7 +290,10 @@ void ida_kon_manual_istek(const ida_core_t *c, ida_kon_istek_t *i)
 {
     const ida_kon_t *k = &c->kon;
     const uint8_t mode = c->emn.mode;
+    /* Etkin acil durdurma kısıtlayanken operatör isteği eklenmez (savunma: eksenler
+       ida_kon_manual_izle ve acil_sifirla'da zaten bırakılır; çıktı kapısı ayrıca nötrler). */
     if ((k->manual_var != 1u) || (k->manual_mode != mode) || !c->emn.armed ||
+        ida_kon_acil_kisitli(&c->emn) ||
         (ida_gor_fs_duzey(&c->gor) >= (uint8_t)IDA_FS_HOLD) ||
         (i->kip == (uint8_t)IDA_KON_KIP_KAPALI)) {
         return;
@@ -1014,7 +1040,9 @@ bool ida_kon_tutarli(const ida_kon_t *k)
              (k->rampa_var <= 1u) && (k->manual_var <= 1u) &&
              ((k->manual_var == 0u) ||
               ((k->manual_mode >= (uint8_t)IDA_MODE_MANUAL) &&
-               (k->manual_mode <= (uint8_t)IDA_MODE_DEPTH_HOLD))) &&
+               (k->manual_mode <= (uint8_t)IDA_MODE_DEPTH_HOLD) &&
+               /* kabul anı geçerli bir now_w'dir: negatif olamaz */
+               (k->manual_t_ns >= 0))) &&
              /* Rampa izi (inceleme bulgu 3): başlangıç, başlatıldığı adımın zamanından
                 (t_onceki_ns) sonra olamaz ve bir oturumda ölçüm zamanı yalnız artar. */
              ((k->rampa_var == 0u) ||
