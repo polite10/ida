@@ -159,7 +159,7 @@ const P360_PERIYOT = Math.round((2 * P360_MENZIL) / (SES_HIZI * P360_N) / 25e-9)
 const P360_ADIM_GRAD = 2;
 const P1D_N = 200;
 
-type CalismaDurumu = 'bos' | 'yuklendi' | 'hazirlaniyor' | 'kosuyor' | 'duraklatildi' | 'bitti' | 'durduruldu' | 'hata';
+type CalismaDurumu = 'bos' | 'yuklendi' | 'hazirlaniyor' | 'kosuyor' | 'duraklatildi' | 'bitti' | 'durduruldu' | 'hata' | 'izleme';
 const DURUM_KOD: Record<CalismaDurumu, number> = {
   bos: 0,
   yuklendi: 1,
@@ -169,6 +169,7 @@ const DURUM_KOD: Record<CalismaDurumu, number> = {
   bitti: 5,
   durduruldu: 6,
   hata: 7,
+  izleme: 8,
 };
 
 interface Ariza {
@@ -355,6 +356,10 @@ export class SahteDunya {
   private bosta_ms = 0;
 
   private ilerleIc(ms: number): Uretim[] {
+    if (this.durum === 'izleme') {
+      this.izlemeAdim(ms); // izlemede fizik koşmaz (A3-K113)
+      return this.uretim;
+    }
     if (this.durum !== 'kosuyor' && this.adimBekleyen === 0) {
       this.bosta_ms += ms;
       if (this.bosta_ms >= 100) {
@@ -462,7 +467,8 @@ export class SahteDunya {
    * denetimleri sunucudadır; burada yalnız geçiş yapılır. Kontrol komutu durum geçişi
    * yapmıyorsa `durum_rev` yine bir artar (A3-K122).
    */
-  uygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number }): void {
+  uygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number; run_id?: string; t_ns?: number }): void {
+    if (komut.startsWith('izleme_')) return this.izlemeUygula(komut, ek);
     switch (komut) {
       case 'baslat':
         this.calistirmaBaslat('baslat');
@@ -1443,6 +1449,117 @@ export class SahteDunya {
       tTx,
       `${SENSORLER.ping1d}:0`,
     );
+  }
+
+  // ---- İzleme (W5-kayit-izleme; A3 §4.13, A3-K112…K115; yalnız geliştirme) ----
+
+  /** Sunucu atar: kaydın süresi (ns); kayıt yoksa ya da süresi bilinmiyorsa null. */
+  kayitSuresi: ((kayitRunId: string) => number | null) | null = null;
+  private izleme: {
+    onceki: CalismaDurumu;
+    oncekiRunId: string;
+    oncekiTns: number;
+    oncekiAdim: number;
+    kayitRunId: string;
+    sureNs: number;
+    konumNs: number;
+    oynuyor: boolean;
+    carpan: number;
+  } | null = null;
+
+  private izlemeOlay(islem: string): void {
+    const z = this.izleme!;
+    this.olay(20, 0, 4, { islem, run_id: z.kayitRunId, konum_ns: Math.round(z.konumNs) }, null);
+  }
+
+  /**
+   * `izleme/*` komutunu uygular (dünya adım sınırı). Çalıştırma kimliği izlemede boştur (A3-K124) ve
+   * `t_ns` kayıttaki konumdur (A3-K113). Durumu değiştirmeyen komutlar da `durum_rev`'i artırır (A3-K122).
+   * Oynatma durumu yalnız `izleme_durumu` olaylarıyla bildirilir; `baslat` kaydı duraklatılmış açar.
+   */
+  private izlemeUygula(komut: string, ek: { carpan?: number; run_id?: string; t_ns?: number }): void {
+    if (komut === 'izleme_baslat') {
+      const kayitRunId = ek.run_id ?? '';
+      this.izleme = {
+        onceki: this.durum,
+        oncekiRunId: this.run_id,
+        oncekiTns: this.t_ns,
+        oncekiAdim: this.adim_no,
+        kayitRunId,
+        sureNs: this.kayitSuresi?.(kayitRunId) ?? 0,
+        konumNs: 0,
+        oynuyor: false,
+        carpan: 1,
+      };
+      this.run_id = '';
+      this.t_ns = 0;
+      this.adimBekleyen = 0;
+      this.gecis('izleme', 'izleme/baslat');
+      this.izlemeOlay('basladi');
+      return;
+    }
+    const z = this.izleme;
+    if (z === null) return;
+    switch (komut) {
+      case 'izleme_oynat':
+        if (z.konumNs >= z.sureNs) {
+          z.konumNs = 0;
+          this.t_ns = 0;
+        }
+        z.oynuyor = true;
+        this.durum_rev++;
+        this.izlemeOlay('oynuyor');
+        this.calistirmaDurumuUret();
+        return;
+      case 'izleme_duraklat':
+        z.oynuyor = false;
+        this.durum_rev++;
+        this.izlemeOlay('duraklatildi');
+        this.calistirmaDurumuUret();
+        return;
+      case 'izleme_ara':
+        z.konumNs = Math.min(z.sureNs, Math.max(0, ek.t_ns ?? 0));
+        this.t_ns = Math.round(z.konumNs);
+        this.durum_rev++;
+        this.izlemeOlay('arandi');
+        this.calistirmaDurumuUret();
+        return;
+      case 'izleme_hiz':
+        z.carpan = ek.carpan ?? 1;
+        this.durum_rev++;
+        this.calistirmaDurumuUret();
+        return;
+      case 'izleme_bitir':
+        this.izlemeOlay('bitti');
+        this.izleme = null;
+        this.run_id = z.oncekiRunId;
+        this.t_ns = z.oncekiTns;
+        this.adim_no = z.oncekiAdim;
+        this.gecis(z.onceki, 'izleme/bitir');
+        return;
+    }
+  }
+
+  /** İzlemede dünya ilerlemez: oynuyorsa yalnız konum; durum çerçevesi 10 Hz tazelenir. */
+  private izlemeAdim(ms: number): void {
+    const z = this.izleme;
+    if (z === null) return;
+    if (z.oynuyor) {
+      z.konumNs = Math.min(z.sureNs, z.konumNs + ms * 1e6 * z.carpan);
+      this.t_ns = Math.round(z.konumNs);
+      if (z.konumNs >= z.sureNs) {
+        z.oynuyor = false;
+        this.izlemeOlay('kayit_sonu');
+        this.calistirmaDurumuUret();
+        this.bosta_ms = 0;
+        return;
+      }
+    }
+    this.bosta_ms += ms;
+    if (this.bosta_ms >= 100) {
+      this.bosta_ms = 0;
+      this.calistirmaDurumuUret();
+    }
   }
 }
 

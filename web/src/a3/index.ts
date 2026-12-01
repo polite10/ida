@@ -9,3 +9,4 @@ export * from './hata';
 export * from './etkinlik';
 export * from './komut';
 export * from './emniyet-istek';
+export * from './kayit-istek';

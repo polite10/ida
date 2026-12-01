@@ -27,6 +27,7 @@ import {
   type YukBaglantiDurum as YukBaglantiDurumCozulmus,
 } from '../../src/a3/katalog';
 import { ONDENETIM_MADDELERI, SahteDunya, type EmniyetKipi, type Kip, type Uretim } from './dunya';
+import { IZLEME_ENGELLI_KOMUTLAR, IZLEME_KOMUT_DURUMLARI, IZLEME_KOMUT_SEMALARI, SahteKayitDeposu } from './kayit';
 import { semaDogrula, semaOku } from './sema';
 
 type YukBaglantiDurum = KodlamaGirdisi<YukBaglantiDurumCozulmus>;
@@ -246,6 +247,9 @@ const KOMUT_SEMASI: Record<string, string> = {
   sifirla: 'istek_sifirla',
   yukle: 'istek_senaryo_yukle',
 };
+// Kayıt izleme komutları (W5-kayit-izleme): tablolar `kayit.ts`'tedir.
+Object.assign(KOMUT_DURUMLARI, IZLEME_KOMUT_DURUMLARI);
+Object.assign(KOMUT_SEMASI, IZLEME_KOMUT_SEMALARI);
 
 function ret(res: ServerResponse, http: number, kod: string, ileti: string, ayrinti?: Record<string, unknown>, komutNo: number | null = null): void {
   const govde = JSON.stringify({ sonuc: 'ret', komut_no: komutNo, hata: ayrinti ? { kod, ileti, ayrinti } : { kod, ileti } });
@@ -286,6 +290,8 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     ...(ayar.tohum !== undefined ? { tohum: ayar.tohum } : {}),
   });
   if (ayar.atla !== undefined && ayar.atla > 0) dunya.atla(ayar.atla);
+  const kayitlar = new SahteKayitDeposu();
+  dunya.kayitSuresi = (r) => kayitlar.sure(r);
   const sema = semaOku(katalogBaytlari.toString('utf8'));
   let senaryoBaytlari = senaryoBaytlariUret(dunya.senaryoAdi);
   let senaryoOzeti = 'sha256:' + createHash('sha256').update(senaryoBaytlari).digest('hex');
@@ -913,6 +919,35 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     if (y === 'POST' && calEs !== null && ['baslat', 'duraklat', 'surdur', 'adimla', 'hiz', 'durdur', 'sifirla'].includes(calEs[1]!)) {
       return komutIsle(req, res, calEs[1]!, yol);
     }
+    // ---- Kayıt yönetimi ve izleme (W5-kayit-izleme; A3 §3.6, §4.13) ----
+    const canliKosu = { run_id: oz.run_id, durum: oz.durum, kip: dunya.kip };
+    if (y === 'GET' && yol === '/kayitlar') return json(res, 200, { sonuc: 'kabul', kayitlar: kayitlar.liste(canliKosu) });
+    const kayitEs = /^\/kayitlar\/([^/]+)(\/dosya|\/sil)?$/.exec(yol);
+    if (kayitEs !== null) {
+      const runId = kayitEs[1]!;
+      const alt = kayitEs[2] ?? '';
+      if (alt === '/sil') {
+        if (y !== 'POST') return ret(res, 405, 'yontem_desteklenmiyor', 'yalnız POST');
+        const h = await onHazirlik(req, res, yol, 'istek_kayit_sil');
+        if (h === null) return;
+        const no = ++komutNo;
+        const sonuc = kayitlar.sil(runId, canliKosu);
+        if (sonuc === 'yok') return h.reddet(404, 'kayit_yok', 'kayıt dosyası yok', undefined, no);
+        if (sonuc === 'etkin') return h.reddet(409, 'gecersiz_durum', 'etkin çalıştırmanın kaydı silinemez (A3-K111)', undefined, no);
+        return h.yanitla(200, { sonuc: 'kabul' });
+      }
+      if (y !== 'GET') return ret(res, 405, 'yontem_desteklenmiyor', 'yalnız GET');
+      const k = kayitlar.bul(runId, canliKosu);
+      if (k === undefined) return ret(res, 404, 'kayit_yok', 'kayıt dosyası yok');
+      if (alt === '/dosya') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(k.icerik.length), 'Cache-Control': 'no-store' });
+        res.end(k.icerik);
+        return;
+      }
+      return json(res, 200, { sonuc: 'kabul', ozet: k.ozet, ust_veri: k.ust_veri, ekler: k.ekler });
+    }
+    const izlemeEs = /^\/izleme\/(baslat|oynat|duraklat|ara|hiz|bitir)$/.exec(yol);
+    if (y === 'POST' && izlemeEs !== null) return komutIsle(req, res, `izleme_${izlemeEs[1]}`, yol);
     const komutEs = /^\/komutlar\/(\d+)$/.exec(yol);
     if (y === 'GET' && komutEs !== null) {
       const k = komutSonuclari.get(Number(komutEs[1]));
@@ -993,7 +1028,11 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     if (b.beklenen_durum_rev !== oz.durum_rev) {
       return red(409, 'durum_rev_uyusmuyor', 'beklenen_durum_rev güncel değil', { guncel_durum_rev: oz.durum_rev });
     }
+    if (oz.durum === 'izleme' && IZLEME_ENGELLI_KOMUTLAR.includes(komut)) return red(409, 'izleme_etkin', 'izleme sürerken canlı çalıştırma komutu verilemez (A3-K69)');
     if (!KOMUT_DURUMLARI[komut]!.includes(oz.durum)) return red(409, 'gecersiz_durum', `komut ${oz.durum} durumunda geçerli değil`);
+    if (komut === 'izleme_baslat' && kayitlar.bul(String(b.run_id), { run_id: oz.run_id, durum: oz.durum, kip: dunya.kip }) === undefined) {
+      return red(404, 'kayit_yok', 'kayıt dosyası yok');
+    }
     const hil = dunya.kip === 'hil_1x';
     if (hil && (komut === 'adimla' || komut === 'hiz')) return red(409, 'kipte_gecersiz', 'HIL kipinde geçersiz komut');
     if (hil && komut === 'duraklat' && b.gecersizligi_onayla !== true) return red(409, 'onay_gerekli', 'HIL duraklatma gecersizligi_onayla ister');
