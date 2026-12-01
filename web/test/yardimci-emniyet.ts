@@ -17,7 +17,11 @@ export function kapi<T>(): { soz: Promise<T>; ac(v: T): void } {
   return { soz, ac };
 }
 
-export async function bellekKur(komutAyari?: KomutAyari) {
+/**
+ * `baslangic.kayitHata`: `POST /istemciler` baştan itibaren taşıma hatasıyla düşer (panel istemci
+ * kimliği ALAMAZ); test sonradan `ag.kayitHata = false` yaparak kaydı açabilir.
+ */
+export async function bellekKur(komutAyari?: KomutAyari, baslangic: { kayitHata?: boolean } = {}) {
   const hazir = kapi<void>();
   let ws!: BellekWS;
   class BellekWS {
@@ -35,7 +39,7 @@ export async function bellekKur(komutAyari?: KomutAyari) {
     }
   }
   const istekler: { yol: string; govde: Record<string, unknown> }[] = [];
-  const ag = { hata: false, yanitKayip: false };
+  const ag = { hata: false, yanitKayip: false, kayitHata: baslangic.kayitHata === true, kayitDeneme: 0 };
   const saat = { t: 100_000 };
   const jeton = { kod: 'a'.repeat(32), rev: 1, beklet: null as null | Promise<void> };
   /** `GET /komutlar/{komut_no}` (A3-K60) yanıtındaki durum; test değiştirebilir. */
@@ -47,6 +51,10 @@ export async function bellekKur(komutAyari?: KomutAyari) {
     const yol = new URL(String(u)).pathname.replace('/api/v1', '');
     const govde = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
     if (ag.hata) throw new TypeError('taşıma kapalı');
+    if (yol === '/istemciler') {
+      ag.kayitDeneme++;
+      if (ag.kayitHata) throw new TypeError('taşıma kapalı (istemci kaydı)');
+    }
     istekler.push({ yol, govde });
     const json = (v: unknown, status = 200): Response => new Response(JSON.stringify(v), { status });
     if (yol === '/surum') return json({ a3_surumu: '1.0', katalog_ozeti: KATALOG_OZETI });

@@ -137,11 +137,15 @@ export class A3Baglanti {
   baslat(): void {
     if (!this.durduruldu) return;
     this.durduruldu = false;
+    // İstemci kimliği WebSocket'ten BAĞIMSIZ, sayfa açılışında HTTP ile alınır (Sol dar denetimi
+    // 2026-12-01, bulgu (c); K21): soket hiç bağlanamasa da acil durdurma basışı kimliği hazır bulur.
+    this.http.istemciHazirla();
     void this.baglan();
   }
 
   kapat(): void {
     this.durduruldu = true;
+    this.http.istemciHazirligiDurdur();
     if (this.zamanlayici !== null) clearTimeout(this.zamanlayici);
     this.zamanlayici = null;
     const ws = this.ws;

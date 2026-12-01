@@ -13,7 +13,7 @@
 
 import type { A3Baglanti } from './baglanti';
 import { hataIletisi } from './hata';
-import { A3Hatasi, type CalistirmaKomutu } from './http';
+import { A3Hatasi, GONDERILEMEDI, type CalistirmaKomutu } from './http';
 import type { YanitKomut, YanitSenaryoYukle } from './iletiler';
 import type { OlayKaydi } from './olay';
 
@@ -348,6 +348,14 @@ export class KomutYoneticisi {
   }
 
   private gonderimHatasi(k: KomutKaydi, h: unknown): void {
+    if (h instanceof A3Hatasi && h.kod === GONDERILEMEDI) {
+      // Asıl istek HİÇ gönderilemedi (istemci kimliği alınamadı; `A3Http.kisitlayanKomut`): bu kesin
+      // bilgidir, "sonuç bilinmiyor" değildir. Kayıt "gönderilmedi" diye kapanır; ekranda
+      // "GÖNDERİLEMEDİ" yazılır (emniyet-istek.ts `sonucMetni`).
+      k.gonderildi_mi = false;
+      this.bitir(k, 'reddedildi', GONDERILEMEDI, h.message, null);
+      return;
+    }
     if (h instanceof A3Hatasi && h.kod !== 'ag_hatasi' && h.kod !== 'yanit_cozulemedi') {
       k.komut_no = h.komut_no;
       if (h.komut_no !== null) this.komutNoyaGore.set(h.komut_no, k);

@@ -16,6 +16,12 @@
 // ya da `GET /komutlar/{komut_no}` sorgusundan doğrulanır; doğrulanamazsa satır "GÖNDERİLDİ, SONUÇ
 // DOĞRULANMADI" yazar, "UYGULANDI" yazmaz. Gösterge yine yalnız sunucu çerçevesinden değişir: soket
 // kopukken "BAYAT" kalır.
+//
+// İstemci kimliği (Sol dar denetimi 2026-12-01, bulgu (c); K21): kimlik sayfa açılışında soketten bağımsız
+// alınır; basışta yine yoksa kayıt kısa aralıklarla, sınırlı sayıda yeniden denenir ve alınır alınmaz istek
+// gider (`A3Http.kisitlayanKomut`). Hiçbir deneme kimlik getirmezse istek HİÇ gönderilmemiştir: satır
+// "ACİL DURDURMA GÖNDERİLEMEDİ: …" yazar ("gönderildi / kuyrukta / uygulandı" yazmaz) ve düğme basılabilir
+// kalır; yeniden basmak yeni bir deneme zinciri başlatır.
 
 import type { A3Baglanti } from '../a3/baglanti';
 import { kayittanMi } from '../a3/cerceve';
@@ -75,6 +81,13 @@ export function acilDurdurmaSeridi(b: A3Baglanti, em: EmniyetIstekleri, komutlar
       return;
     }
     const m = sonucMetni(k);
+    if (m.baslik === 'GÖNDERİLEMEDİ') {
+      // İstek sunucuya hiç gitmedi (istemci kimliği alınamadı; Sol dar denetimi 2026-12-01, bulgu (c)):
+      // şeritte en açık biçimde yazılır. Düğme basılabilir kalır; yeniden basmak yeni deneme başlatır.
+      yaz(sonuc, `ACİL DURDURMA GÖNDERİLEMEDİ: ${k.ileti} — acil durdurma İSTENMEDİ, sunucuda hiçbir şey değişmedi. YENİDEN BASIN.`);
+      sinifSec(sonuc, ['iyi', 'uyari', 'kotu', 'vurgu'], 'kotu');
+      return;
+    }
     yaz(sonuc, `${m.baslik} — ${k.ozet} — ${m.ayrinti}`);
     sinifSec(sonuc, ['iyi', 'uyari', 'kotu', 'vurgu'], m.sinif);
   };

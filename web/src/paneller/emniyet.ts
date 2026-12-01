@@ -227,6 +227,8 @@ panelBaslat(
     };
 
     let yerGosterilenJeton: string | null | undefined;
+    /** Telemetri soketi bağlı mı; yer istasyonu komutlarının seçilebilirliğini belirler (bulgu (d3)). */
+    let yerBagli = b.bilgi.durum === 'bagli';
     const yerCiz = (): void => {
       const k = seciliKomut();
       const j = em.jeton();
@@ -240,6 +242,11 @@ panelBaslat(
         yerOnay.replaceChildren();
         yerEylem.replaceChildren();
         if (k === null || desteklenmiyor !== null) return;
+        if (!yerBagli && !EmniyetIstekleri.kopukkenGonderilebilir(k)) {
+          // Soket kopuk: nötr ve genişletici komutlar kapalıdır (değişmedi); düğme çizilmez.
+          yerOnay.append(el('div', { class: 'onay-ileti uyari' }, 'Bağlantı yok: bu komut gönderilemez. Bağlantı yokken yalnız daraltıcı (tek adımlı) komutlar seçilip gönderilebilir.'));
+          return;
+        }
         if (!EmniyetIstekleri.ikiAdimli(k)) {
           const gonder = el('button', { class: 'dugme', type: 'button' }, 'Gönder');
           gonder.addEventListener('click', () => yerGonder(false));
@@ -322,16 +329,51 @@ panelBaslat(
       yerGosterilenJeton = undefined;
       yerCiz();
     });
+    // Komut listesi WebSocket'ten BAĞIMSIZ, HTTP ile alınır (Sol dar denetimi 2026-12-01, bulgu (d3); K21):
+    // sayfa açılır açılmaz istenir; alınamazsa artan aralıkla (en çok 5 s) yeniden denenir. Soket hiç
+    // bağlanamasa da daraltıcı komut (ör. silahsızlandırma) seçilip gönderilebilir.
+    let listeMetni = '';
+    let listeIstegi = 0;
+    let listeDeneme = 0;
+    let listeZamanlayici: ReturnType<typeof setTimeout> | null = null;
+    /** Soket durumuna göre seçilebilirlik: kopukken yalnız tek adımlı daraltıcı komutlar açık. */
+    const seciciGuncelle = (ilkSecim: boolean): void => {
+      for (const o of Array.from(secici.options)) {
+        const k = katalog.find((x) => x.ad === o.value);
+        o.disabled = !yerBagli && (k === undefined || !EmniyetIstekleri.kopukkenGonderilebilir(k));
+      }
+      if (ilkSecim && !yerBagli) {
+        // Liste soket kopukken geldi: seçim ilk seçilebilir (daraltıcı) komuta alınır.
+        const ilk = katalog.find((k) => EmniyetIstekleri.kopukkenGonderilebilir(k));
+        if (ilk !== undefined) secici.value = ilk.ad;
+      }
+      if (listeMetni !== '') {
+        listeDurum.textContent = listeMetni + (yerBagli ? '' : ' BAĞLANTI YOK: yalnız daraltıcı (tek adımlı) komutlar seçilebilir; nötr ve genişletici komutlar kapalı.');
+        listeDurum.classList.toggle('uyari', !yerBagli);
+      }
+    };
     const katalogYukle = async (): Promise<void> => {
+      const no = ++listeIstegi;
+      if (listeZamanlayici !== null) clearTimeout(listeZamanlayici);
+      listeZamanlayici = null;
       const r = await em.yerKomutlari();
+      if (no !== listeIstegi) return; // daha yeni bir istek var
       if ('hata' in r) {
-        listeDurum.textContent = `Komut listesi alınamadı: ${r.hata.ileti}`;
-        listeDurum.classList.add('uyari');
+        listeDeneme++;
+        const yeniden = r.hata.kod !== 'erisim_reddedildi';
+        if (listeMetni === '') {
+          listeDurum.textContent = `Komut listesi alınamadı: ${r.hata.ileti}${yeniden ? ' Yeniden deneniyor…' : ''}`;
+          listeDurum.classList.add('uyari');
+        }
+        // Liste daha önce alındıysa eldeki liste korunur (sunucunun son bildirdiği).
+        if (yeniden) listeZamanlayici = setTimeout(() => void katalogYukle(), Math.min(5000, 500 * 2 ** Math.min(listeDeneme - 1, 4)));
         return;
       }
+      listeDeneme = 0;
+      const oncekiSecim = secici.value;
+      const ilkListe = listeMetni === '';
       katalog = r.komutlar;
-      listeDurum.classList.remove('uyari');
-      listeDurum.textContent =
+      listeMetni =
         `Sunucunun listesi: ${katalog.length} komut.` + (r.gizlenen.length > 0 ? ` Atış isteği komutları bu panelde gösterilmez (${r.gizlenen.join(', ')}).` : '');
       secici.replaceChildren(
         ...katalog.map((k) => {
@@ -341,17 +383,24 @@ panelBaslat(
         }),
       );
       secici.disabled = katalog.length === 0;
+      // Yeniden alınan listede önceki seçim duruyorsa korunur.
+      if (!ilkListe && katalog.some((k) => k.ad === oncekiSecim)) secici.value = oncekiSecim;
+      seciciGuncelle(ilkListe);
       alanlariCiz();
       yerGosterilenJeton = undefined;
       yerCiz();
     };
+    void katalogYukle();
     // Bağlantı kurulunca (ya da yeniden kurulunca) liste yeniden alınır; sunucunun listesi esastır.
-    let listeAlindi = false;
+    // Soket durumu değişince seçilebilirlik ve gönder düğmesi yeniden çizilir.
     b.durumDinle((bi) => {
-      if (bi.durum === 'bagli' && !listeAlindi) {
-        listeAlindi = true;
-        void katalogYukle();
-      } else if (bi.durum !== 'bagli') listeAlindi = false;
+      const bagli = bi.durum === 'bagli';
+      if (bagli === yerBagli) return;
+      yerBagli = bagli;
+      seciciGuncelle(false);
+      yerGosterilenJeton = undefined;
+      yerCiz();
+      if (bagli) void katalogYukle();
     });
 
     // ---- Yerleşim ----

@@ -14,9 +14,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { EmniyetIstekleri, JETON_PAYI_MS, atisKomutuMu, secimHatasi, sonucMetni, yonu, type Secim } from '../src/a3/emniyet-istek';
-import type { KomutKaydi } from '../src/a3/komut';
+import { sahteSunucuBaslat } from '../arac/sahte-a3/sunucu';
+import { A3Baglanti } from '../src/a3/baglanti';
+import { A3Http, GONDERILEMEDI, KISITLAYAN_DENEME } from '../src/a3/http';
+import { KomutYoneticisi, type KomutKaydi } from '../src/a3/komut';
 import { girdiGosterimi } from '../src/ortak/emniyet';
-import { kosul, kur, semayaUy, type Kurulum } from './yardimci-komut';
+import { JETON, KATALOG_YOLU, kosul, kur, semayaUy, type Kurulum } from './yardimci-komut';
 
 const acik: Kurulum[] = [];
 after(async () => {
@@ -473,6 +476,175 @@ test('yer istasyonu: yanıtsız istek SONUÇ BİLİNMİYOR olur ve yinelenmez', 
   assert.equal(o.em.jeton(), null, 'jeton tüketildi');
   await cerceveBekle(o, 3);
   assert.equal(o.ag.deneme, 1);
+});
+
+// ---- Sol dar denetimi 2026-12-01, bulgu (c) ve (d3) (K21): soket HİÇ bağlanmamış panel ----
+// Beklentiler sözleşmeden: A3 §2 ve A3-K50 (istemci kimliği `POST /istemciler` ile alınır; durum değiştiren
+// istek `Ida-Istemci` taşır, yoksa 400), A3-K92 (kısıtlayan istek tek adım), A3-K104 (katalogda `daraltici`
+// komut tek adımlıdır; onay ve revizyon bağı istemez), §3.9 (503 `mesgul`: istek uygulanmadı).
+
+/** WebSocket'i hiç açılamayan panel: bağlantı durumu hiçbir zaman `bagli` olmaz; HTTP gerçek sahte sunucuya gider. */
+class AcilamayanWS {
+  constructor() {
+    throw new Error('WebSocket açılamıyor (benzetim)');
+  }
+}
+
+interface Soketsiz {
+  baglanti: A3Baglanti;
+  komutlar: KomutYoneticisi;
+  em: EmniyetIstekleri;
+  istekler: { yontem: string; yol: string; baslik: Record<string, string>; govde: unknown; http: number; yanit: unknown }[];
+  durumlar: Set<string>;
+  post(yol: string): number;
+  emniyet(): Promise<{ yetkili: { acil_durdurma: string } }>;
+}
+
+/** `kayit(n)`: n'inci `POST /istemciler` denemesinin kaderi (`ag` = taşıma hatası, 503 = sunucu `mesgul`, `gec` = sunucuya gider). */
+async function soketsiz(t: { after(f: () => Promise<void>): void }, kayit: (n: number) => 'ag' | 503 | 'gec' = () => 'gec'): Promise<Soketsiz> {
+  const sunucu = await sahteSunucuBaslat({ port: 0, jeton: JETON, katalogYolu: KATALOG_YOLU, statik: null, elle: true, kip: 'sil' });
+  const taban = `http://127.0.0.1:${sunucu.port}`;
+  // Koşuyu başka bir istemci (ikinci operatör) başlatır: sınanan panelin kimliği bu yüzden alınmış olmaz.
+  const op = new A3Http(taban, JETON);
+  const d0 = (await op.durum()) as unknown as { run_id: string | null; durum_rev: number };
+  await op.calistirma('baslat', { run_id: d0.run_id === '' ? null : d0.run_id, durum_rev: d0.durum_rev });
+  for (let i = 0; ((await op.durum()) as unknown as { durum: string }).durum !== 'kosuyor'; i++) {
+    assert.ok(i < 300, 'koşu başlamadı');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const istekler: Soketsiz['istekler'] = [];
+  let kayitNo = 0;
+  const sarili: typeof fetch = async (girdi, init) => {
+    const yol = new URL(String(girdi)).pathname.replace('/api/v1', '');
+    const yontem = init?.method ?? 'GET';
+    const baslik: Record<string, string> = {};
+    for (const [k, v] of Object.entries((init?.headers as Record<string, string> | undefined) ?? {})) baslik[k.toLowerCase()] = v;
+    const govde: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+    if (yontem === 'POST' && yol === '/istemciler') {
+      const kader = kayit(++kayitNo);
+      if (kader === 'ag') {
+        istekler.push({ yontem, yol, baslik, govde, http: 0, yanit: null });
+        throw new TypeError('fetch failed (benzetim)');
+      }
+      if (kader === 503) {
+        const y = { sonuc: 'ret', hata: { kod: 'mesgul', ileti: 'istemci oturumu sınırı dolu' } };
+        istekler.push({ yontem, yol, baslik, govde, http: 503, yanit: y });
+        return new Response(JSON.stringify(y), { status: 503 });
+      }
+    }
+    const yanit = await fetch(girdi, init);
+    const metin = await yanit.clone().text();
+    istekler.push({ yontem, yol, baslik, govde, http: yanit.status, yanit: metin === '' ? null : JSON.parse(metin) });
+    return yanit;
+  };
+  const baglanti = new A3Baglanti({ taban, jeton: JETON, fetchIslevi: sarili, WebSocketSinifi: AcilamayanWS as unknown as typeof WebSocket, ilkGecikmeMs: 50, azamiGecikmeMs: 200 });
+  const komutlar = new KomutYoneticisi(baglanti, { yoklamaMs: 50 });
+  const em = new EmniyetIstekleri(baglanti, komutlar);
+  const durumlar = new Set<string>();
+  baglanti.durumDinle((b) => durumlar.add(b.durum));
+  t.after(async () => {
+    em.kapat();
+    komutlar.kapat();
+    baglanti.kapat();
+    await sunucu.kapat();
+  });
+  return {
+    baglanti, komutlar, em, istekler, durumlar,
+    post: (yol) => istekler.filter((i) => i.yontem === 'POST' && i.yol === yol).length,
+    emniyet: () => op.istek('GET', '/emniyet'),
+  };
+}
+
+test('istemci kimliği soket bağlanmadan, sayfa açılışında HTTP ile alınır; ilk deneme düşerse arka planda yeniden denenir', async (t) => {
+  const o = await soketsiz(t, (n) => (n === 1 ? 'ag' : 'gec'));
+  assert.equal(o.baglanti.http.istemciVar(), false);
+  o.baglanti.baslat(); // sayfa açılışı
+  await kosul(() => o.baglanti.http.istemciVar(), 5000, 'istemci kimliği alındı (soket yok)');
+  assert.ok(!o.durumlar.has('bagli'), 'soket hiç bağlanmadı');
+  const kayitlar = o.istekler.filter((i) => i.yontem === 'POST' && i.yol === '/istemciler');
+  assert.equal(kayitlar.length, 2, 'ilk deneme düştü, ikincisi arka planda yapıldı');
+  semayaUy('istek_istemci', kayitlar[1]!.govde, 'istemci kaydı isteği');
+  semayaUy('yanit_istemci', kayitlar[1]!.yanit, 'istemci kaydı yanıtı');
+  // Basış: kimlik elde olduğu için tek POST hemen gider; yeni kayıt isteği açılmaz.
+  const r = await o.em.artir(ACIL_BAS);
+  assert.equal(o.post('/istemciler'), 2, 'basışta yeni kayıt isteği yok');
+  const ist = o.istekler.filter((i) => i.yontem === 'POST' && i.yol === '/emniyet/degistir');
+  assert.equal(ist.length, 1);
+  assert.equal(ist[0]!.http, 202);
+  assert.equal(ist[0]!.baslik['ida-istemci'], String((kayitlar[1]!.yanit as { istemci_id: number }).istemci_id));
+  semayaUy('istek_emniyet_degistir', ist[0]!.govde, 'soket hiç bağlanmamışken acil durdurma isteği');
+  assert.equal(r.asama, 'uygulandi', r.ileti);
+  assert.equal((await o.emniyet()).yetkili.acil_durdurma, 'basili');
+  assert.ok(!o.durumlar.has('bagli'));
+});
+
+test('kimlik yokken basışta kayıt yeniden denenir (503 mesgul, ağ hatası) ve ardından acil durdurma gider', async (t) => {
+  // Sayfa açılışındaki deneme (1) ve basıştaki ilk iki deneme (2, 3) düşer; 4. deneme kimliği getirir.
+  const o = await soketsiz(t, (n) => (n === 1 || n === 2 ? 503 : n === 3 ? 'ag' : 'gec'));
+  o.baglanti.baslat();
+  await kosul(() => o.post('/istemciler') === 1, 3000, 'açılıştaki kayıt denemesi');
+  assert.equal(o.baglanti.http.istemciVar(), false);
+  const r = await o.em.artir(ACIL_BAS); // arka plan yeniden denemesinden (500 ms) önce basılır
+  const kayitlar = o.istekler.filter((i) => i.yontem === 'POST' && i.yol === '/istemciler');
+  assert.deepEqual(kayitlar.map((i) => i.http), [503, 503, 0, 200], 'kayıt üç kez düştü, dördüncüde alındı');
+  const ist = o.istekler.filter((i) => i.yontem === 'POST' && i.yol === '/emniyet/degistir');
+  assert.equal(ist.length, 1, 'acil durdurma isteği bir kez gitti');
+  assert.equal(ist[0]!.http, 202);
+  assert.equal(ist[0]!.baslik['ida-istemci'], String((kayitlar[3]!.yanit as { istemci_id: number }).istemci_id));
+  semayaUy('istek_emniyet_degistir', ist[0]!.govde, 'yeniden denenen kaydın ardından acil durdurma isteği');
+  assert.ok(o.istekler.indexOf(ist[0]!) > o.istekler.indexOf(kayitlar[3]!), 'istek, kimlik alındıktan sonra gitti');
+  assert.equal(r.asama, 'uygulandi', r.ileti);
+  assert.equal((await o.emniyet()).yetkili.acil_durdurma, 'basili');
+  assert.ok(!o.durumlar.has('bagli'), 'soket hiç bağlanmadı');
+});
+
+test('kimlik hiç alınamazsa kısıtlayan istek GÖNDERİLEMEDİ diye kapanır; sunucuda hiçbir şey değişmez', async (t) => {
+  const o = await soketsiz(t, () => 503);
+  const r = await o.em.artir(ACIL_BAS); // `baslat` çağrılmadı: arka plan alımı yok, yalnız basışın denemeleri
+  assert.equal(o.post('/istemciler'), KISITLAYAN_DENEME);
+  assert.equal(o.post('/emniyet/degistir'), 0);
+  assert.equal(r.asama, 'reddedildi');
+  assert.equal(r.gonderildi_mi, false);
+  assert.equal(r.hata_kodu, GONDERILEMEDI);
+  const m = sonucMetni(r);
+  assert.equal(m.baslik, 'GÖNDERİLEMEDİ');
+  assert.match(m.ayrinti, /mesgul/);
+  assert.doesNotMatch(`${m.baslik} ${m.ayrinti}`, /UYGULANDI|KUYRUKTA|GÖNDERİLDİ/);
+  assert.equal((await o.emniyet()).yetkili.acil_durdurma, 'serbest');
+});
+
+test('soket hiç bağlanmamışken komut kataloğu HTTP ile gelir; yalnız tek adımlı daraltıcı komutlar seçilip gönderilebilir', async (t) => {
+  const o = await soketsiz(t);
+  o.baglanti.baslat();
+  const l = await o.em.yerKomutlari();
+  assert.ok('komutlar' in l, JSON.stringify(l));
+  if (!('komutlar' in l)) return;
+  assert.ok(!o.durumlar.has('bagli'), 'liste soket bağlanmadan alındı');
+  semayaUy('a1_komut_listesi', { surum: '1.0', komutlar: l.komutlar }, 'komut listesi');
+  const secilebilir = l.komutlar.filter((k) => EmniyetIstekleri.kopukkenGonderilebilir(k));
+  // A3-K104: seçilebilenler tam olarak katalogda `daraltici` ve onaysız olanlar.
+  assert.deepEqual(secilebilir.map((k) => k.ad).sort(), l.komutlar.filter((k) => k.sinif === 'daraltici' && !k.onay).map((k) => k.ad).sort());
+  assert.ok(secilebilir.some((k) => k.ad === 'disarm'), 'silahsızlandırma seçilebilir');
+  assert.ok(secilebilir.some((k) => k.ad === 'fc_disarm'));
+  for (const k of l.komutlar.filter((x) => x.sinif !== 'daraltici')) {
+    assert.equal(EmniyetIstekleri.kopukkenGonderilebilir(k), false, `${k.ad} (${k.sinif}) soket kopukken kapalı`);
+  }
+  assert.equal(EmniyetIstekleri.kopukkenGonderilebilir({ ad: 'x', sinif: 'daraltici', onay: true, parametreler: {}, sonuc: null, bilesik: false }), false, 'onay isteyen komut kapalı');
+  // Daraltıcı gider; nötr ve genişletici gitmez, jeton da istenmez.
+  const dr = await o.em.yerGonder('disarm', {});
+  assert.equal(dr.gonderildi_mi, true);
+  assert.equal(dr.asama, 'uygulandi', dr.ileti);
+  const gd = o.istekler.find((i) => i.yontem === 'POST' && i.yol === '/yer_istasyonu/komut')!;
+  assert.equal(gd.http, 202);
+  semayaUy('istek_yer_istasyonu_komut', gd.govde, 'soket hiç bağlanmamışken daraltıcı komut');
+  for (const yasak of ['onay', 'onay_jetonu', 'beklenen_emniyet_rev']) assert.equal((gd.govde as Record<string, unknown>)[yasak], undefined);
+  const n = await o.em.yerGonder('mission_ctl', { action: 'PAUSE' });
+  assert.equal(n.gonderildi_mi, false);
+  assert.equal(n.hata_kodu, 'sunucuya_ulasilamadi');
+  assert.ok('hata' in (await o.em.yerJetonIste('arm', {})), 'genişletici için jeton alınamaz');
+  assert.equal((await o.em.yerGonder('arm', {}, true)).gonderildi_mi, false);
+  assert.equal(o.post('/yer_istasyonu/komut'), 1);
+  assert.equal(o.post('/yer_istasyonu/onay_jetonu'), 0);
 });
 
 test('sahte sunucu: aynı sınırda sonradan gelen kısıtlama önce uygulanır, gevşetme reddedilir', async () => {
