@@ -8,7 +8,7 @@ dosyaları değişmedi (varlık kümesi aynı, `manifest_ozeti` satırlarına do
 (`viz/eklenti`, `viz/a2`) dokunulmadı. Kamera sensörü hattıyla ilgili hiçbir şey yazılmadı.
 
 Bütün kareler gerçek `ida_sim` ile alındı (`viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml`, SIL, 1x):
-önceki durum için 2, değişikliklerden sonra 11 yakalama koşusu (tam 8, sade 3) ve bir havuz koşusu
+önceki durum için 2, değişikliklerden sonra 12 yakalama koşusu (tam 8, sade 4) ve bir havuz koşusu
 (`scenarios/gorev-havuz-3b.toml`, sade); ayrıca sahte A2 kaynağıyla bir tam kademe koşusu. Sade açık deniz için senaryonun `kalite.gorunum = "sade"` yazılmış geçici
 bir kopyası kullanıldı (`tools/canli.sh --kademe sade`'nin yaptığı şey); kopya iş bitince silindi.
 
@@ -54,8 +54,8 @@ karşılığı yok, aracı etkilemez.
   açıkta kalıyordu; gövde gömüldükçe hale söner, köpük yalnız gövdenin yüzeyle kesiştiği yerden gelir.
 
 Maliyet: şerit en çok ≈ 180 köşe, halka tek dörtgen; temas köpüğü yalnız aracın 1,2 m çevresindeki su piksellerinde
-iki doku okur (açık LOD). Sade kademede ayrıca kapatılmadı. Yüzeye çıkış tam kademede görüldü (t ≈ 80 s); sadede
-çıkış anına kadar koşulmadı.
+iki doku okur (açık LOD). Sade kademede ayrıca kapatılmadı. Yüzeye çıkış iki kademede de görüldü (t ≈ 80 s;
+son kodla, `sade-cikis-halka-sonra.jpg`).
 
 ### 3. Su çizgisi geçişi
 
@@ -169,6 +169,7 @@ değildir. Bir önceki ekran görüntüsünden 1–1,5 s sonra alınan karelerde
 | sade, su çizgisi geçişi | — | `sade-gecis-sonra.jpg` |
 | sade, su altı | `sade-su-alti-once.jpg` | `sade-su-alti-sonra.jpg` |
 | sade, iz | — | `sade-iz-sonra.jpg` |
+| sade, yüzeye çıkış halkası | — | `sade-cikis-halka-sonra.jpg` |
 
 Yeniden üretim: `viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml -- --dalga-denetim
 --ekran-goruntusu=<dizin> --ekran-plani="14:varsayilan:0:0:0;17:iz:-60:30:2.2;21:yan1:90:3:1.2;23:yan3:90:3:1.2;25:gecis:60:0:1.4:0:0.04:0;26.5:temas:150:12:1.0;28:gecis3:60:0:1.4:0:0.0:0;30:uzak:-125:20:6.0;36:gunese3:118:21:1.5;43.4:halka:-60:35:2.5;62:sualti:45:-12:1.3"`.
@@ -193,7 +194,6 @@ Yeniden üretim: `viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml -- --dal
   ek tam ekran kopyası yok. Sade kademeye eklenen maliyet: su yüzeyinde iki doku örneği yalnız aracın 1,2 m
   çevresinde; su çizgisi bandındayken (kamera yüzeye 17 cm'den yakın) bir tam ekran saydam dörtgen (tek derinlik
   örneği) ve yüzeyin iki yüzünün birlikte çizilmesi. Bunların dahili ekran kartındaki süresi bilinmiyor.
-- Sade kademede yüzeye çıkış anı (sade koşular 73. saniyede bitti; tamda görüldü).
 - Tam kademe havuzla çalıştırılmadı. Sahte A2 kaynağıyla (8 bileşenli, ±10 cm dalga) tam kademede bir kez
   çalıştırıldı: günlükte hata yok, su çizgisi bandı dalga eğimini izliyor; sahte araç durduğu için köpük ve iz
   doğmadı (beklenen), dalış halkası karede seçilemedi.
@@ -204,16 +204,16 @@ Yeniden üretim: `viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml -- --dal
 
 ## 8. Mimara notlar
 
-- **Gönderim:** ilk commit (`c28c998`) 14:19'da gönderildi; "gönderme" talimatı ondan sonra geldi. Sonraki commit
-  (halka histerezisi, hale, bu raporun güncellemesi) yalnız yereldedir, **gönderilmedi**.
+- **Gönderim:** ilk commit (`c28c998`) 14:19'da gönderildi; "gönderme" talimatı ondan sonra geldi. Sonraki iki commit
+  (halka histerezisi ve hale; BENIOKU dalga paragrafı ve bu raporun güncellemeleri) yalnız yereldedir,
+  **gönderilmedi**.
 - Çıkıştan sonra aracın 0,11–0,23 m batık kalması (yukarıda) sim/kontrol tarafının konusudur; görselleştiricide
   yalnız gözlendi.
 
 - **A2 §6 sapması** (madde 1, sade düzlemin yüksekliği) karar bekliyor.
 - **Açılış kadrajı ve güneş** (madde 4): parıltının açılışta görünmesi isteniyorsa kadraj ya da senaryo kararı gerekir.
-- `viz/BENIOKU.md`'nin "Dalga" paragrafı (`scenarios/` altındaki senaryoların hiçbiri dalga tanımlamaz) ve
-  `gorev-acik-su-3b.toml` için "yüzey sim'de düzdür" cümlesi bugünkü senaryo değişikliğiyle eskidi; o paragrafa
-  dokunmadım (yalnız kendi eklediğim maddeleri yazdım).
+- `viz/BENIOKU.md`'nin "Dalga" paragrafı (senaryoların hiçbiri dalga tanımlamaz, yüzey sim'de düzdür) bugünkü
+  senaryo değişikliğiyle eskimişti; üçüncü commit'te güncellendi.
 - Ortak geçici dizinde (oturumun scratchpad'i) kare alma betiğim `t1`–`t4`, `t4b`, `s1`, `s2`, `s4`, `h1` adlı
   dizinleri silip yeniden kurdu; dizinde dünkü görselleştirici işinden benzer adlı (`h2`, `g1`…) kare dizinleri
   duruyordu, `h1` de büyük olasılıkla onlardandı ve silindi. Depoya etkisi yok; geçici karelerdi.

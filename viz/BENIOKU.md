@@ -62,10 +62,11 @@ ikili dosya yok): düz renkli yüzey su altında ölçek ve derinlik hissi vermi
 `acik_su_sonar/deniz_ornek` (açık deniz tabanı) düz kalır. Aracın ön ışıkları (A7 `KHR_lights_punctual`)
 `ARAC_ISIK_CARPANI` ile kısılır. Dalga: sim, senaryoda `ortam.dalga.spektrum` `yok` değilse fizik
 çekirdeğinin ürettiği bileşenleri A2 dalga kümesi olarak gönderir (`sim/sunucu/src/a2_baglanti.cpp`,
-`calistirma_basladi`); `scenarios/` altındaki senaryoların hiçbiri bugün dalga tanımlamaz, bu yüzden
-`gorev-acik-su-3b.toml` ile küme boştur ve yüzey sim'de düzdür. Küme doluysa yüzey geometrisi onu izler
-(tam kademe); boşsa yüzeydeki dalgacıklar yalnız gölgelendirici ayrıntı normalleridir (W5-K61). Dalgalı
-yüzey geometrisi bugün sahte kaynakla görülür (`viz/calistir.sh`).
+`calistirma_basladi`). `scenarios/gorev-acik-su-3b.toml` üç bileşenli JONSWAP dalgası tanımlar (hs 0,15 m,
+tepe periyodu 3 s; 2026-12-01); dalga tanımlamayan senaryolarda küme boştur ve yüzey sim'de düzdür. Küme doluysa
+yüzey geometrisi onu izler (tam kademe; sade kademe için aşağıdaki "Dalgalı yüzey" maddesi); boşsa yüzeydeki
+dalgacıklar yalnız gölgelendirici ayrıntı normalleridir (W5-K61). `--dalga-denetim` ile gerçek sim'de ölçülen:
+araç 13 cm kalkıp inerken su çizgisine göre batıklığı 0,040–0,046 m kalır (W5-viz-son raporu).
 
 **Deniz ve araç görünümü (W5-viz-deniz).** Yalnız çizimdir; fiziğe, sonara ve A7 değerlerine dokunmaz.
 
