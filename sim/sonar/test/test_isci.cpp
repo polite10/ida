@@ -886,6 +886,13 @@ int test_isci_havuz_siniri()
     Denetci d;
     const Yorunge y = dal_cik();
     constexpr std::uint64_t kN = 300;
+    // Yük tamponu havuzu KÜME GENELİNDE ortaktır (sonar başına ayrı havuz yok): `kur` n_sonar × kSonarBasinaTampon
+    // tampon ayırır; `sim/sonar/src/sonar_kumesi.cpp`teki kSonarBasinaTampon = 2 * kKuyrukSiniri + 2 = 34.
+    // O sabit anonim ad alanında olduğundan testten görünmez; buradaki ayna, SIL alt durumunda ÖLÇÜLEN havuz boyuyla
+    // çapraz denetlenir (üretimdeki değer değişirse test bunu söyler; sayı elle başka yere kopyalanmaz).
+    constexpr std::uint64_t kSonarBasinaTamponAyna = 34;
+    const std::uint64_t n_sonar = static_cast<std::uint64_t>(en_kotu_kume(true, true).sonarlar.size());
+    std::uint64_t havuz_boyu = 0;   // SIL alt durumunda ölçülür
     // Kurala uyan kullanıcı (`geri_al` + sınırlı `bosalt`): havuz hiç tükenmez, kuyruk taşmaz.
     KosuSecenek uy;
     uy.geri_al = true;
@@ -893,7 +900,7 @@ int test_isci_havuz_siniri()
     DOGRULA(d, ref.teslim.size() > 800, "uyan: çok kayıt (" + std::to_string(ref.teslim.size()) + ")");
     DOGRULA(d, ref.say.tampon_yetersiz == 0 && ref.say.kuyruk_tasma == 0,
             "uyan: havuz tükenmedi (" + std::to_string(ref.say.tampon_yetersiz) + "), kuyruk taşmadı");
-    // Hiç boşaltmayan kullanıcı: sonar başına kuyruk (16) dolar ve taşar; havuz (34) yine tükenmez.
+    // Hiç boşaltmayan kullanıcı: sonar başına kuyruk (16) dolar ve taşar; havuz (sonar başına 34) yine tükenmez.
     {
         SonarKumesi k;
         if (!k.kur(en_kotu_kume(true, true), havuz_sahnesi()).tamam) std::abort();
@@ -905,8 +912,8 @@ int test_isci_havuz_siniri()
         DOGRULA(d, s.tampon_yetersiz == 0, "boşaltmayan: kuyruk dolu iken de havuz tükenmedi (" + std::to_string(s.tampon_yetersiz) + ")");
         DOGRULA(d, k.bekleyen() <= 8u * 16u, "boşaltmayan: kuyruk sınırı korundu");
     }
-    // Kural dışı kullanıcı: sınırlı `bosalt` ama `geri_al` yok (tamponlar havuza dönmez, havuz 34 kayıttan
-    // sonra tükenir). SIL'de kayıt DÜŞMEZ: bütün kayıtlar uyan kullanıcıyla aynıdır; tampon ayrılır, sayılır.
+    // Kural dışı kullanıcı: sınırlı `bosalt` ama `geri_al` yok (tamponlar havuza dönmez, havuz n_sonar × 34
+    // kayıttan sonra tükenir). SIL'de kayıt DÜŞMEZ: bütün kayıtlar uyan kullanıcıyla aynıdır; tampon ayrılır, sayılır.
     {
         Cikti c;
         {
@@ -927,9 +934,27 @@ int test_isci_havuz_siniri()
                     static_cast<unsigned long long>(c.say.tampon_yetersiz));
         DOGRULA(d, ayni_cikti(ref, c), "kural dışı SIL: havuz tükense de hiçbir kayıt düşmedi, çıktı uyan kullanıcıyla aynı");
         DOGRULA(d, c.say.uretilen == ref.say.uretilen && c.say.ping == ref.say.ping, "kural dışı SIL: üretilen ve ping sayıları aynı");
+        // Havuz boyunun ölçümü: SIL'de her kayıt ya havuzdan bir tampon alır ya da `tampon_yetersiz` sayılır, hiçbir
+        // tampon geri verilmez; yani boy = teslim − aşım (zamana bağlı değildir, belirlenimci).
+        if (c.say.tampon_yetersiz <= c.teslim.size()) {
+            havuz_boyu = static_cast<std::uint64_t>(c.teslim.size()) - c.say.tampon_yetersiz;
+        }
+        DOGRULA(d, havuz_boyu == n_sonar * kSonarBasinaTamponAyna,
+                "kural dışı SIL: ölçülen havuz boyu = sonar sayısı × sonar başına tampon (ölçülen " + std::to_string(havuz_boyu) +
+                    ", beklenen " + std::to_string(n_sonar * kSonarBasinaTamponAyna) + "; üretimdeki kSonarBasinaTampon değişti mi?)");
     }
-    // Kural dışı kullanıcı, HIL 1x (gerçek zaman, hızlı işçi): dünya iş parçacığında ayırma olmasın diye kayıt
+    // Kural dışı kullanıcı, HIL 1x (gerçek zaman): dünya iş parçacığında ayırma olmasın diye havuz boşalınca kayıt
     // düşürülür ve sayılır; korunum: ping = teslim + geç + dolu + havuz + (≤ sonar sayısı bekleyen).
+    // Havuzun gerçekten tükenmesi işçinin gerçek zamana yetişmesine bağlıdır (yavaş makinede, ör. MSVC Debug CI,
+    // kayıtlar `sonar_gec` ve `isci_kuyruk_dolu` yollarından düşer ve havuz hiç tükenmez), bu yüzden denetimler ikiye ayrılır:
+    //  - Hız bağımsız (her koşulda): korunum yasası ve "teslim edilen kayıt sayısı havuz boyunu AŞMAZ". Havuz
+    //    kümede ortaktır; `geri_al` yokken havuzdan başka kaynaktan kayıt çıkıyorsa (dünya iş parçacığında ayırma)
+    //    teslim havuz boyunu aşar. Sonar başına sayım yanlış ölçüttür: havuz sonara değil kümeye aittir.
+    //  - Zorunlu (yalnız koşul doğduğunda): "tampon_yetersiz > 0". Koşul, sayaçlardan kesin türetilir: geç ve
+    //    dolu düşenler havuz denetimine hiç ulaşmaz; geri kalan pinglerden en çok n_sonar tanesi hâlâ bekleyebilir.
+    //    Havuz boyundan ve bekleyen payından fazlası havuz denetimine ulaştıysa, teslim boyu aşamayacağına göre
+    //    fazlası `tampon_yetersiz` olarak sayılmış OLMALIDIR. Koşul doğmadıysa (işçi yetişemedi) denetim atlanır
+    //    ve nedeni yazılır.
     {
         Cikti c;
         {
@@ -947,7 +972,6 @@ int test_isci_havuz_siniri()
             }
             c.say = k.sayaclar();
         }
-        DOGRULA(d, c.say.tampon_yetersiz > 0, "kural dışı HIL 1x: havuz tükendi, kayıt düşürüldü ve sayıldı (" + std::to_string(c.say.tampon_yetersiz) + ")");
         const std::uint64_t hesap = c.teslim.size() + c.say.sonar_gec + c.say.isci_kuyruk_dolu + c.say.tampon_yetersiz +
                                     c.say.kayip + c.say.kuyruk_tasma;
         std::printf("  kural dışı HIL 1x: ping %llu, teslim %zu, geç %llu, dolu %llu, havuz düşen %llu\n",
@@ -956,6 +980,25 @@ int test_isci_havuz_siniri()
         DOGRULA(d, c.say.ping >= hesap && c.say.ping - hesap <= 8u,
                 "kural dışı HIL 1x: ping = teslim + geç + dolu + havuz + kayıp + taşma + (≤ 8 bekleyen) (ping " +
                     std::to_string(c.say.ping) + ", hesap " + std::to_string(hesap) + ")");
+        // Hız bağımsız: havuz dışından ayırma yok.
+        const std::uint64_t teslim_say = static_cast<std::uint64_t>(c.teslim.size());
+        DOGRULA(d, teslim_say <= havuz_boyu,
+                "kural dışı HIL 1x: teslim edilen kayıt havuz boyunu aşmadı, dünya iş parçacığında ayırma yok (teslim " +
+                    std::to_string(teslim_say) + ", havuz " + std::to_string(havuz_boyu) + ")");
+        // Zorunlu yalnız koşul doğduğunda: işçi havuzu tüketecek kadar kayıt yetiştirdi mi?
+        const std::uint64_t erken_dusen = c.say.sonar_gec + c.say.isci_kuyruk_dolu;
+        const std::uint64_t ulasan = c.say.ping > erken_dusen ? c.say.ping - erken_dusen : 0;
+        if (ulasan > havuz_boyu + n_sonar) {
+            DOGRULA(d, c.say.tampon_yetersiz > 0,
+                    "kural dışı HIL 1x: havuz tükendi, kayıt düşürüldü ve sayıldı (havuz denetimine ulaşan ping " +
+                        std::to_string(ulasan) + " > havuz " + std::to_string(havuz_boyu) + " + bekleyen payı " +
+                        std::to_string(n_sonar) + "; tampon_yetersiz " + std::to_string(c.say.tampon_yetersiz) + ")");
+        } else {
+            std::printf("  kural dışı HIL 1x: işçi gerçek zamana yetişemedi, havuz tükenmedi (havuz denetimine ulaşan ping %llu <= havuz %llu + pay %llu); "
+                        "'tampon_yetersiz > 0' denetimi atlandı\n",
+                        static_cast<unsigned long long>(ulasan), static_cast<unsigned long long>(havuz_boyu),
+                        static_cast<unsigned long long>(n_sonar));
+        }
     }
     return d.hata;
 }
