@@ -140,3 +140,23 @@ Notlar: (1) T1–T2 ve T4'te "500 ms" ölçümü ACK'tan ilk nötr satıra 522�
 - Kartta bu uçtan (`c28c998d`) derlenen ekranlı imaj kaldı (tanı derlemesi bırakılmadı); son koşunun oturumu kapalı, kart IDLE'da `IDA_BOARD_HELLO` duyuruyor.
 - Başlattığım bütün `ida_sim`, Python ve programlayıcı süreçleri kapandı; ST-LINK sanal seri portu serbest. (Bu çalışma sırasında başka bir oturumun scratchpad altındaki `ida_sim` SIL süreci çalışıyordu; onunla ilgilenilmedi.)
 - Ham çıktılar ve geçici betikler (derleme, ölçüm, HIL sürücüsü, PNG çevirici, CSV özetleyici) scratchpad'de kaldı, depoya girmedi.
+
+## 2026-12-01 akşam: protokol 1.1 yazılımı ve Ping1D işçisi
+
+Kaynak: mimarın 2026-12-01 20:42–20:50 kart işlemleri ve `docs/gorevler/inceleme/W5-sonar-isci-2-rapor.md` §6. Elle yapılan ölçüm ve gözlemdir; kabul testi değildir (K35). Her sayı tek koşudur; dağılım ya da güven aralığı yoktur. Bu bölüm yukarıdaki "Doğrulanmayanlar" listesindeki "Sonar açıkken geçerli bir koşu elde edilmedi" maddesini günceller; eski metin silinmedi.
+
+**Ping1D işçisi, kartta HIL 1x, sonar açık (Ping1D + Ping360), eski 1.0 kart yazılımıyla:**
+
+| Koşu | Çalıştırma geçerliliği | `sim_gecikmesi` | Kaçırılan parti | Geç yanıt | Dünya sonar adımı en uzun |
+|---|---|---|---|---|---|
+| Önce (taban `e8eccf7`), 600 s | geçersiz `0x424` | 5535 | belirtilmedi | belirtilmedi | 4748,7 µs |
+| Yeni, 600 s, 1. koşu | `0x0` | 0 | 0 | 0 | 69,2 µs |
+| Yeni, 600 s, 2. koşu | `0x0` | 0 | 0 | 0 | 31,1 µs |
+
+Ek: yeni yazılımla 60 s × 3 koşu ve yalnız Ping1D açıkken 60 s × 2 koşu; hepsi `0x0`. Örneklem küçüktür (yeni 7 geçerli koşu, önce 4 geçersiz koşu). SIL çıktısı beş senaryoda önce/sonra bayt bayt aynıdır; TSan 0 rapor; `ctest -R sonar` 68/68 (rapora göre). Bilinen yan etki: SIL duvar süresi uzadı (görev 8,8 → 10,2 s, havuz 0,48 → 0,66 s; tek ölçüm), çünkü tek işçi iki sonar türünü sırayla yürütüyor; HIL 1x'te Ping1D satırı da artık "geç" düşebilir (kartlı koşuda 0).
+
+**Kart protokol 1.1 ile yüklendi (mimar, K35):** `fw-release -DIDA_DISPLAY=ON`, `firmware/araclar/yukle.sh fw-release` "Download verified successfully"; FLASH 135 144 B, RAM 366 384 B. `sahte_sim.py oturum --sure 10`: GEÇTİ; `BOARD_HELLO` `proto_major 1`, `proto_minor 1`, `port_minor 1`, `dialect_hash 0x54F6FB66DEE796ED`, `fw_git 0xDF38909C`; kart hata sayaçlarının tümü 0.
+
+**Yeni yazılım + birleşik simülatörle kısa HIL (tek koşu):** `fd9a356` (Mac host-release derlemesi 0 hata); `scenarios/gorev-acik-su-hil.toml`, sonar açık, sim zamanı 60,39 s'de durduruldu: `gecerli = true`, geçerlilik nedeni yok, `parti_gonderilen` 12 077, `parti_kacirildi` 0, `sim_gecikmesi` 0, `oturum_kopma` 0. Yalnız `baslat` ve `durdur` gönderildi; atış, silahlandırma, kilitlenme komutu gönderilmedi.
+
+**Doğrulanmayanlar:** Windows/MSVC'de Ping1D işçisi derlemesi (CI sonucu bu kayıt yazılırken görülmedi); panel, 3B ve kayıt açıkken kartlı koşu; HIL bariyer kipi kartta; kartın kendi ölçüm bloğu (ekran dilimi bütçesi) yeni yazılımla yeniden okunmadı; fiziksel panel gözle görülmedi. Kalanlar: AB-303; AB-235 (kartta sonar işleme ve M5 kabul ölçümü) hâlâ açık.

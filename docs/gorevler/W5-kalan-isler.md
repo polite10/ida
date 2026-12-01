@@ -72,6 +72,8 @@ Kaynak: mimarın bildirdiği; testler duruyor (K35). Önceki güncellemeler sili
 **Biten (öncekinde kalan diye geçenler):**
 
 - Sonarın dünya iş parçacığından işçi iş parçacığına taşınması: bitti (`5665a8b`, birleştirme `e8eccf7`; Ping360 hesabı işçide). Ping1D kısmı SÜRÜYOR (W5-K89; dal `is/w5-sonar-isci-2`, ana dalda değil); sonucu ayrı kayıtla eklenecek.
+- Ping1D hesabının işçiye taşınması ve sonarlı HIL geçerliliği: bitti (`ca3241f`, birleştirme `fd9a356`; W5-K89 sonuç notu; kartta sonar açık 600 s × 2 HIL koşusu geçerli `0x0`, tek koşu ölçümleri, `docs/olcumler/W5-kart-son-olcum.md` son bölüm); yukarıdaki "Ping1D kısmı SÜRÜYOR" ifadesi eskidir; kalanlar AB-303.
+- Kart protokol 1.1 yazılımının yüklenmesi: bitti (`fw_git 0xDF38909C`, `dialect_hash 0x54F6FB66DEE796ED`; `sahte_sim.py oturum --sure 10` GEÇTİ; birleşik simülatörle 60,39 s sonarlı HIL kısa koşu geçerli; tek koşu).
 - `tekrar_fizik`: bitti, eksikleriyle (`10ffcd2`, birleştirme `2dde605`); eksikler AB-293 (sanal acil durdurmayı reddediyor; `girdi` ve `yeniden_kurma` düzeyleri yazılmadı). W5-K86'daki "yarım, ana dalda yok" ifadesi eskidir.
 - Parametre zinciri sızıntısı (AB-277): bitti (`2156652`, birleştirme `8032431`; W5-K88; sözleşme metni A4 1.1 / A1 1.1).
 - Acil durdurma üçüncü tur düzeltmeleri: bitti (sim `9a30e57`, web `4eed620`; W5-K90); kalan sınırlar AB-297 ve AB-298.
