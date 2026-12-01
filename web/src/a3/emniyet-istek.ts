@@ -17,6 +17,7 @@
 //    genişletmez; atış isteği komutları listeden çıkarılır (yalnız daraltma).
 
 import type { A3Baglanti } from './baglanti';
+import { kayittanMi } from './cerceve';
 import { hataIletisi } from './hata';
 import { A3Hatasi } from './http';
 import type { KomutKaydi, KomutYoneticisi } from './komut';
@@ -161,11 +162,22 @@ export class EmniyetIstekleri {
       baglanti.abone(
         'emniyet/girdiler',
         (c) => {
+          // Kayıttan izleme (A3-K112): kayıttaki revizyon canlı revizyon değildir, karşılaştırılmaz;
+          // izleme başladıysa bekleyen gevşetme onayı düşer (yalnız daraltma).
+          if (kayittanMi(c)) {
+            this.jetonuDusur('Kayıttan izleme başladı; onay jetonu düştü.');
+            return;
+          }
           const j = this.jeton_;
           if (j !== null && Number(c.yuk.emniyet_rev) > j.emniyet_rev) this.jetonuDusur('Emniyet revizyonu değişti; onay jetonu düştü.');
         },
         10,
       ),
+    );
+    this.kaldir.push(
+      baglanti.abone('calistirma/durum', () => {
+        if (baglanti.izlemede()) this.jetonuDusur('Kayıttan izleme başladı; onay jetonu düştü.');
+      }),
     );
   }
 
@@ -324,7 +336,13 @@ export class EmniyetIstekleri {
     if (typeof y.onay_jetonu !== 'string' || !/^[0-9a-f]{32}$/.test(y.onay_jetonu) || typeof y.gecerlilik_ms !== 'number' || typeof y.emniyet_rev !== 'number') {
       return { hata: { kod: 'yanit_cozulemedi', ileti: hataIletisi('yanit_cozulemedi') } };
     }
-    const rev = this.baglanti.son('emniyet/girdiler')?.yuk.emniyet_rev;
+    // Revizyon yalnız CANLI çerçeveden okunur; izleme sürüyorsa ya da eldeki çerçeve kayıttansa
+    // jeton tutulmaz (canlı durum doğrulanamıyor; yalnız daraltma).
+    const sonGirdi = this.baglanti.son('emniyet/girdiler');
+    const rev = this.baglanti.sonCanli('emniyet/girdiler')?.yuk.emniyet_rev;
+    if (this.baglanti.izlemede() || (sonGirdi !== undefined && kayittanMi(sonGirdi))) {
+      return { hata: { kod: 'izleme_etkin', ileti: 'Kayıttan izleme sürüyor; onay jetonu tutulmadı. İzleme bitince iki adımı baştan yapın.' } };
+    }
     if (nesil !== this.jetonNesli || this.baglanti.bilgi.durum !== 'bagli' ||
         (rev !== undefined && rev !== null && Number(rev) > y.emniyet_rev) ||
         this.simdi() - alindi >= y.gecerlilik_ms - JETON_PAYI_MS) {

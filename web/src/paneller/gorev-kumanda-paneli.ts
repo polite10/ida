@@ -11,7 +11,16 @@ import type { Panel } from '../ortak/kabuk';
 import { elleKumandaBolumu } from './elle-kumanda';
 import { gorevYukleBolumu } from './gorev-yukle';
 
-export function gorevKumandaPaneli(p: Pick<Panel, 'baglanti' | 'komutlar' | 'emniyet'>): HTMLElement {
+export interface GorevKumandaPaneli {
+  kok: HTMLElement;
+  /**
+   * Panel belgeden çıkarılacaksa: açık akışı bırakır (sıfır eksen işi başlar), belge ve pencere
+   * dinleyicilerini, zamanlayıcıları ve abonelikleri kaldırır.
+   */
+  kapat(): void;
+}
+
+export function gorevKumandaPaneli(p: Pick<Panel, 'baglanti' | 'komutlar' | 'emniyet'>): GorevKumandaPaneli {
   const katalog = new YerKatalogu(p.baglanti, () => p.emniyet.yerKomutlari());
   const iz = new YerYanitIzleyici(p.baglanti);
   const elle = new ElleKumandaIstegi(
@@ -23,20 +32,43 @@ export function gorevKumandaPaneli(p: Pick<Panel, 'baglanti' | 'komutlar' | 'emn
 
   const bolum = (baslik: string, ic: HTMLElement): HTMLDetailsElement => el('details', { class: 'gk-bolum' }, el('summary', null, baslik), ic);
 
-  const elleBolum = bolum('Elle kumanda', elleKumandaBolumu(elle, katalog));
+  const elleGorunum = elleKumandaBolumu(elle, katalog);
+  const gorevGorunum = gorevYukleBolumu({ baglanti: p.baglanti, komutlar: p.komutlar, emniyet: p.emniyet, katalog, iz });
+  const elleBolum = bolum('Elle kumanda', elleGorunum.kok);
   const panel = el(
     'details',
     { class: 'gk-panel yuzen' },
     el('summary', { class: 'gk-ust' }, 'Görev yükle · Elle kumanda'),
-    bolum('Görev yükle', gorevYukleBolumu({ baglanti: p.baglanti, komutlar: p.komutlar, emniyet: p.emniyet, katalog, iz })),
+    bolum('Görev yükle', gorevGorunum.kok),
     elleBolum,
   );
-  // Panel ya da "Elle kumanda" bölümü kapatılırsa açık akış durdurulur ve bir kez sıfır eksen gider.
+  // Panel ya da "Elle kumanda" bölümü kapatılırsa açık akış durdurulur ve hemen sıfır eksen gider.
   elleBolum.addEventListener('toggle', () => {
-    if (!elleBolum.open) void elle.birak();
+    if (!elleBolum.open) elle.birak();
   });
   panel.addEventListener('toggle', () => {
-    if (!panel.open) void elle.birak();
+    if (!panel.open) elle.birak();
   });
-  return panel;
+  let kapali = false;
+  return {
+    kok: panel,
+    kapat(): void {
+      if (kapali) return;
+      kapali = true;
+      // Sıra: önce görünüm (açık akışı bırakır ve dinleyicileri kaldırır), sonra istek sınıfları.
+      // `elle` bilerek hemen kapatılmaz: bırakmanın başlattığı sıfır eksen işi (yeniden deneme,
+      // sonuç izleme) sürsün diye abonelikleri iş bitene kadar kalır; iş sürmüyorsa hemen kapanır.
+      elleGorunum.kapat();
+      gorevGorunum.kapat();
+      const elleKapat = (): void => {
+        if (elle.durum().sifirlaniyor) return;
+        clearInterval(bekci);
+        elle.kapat();
+        iz.kapat();
+        katalog.kapat();
+      };
+      const bekci = setInterval(elleKapat, 250);
+      elleKapat();
+    },
+  };
 }

@@ -170,6 +170,11 @@ panelBaslat('sonar', ({ baglanti: b, icerik }) => {
     oFrekans.ayarla(tamsayi(y.frekans_khz), `darbe ${tamsayi(y.darbe_suresi_us)} µs`);
     oFrekans.kok.title = `cihaz kazanç kodu ${y.kazanc}`;
     oMenzil.kok.title = `sonar kademesi: ${y.kademe === 2 ? 'tam' : y.kademe === 1 ? 'sade' : 'geçersiz'}`;
+  }, undefined, () => {
+    // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki tarama canlı gibi kalmasın.
+    kutupTemizle();
+    sonAci = null;
+    yaz(p360Cip, '—');
   });
 
   // ---- Ping1D şeridi ----
@@ -219,6 +224,13 @@ panelBaslat('sonar', ({ baglanti: b, icerik }) => {
       oGuven.ayarla(sayi(y.guven * 100, 0));
     },
     25,
+    () => {
+      // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki şerit canlı gibi kalmasın.
+      seritTemizle();
+      yaz(p1dCip, '—');
+      oMesafe.ayarla('—', 'dibe');
+      oGuven.ayarla('—');
+    },
   );
 
   let sonRun = '';

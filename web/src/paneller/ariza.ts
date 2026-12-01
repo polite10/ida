@@ -740,6 +740,13 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     etkinSatirlar = yuk.arizalar.map(akisSatiri);
     etkinAlindi = true;
     tabloyuCiz();
+  }, undefined, () => {
+    // İzleme bitti, kayıttan kalan arıza listesi atıldı: canlı listeyi sunucudan yeniden al.
+    ++etkinNesli;
+    etkinSatirlar = [];
+    etkinAlindi = false;
+    tabloyuCiz();
+    if (bagli) void etkinleriYukle();
   });
 
   baglanti.olaylar((o) => {

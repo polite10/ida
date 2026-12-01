@@ -197,8 +197,14 @@ export class KayitKomutTakibi {
   }
 
   kapat(): void {
+    if (this.kapali) return;
     this.kapali = true;
     for (const k of this.kaldir) k();
+    // Bekleyen komutlar sonuçlandırılır: sözler askıda kalmaz. Sonuç "bilinmiyor"dur (komut
+    // uygulanmış olabilir); `bitir` zamanlayıcıları temizler ve bekleyeni çözer.
+    for (const k of [...this.kayitlar_]) {
+      if (this.bekleyenler.has(k.yerel)) this.bitir(k, 'bilinmiyor', 'kapatildi', 'İzleyici kapatıldı; komutun sonucu bilinmiyor.', null);
+    }
     for (const b of this.bekleyenler.values()) for (const z of b.zamanlayicilar) clearTimeout(z);
     this.bekleyenler.clear();
   }
@@ -496,10 +502,13 @@ export class KayitIstekleri {
     return this.baglanti.http.istek<YanitKayitUstVerisi>('GET', `/kayitlar/${runId}`);
   }
 
-  /** `GET /kayitlar/{run_id}/dosya`: MCAP baytları (tamamı bellekte). */
-  async dosya(runId: string): Promise<Blob> {
+  /**
+   * `GET /kayitlar/{run_id}/dosya`: MCAP baytları (tamamı bellekte). `enCokBayt` aktarılan dosyaya
+   * uygulanır (`Content-Length` ve fiilî bayt sayısı); aşılırsa aktarım kesilir (`indirme_siniri`).
+   */
+  async dosya(runId: string, enCokBayt?: number): Promise<Blob> {
     runIdDenetle(runId);
-    return this.baglanti.http.ikiliAl(`/kayitlar/${runId}/dosya`);
+    return this.baglanti.http.ikiliAl(`/kayitlar/${runId}/dosya`, enCokBayt);
   }
 
   /**

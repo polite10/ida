@@ -35,6 +35,7 @@ const ILETILER: Readonly<Record<string, string>> = {
   sunucu_hatasi: 'Sunucuda beklenmeyen iç hata.',
   on_denetim_kaldi: 'Ön denetim geçmedi; çalıştırma başlamadı. Maddeler ön denetim raporunda.',
   dosya_var: 'Aynı adlı senaryo dosyası zaten var.',
+  indirme_siniri: 'Dosya, tarayıcı belleği için konan indirme sınırından büyük; aktarım kesildi. Dosyayı sunucunun kayıt dizininden alın.',
   ag_hatasi: 'Sunucuya ulaşılamadı; komutun uygulanıp uygulanmadığı bilinmiyor.',
   yanit_cozulemedi: 'Sunucunun yanıtı anlaşılamadı.',
   zaman_asimi: 'Sunucudan süre sınırı içinde sonuç gelmedi; komutun sonucu bilinmiyor.',

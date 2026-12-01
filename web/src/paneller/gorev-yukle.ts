@@ -8,6 +8,10 @@
 //    ETTİ" ancak `yer_istasyonu_yaniti` olayında ACCEPTED ve `adim` = null iken yazılır. Bir adım
 //    reddedilirse `adim` ve ilgili A1 iletisi gösterilir.
 //  - Hiçbir şey kendiliğinden yinelenmez; önceki yükleme sonuçlanmadan yenisi gönderilmez.
+//  - Senaryodan okunan önizleme, okunduğu andaki yüklü senaryoya ve çalıştırmaya bağlıdır: bağlantı
+//    koparsa önizleme geçersiz olur; çalıştırma kimliği değişirse yüklü senaryo sunucudan yeniden
+//    okunur ve davranış özeti (A3-K80) ile öğeler aynı değilse önizleme geçersiz kılınır. Böylece bir
+//    senaryonun görevi başka bir senaryonun koşusuna yüklenemez (inceleme bulgusu 6).
 //  - Bu bölüm atış, silahlandırma ya da acil durdurma ile ilgili hiçbir arayüz öğesi içermez.
 
 import type { A3Baglanti } from '../a3/baglanti';
@@ -50,14 +54,21 @@ const ORNEK =
 const KAYNAK_SENARYO = 'senaryo';
 const KAYNAK_YAPISTIR = 'yapistir';
 
+export interface GorevYukleBolumu {
+  kok: HTMLElement;
+  /** Abonelikleri ve zamanlayıcıyı kaldırır (bölüm belgeden çıkarılacaksa). */
+  kapat(): void;
+}
+
 export function gorevYukleBolumu(p: {
   baglanti: A3Baglanti;
   komutlar: KomutYoneticisi;
   emniyet: EmniyetIstekleri;
   katalog: YerKatalogu;
   iz: YerYanitIzleyici;
-}): HTMLElement {
+}): GorevYukleBolumu {
   const { baglanti: b, komutlar, emniyet, katalog, iz } = p;
+  const kaldir: (() => void)[] = [];
 
   const kaynakSecici = el(
     'select',
@@ -105,6 +116,14 @@ export function gorevYukleBolumu(p: {
   let zamanKipi: KipAdi | null = null;
   let hazir: GorevOgesi[] | null = null;
   let hazirKaynak = '';
+  /**
+   * Senaryodan okunan önizlemenin bağlamı: yüklü senaryonun davranış özeti (`Ida-Davranis-Ozeti`),
+   * öğelerin okunduğu andaki yazımı ve o andaki çalıştırma kimliği. Yapıştırılan listede null.
+   */
+  let hazirSenaryo: { ozet: string | null; ogeler: string; run: string | null; dogrulaniyor: boolean } | null = null;
+  let runId: string | null = null;
+  let runBilindi = false;
+  let dogrulamaNesli = 0;
   let okuNesli = 0;
   let bekleyenYukleme: { adet: number; kaynak: string } | null = null;
   const yuklemeler: Yukleme[] = [];
@@ -133,9 +152,52 @@ export function gorevYukleBolumu(p: {
     if (zamanKipi !== null && TEKRAR_KIPLERI.has(zamanKipi)) return `tekrar oynatma kipi (${zamanKipi}); canlı yer istasyonu komutları kapalıdır`;
     if (!CANLI_DURUMLAR.has(calisma)) return `canlı çalıştırma yok (durum: ${calisma})`;
     if (hazir === null) return 'önce görevi okuyup denetleyin';
+    if (hazirSenaryo !== null) {
+      if (hazirSenaryo.dogrulaniyor) return 'çalıştırma değişti; senaryo önizlemesi sunucudan yeniden doğrulanıyor';
+      if (!runBilindi || hazirSenaryo.run !== runId) return 'senaryo önizlemesi başka bir çalıştırmada okundu; görevi yeniden okuyup denetleyin';
+    }
     if (sureniyor()) return 'önceki yüklemenin sonucu bekleniyor';
     return '';
   };
+
+  /** Önizlemeyi geçersiz kılar; bekleyen okuma ve doğrulama yanıtları da kullanılamaz olur. */
+  const gecersizKil = (ileti: string): void => {
+    okuNesli++;
+    dogrulamaNesli++;
+    oku.disabled = false;
+    const vardi = hazir !== null;
+    hazir = null;
+    hazirSenaryo = null;
+    if (vardi) {
+      onizlemeYaz(null, [], '');
+      yaz(yerel, ileti);
+    }
+  };
+
+  /**
+   * Çalıştırma kimliği değişti: senaryodan okunan önizleme, yüklü senaryo hâlâ aynıysa (davranış özeti
+   * ve öğeler) yeni çalıştırmaya bağlanır; değilse ya da doğrulanamıyorsa geçersiz kılınır.
+   */
+  async function yenidenDogrula(yeniRun: string | null): Promise<void> {
+    const hs = hazirSenaryo;
+    if (hs === null) return;
+    const nesil = ++dogrulamaNesli;
+    hs.dogrulaniyor = true;
+    ciz();
+    let ayni = false;
+    try {
+      const r = await b.http.cozumlenmisSenaryoOzetli();
+      const o = gorevOgeleriniCikar(r.senaryo);
+      ayni = hs.ozet !== null && r.ozet !== null && r.ozet === hs.ozet && !('hata' in o) && JSON.stringify(o.ogeler) === hs.ogeler;
+    } catch {
+      ayni = false;
+    }
+    if (nesil !== dogrulamaNesli || hazirSenaryo !== hs) return;
+    hs.dogrulaniyor = false;
+    if (ayni && runBilindi && runId === yeniRun) hs.run = yeniRun;
+    else gecersizKil('Çalıştırma değişti ve yüklü senaryo önizlemeyle aynı değil (ya da doğrulanamadı); görevi yeniden okuyup denetleyin.');
+    ciz();
+  }
 
   const ciz = (): void => {
     const neden = yukleNedeni();
@@ -189,7 +251,10 @@ export function gorevYukleBolumu(p: {
 
   async function okuDenetle(): Promise<void> {
     const nesil = ++okuNesli;
+    dogrulamaNesli++;
     hazir = null;
+    hazirSenaryo = null;
+    let senaryoBaglami: { ozet: string | null; ogeler: string; run: string | null } | null = null;
     yerel.textContent = '';
     onizlemeYaz(null, [], '');
     const sema = gorevSemasi(tanim());
@@ -199,10 +264,16 @@ export function gorevYukleBolumu(p: {
       return;
     }
     let ham: { ogeler: unknown[]; kaynak: string } | { hata: string };
-    if (kaynakSecici.value === KAYNAK_SENARYO) {
+    if (kaynakSecici.value === KAYNAK_SENARYO && !runBilindi) {
+      // Önizleme okunduğu çalıştırmaya bağlanır: çalıştırma kimliği bilinmeden okunmaz.
+      ham = { hata: 'Yüklü senaryo okunmadı: sunucudan çalıştırma durumu henüz gelmedi.' };
+    } else if (kaynakSecici.value === KAYNAK_SENARYO) {
       oku.disabled = true;
+      const okunanRun = runId;
       try {
-        ham = gorevOgeleriniCikar(await b.http.cozumlenmisSenaryo());
+        const r = await b.http.cozumlenmisSenaryoOzetli();
+        ham = gorevOgeleriniCikar(r.senaryo);
+        if (!('hata' in ham)) senaryoBaglami = { ozet: r.ozet, ogeler: JSON.stringify(ham.ogeler), run: okunanRun };
       } catch (h) {
         const kod = h instanceof A3Hatasi ? h.kod : 'ag_hatasi';
         ham = { hata: `Yüklü senaryo okunamadı: ${hataIletisi(kod, h instanceof Error ? h.message : null)}` };
@@ -234,7 +305,10 @@ export function gorevYukleBolumu(p: {
     }
     hazir = d.ogeler;
     hazirKaynak = ham.kaynak;
+    hazirSenaryo = senaryoBaglami === null ? null : { ...senaryoBaglami, dogrulaniyor: false };
     onizlemeYaz(d.ogeler, [], ham.kaynak);
+    // Okuma sürerken çalıştırma değiştiyse önizleme yeni çalıştırmaya ancak doğrulanarak bağlanır.
+    if (hazirSenaryo !== null && hazirSenaryo.run !== runId) void yenidenDogrula(runId);
     ciz();
   }
 
@@ -250,6 +324,7 @@ export function gorevYukleBolumu(p: {
     const d = gorevOgeleriniDenetle(hazir, sema);
     if ('hatalar' in d) {
       hazir = null;
+      hazirSenaryo = null;
       onizlemeYaz(null, d.hatalar, hazirKaynak);
       ciz();
       return;
@@ -268,9 +343,11 @@ export function gorevYukleBolumu(p: {
 
   kaynakSecici.addEventListener('change', () => {
     okuNesli++;
+    dogrulamaNesli++;
     oku.disabled = false;
     metin.hidden = kaynakSecici.value !== KAYNAK_YAPISTIR;
     hazir = null;
+    hazirSenaryo = null;
     onizlemeYaz(null, [], '');
     yerel.textContent = '';
     ciz();
@@ -279,13 +356,14 @@ export function gorevYukleBolumu(p: {
     // Metin değişti: önceki denetim geçersiz; yeniden denetlenmeden gönderilmez.
     okuNesli++;
     hazir = null;
+    hazirSenaryo = null;
     onizlemeYaz(null, [], '');
     ciz();
   });
   oku.addEventListener('click', () => void okuDenetle());
   yukle.addEventListener('click', gonder);
 
-  komutlar.dinle((_, kayit) => {
+  kaldir.push(komutlar.dinle((_, kayit) => {
     if (bekleyenYukleme !== null && kayit !== null && kayit.komut === 'yer_istasyonu_komut' && kayit.asama === 'gonderiliyor') {
       const bekleyen = bekleyenYukleme;
       bekleyenYukleme = null;
@@ -293,36 +371,53 @@ export function gorevYukleBolumu(p: {
       if (yuklemeler.length > 8) yuklemeler.pop();
     }
     ciz();
-  });
-  iz.dinle(ciz);
-  katalog.dinle(ciz);
-  b.abone('calistirma/durum', (c) => {
+  }));
+  kaldir.push(iz.dinle(ciz));
+  kaldir.push(katalog.dinle(ciz));
+  kaldir.push(b.abone('calistirma/durum', (c) => {
     calisma = c.gecersiz.includes('durum') ? null : ((DURUM_ADLARI[c.yuk.durum] ?? null) as CalistirmaDurumAdi | null);
     zamanKipi = c.gecersiz.includes('kip') ? null : ((KIP_ADLARI[c.yuk.kip] ?? null) as KipAdi | null);
+    const yeniRun = c.yuk.run_id === '' ? null : c.yuk.run_id;
+    const degisti = !runBilindi || yeniRun !== runId;
+    runBilindi = true;
+    runId = yeniRun;
+    // Senaryodan okunan önizleme okunduğu çalıştırmaya bağlıdır: çalıştırma değişince yeniden doğrulanır.
+    if (degisti && hazirSenaryo !== null && hazirSenaryo.run !== yeniRun) void yenidenDogrula(yeniRun);
     ciz();
-  });
-  b.durumDinle((bd) => {
+  }));
+  kaldir.push(b.durumDinle((bd) => {
     if (bd.durum !== 'bagli') {
-      okuNesli++;
-      oku.disabled = false;
       calisma = null;
       zamanKipi = null;
+      runBilindi = false;
+      runId = null;
+      // Kopukluk sırasında başka bir istemci senaryoyu ve koşuyu değiştirmiş olabilir; `senaryo_yuklendi`
+      // olayı da geri alınamayabilir: senaryodan okunan önizleme tutulmaz.
+      if (hazirSenaryo !== null) gecersizKil('Bağlantı koptu; senaryo görevi yeniden okunup denetlenmeli.');
+      else {
+        okuNesli++;
+        oku.disabled = false;
+      }
     }
     ciz();
-  });
-  b.olaylar((o) => {
+  }));
+  kaldir.push(b.olaylar((o) => {
     if (o.gecmisten || o.kaynak_kayit) return;
     if (o.tur === 'senaryo_yuklendi' && kaynakSecici.value === KAYNAK_SENARYO) {
-      okuNesli++;
-      oku.disabled = false;
-      if (hazir !== null) {
-        hazir = null;
-        onizlemeYaz(null, [], '');
-        yaz(yerel, 'Yeni senaryo yüklendi; görevi yeniden okuyup denetleyin.');
-      }
+      gecersizKil('Yeni senaryo yüklendi; görevi yeniden okuyup denetleyin.');
       ciz();
     }
-  });
+  }));
   ciz();
-  return kok;
+  return {
+    kok,
+    kapat(): void {
+      okuNesli++;
+      dogrulamaNesli++;
+      if (tik !== null) clearInterval(tik);
+      tik = null;
+      for (const k of kaldir) k();
+      kaldir.length = 0;
+    },
+  };
 }

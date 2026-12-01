@@ -1,7 +1,7 @@
 // A3 bağlantısı: sürüm el sıkışması, WebSocket, kanal aboneliği, yeniden
 // bağlanma ve olay boşluğunun HTTP'den doldurulması (A3 §4.1–4.5).
 
-import { Cozucu, type Cerceve } from './cerceve';
+import { Cozucu, kayittanMi, type Cerceve } from './cerceve';
 import { A3Hatasi, A3Http } from './http';
 import type {
   Hz,
@@ -12,7 +12,7 @@ import type {
   WsSunucuIletisi,
   YanitSurum,
 } from './iletiler';
-import { A3_SURUMU, KANALLAR, KATALOG_OZETI, WS_ALT_PROTOKOLU, type KanalAdi, type KanalYuku, type YukOlay } from './katalog';
+import { A3_SURUMU, KANALLAR, KATALOG_OZETI, WS_ALT_PROTOKOLU, YUKLER, type KanalAdi, type KanalYuku, type YukCalistirmaDurum, type YukOlay } from './katalog';
 import { cercevedenOlay, jsondanOlay, type OlayKaydi } from './olay';
 import { siraEski, siraFarki, siraGeri, siraSiralayici, siraYeni } from './sira';
 
@@ -69,7 +69,16 @@ type Dinleyici<T> = (c: Cerceve<T>) => void;
 interface Abonelik {
   hz: Hz | undefined;
   dinleyiciler: Set<Dinleyici<unknown>>;
+  /** Dinleyiciye bağlı "değer yok" bildirimi (kanalın önbellekteki çerçevesi atıldığında). */
+  yok: Map<Dinleyici<unknown>, () => void>;
 }
+
+/** `calistirma/durum.durum` = izleme (A3 Tablo 4.7a); katalogdan okunur. */
+const DURUM_IZLEME: number = (() => {
+  const a = YUKLER.yuk_calistirma_durum.find((x) => x.ad === 'durum') as unknown as { degerler: Record<number, string> };
+  const k = Object.entries(a.degerler).find(([, ad]) => ad === 'izleme');
+  return k === undefined ? -1 : Number(k[0]);
+})();
 
 const ZORUNLU = new Set<string>(KANALLAR.filter((k) => k.zorunlu_abonelik).map((k) => k.ad));
 
@@ -158,17 +167,21 @@ export class A3Baglanti {
   /**
    * Kanala abone olur. Zorunlu kanallar (A3-K29) için yalnız dinleyici eklenir.
    * Aynı kanala farklı hızlarla abone olunursa en yüksek hız istenir.
+   * `yok`: kanalın önbellekteki son çerçevesi atıldığında çağrılır ("değer yok"): izlemeden
+   * çıkılınca kayıttan kalan (`kaynak_kayit`) çerçeve canlı değer gibi gösterilmesin diye atılır;
+   * sunucu o kanal için canlı değer yollarsa dinleyici ardından yeniden çağrılır.
    */
-  abone<K extends KanalAdi>(kanal: K, dinleyici: Dinleyici<KanalYuku[K]>, hz?: Hz): () => void {
+  abone<K extends KanalAdi>(kanal: K, dinleyici: Dinleyici<KanalYuku[K]>, hz?: Hz, yok?: () => void): () => void {
     let a = this.abonelikler.get(kanal);
     const yeni = a === undefined;
     if (a === undefined) {
-      a = { hz, dinleyiciler: new Set() };
+      a = { hz, dinleyiciler: new Set(), yok: new Map() };
       this.abonelikler.set(kanal, a);
     }
     const oncekiHz = a.hz;
     if (hz !== undefined && (a.hz === undefined || hz > a.hz)) a.hz = hz;
     a.dinleyiciler.add(dinleyici as Dinleyici<unknown>);
+    if (yok !== undefined) a.yok.set(dinleyici as Dinleyici<unknown>, yok);
     if (!ZORUNLU.has(kanal) && this.bilgi.durum === 'bagli' && (yeni || a.hz !== oncekiHz)) {
       this.aboneOlGonder([kanal]);
     }
@@ -178,6 +191,7 @@ export class A3Baglanti {
       const b = this.abonelikler.get(kanal);
       if (b === undefined) return;
       b.dinleyiciler.delete(dinleyici as Dinleyici<unknown>);
+      b.yok.delete(dinleyici as Dinleyici<unknown>);
       if (b.dinleyiciler.size === 0) {
         this.abonelikler.delete(kanal);
         if (!ZORUNLU.has(kanal) && this.bilgi.durum === 'bagli') {
@@ -196,6 +210,29 @@ export class A3Baglanti {
 
   son<K extends KanalAdi>(kanal: K): Cerceve<KanalYuku[K]> | undefined {
     return this.sonCerceve.get(kanal) as Cerceve<KanalYuku[K]> | undefined;
+  }
+
+  /**
+   * Kanalın son çerçevesi, yalnız CANLI ise (kayıttan yayınlanmadıysa). Canlı bir komutun
+   * etkinliğini ya da ön koşulunu hesaplayan kod `son` yerine bunu kullanır: izleme sırasında
+   * kayıttaki değer canlı durumun yerine geçmez (A3-K112).
+   */
+  sonCanli<K extends KanalAdi>(kanal: K): Cerceve<KanalYuku[K]> | undefined {
+    const c = this.sonCerceve.get(kanal);
+    return c === undefined || kayittanMi(c) ? undefined : (c as Cerceve<KanalYuku[K]>);
+  }
+
+  /** Sunucunun son `calistirma/durum` çerçevesi "izleme" mi (kayıttan izleme; A3-K112)? */
+  izlemede(): boolean {
+    const c = this.sonCerceve.get('calistirma/durum') as Cerceve<YukCalistirmaDurum> | undefined;
+    return c !== undefined && !kayittanMi(c) && !c.gecersiz.includes('durum') && c.yuk.durum === DURUM_IZLEME;
+  }
+
+  /** Önbellekte kayıttan kalma (`kaynak_kayit`) çerçevesi bulunan kanallar. */
+  kayittanKanallar(): string[] {
+    const l: string[] = [];
+    for (const [ad, c] of this.sonCerceve) if (kayittanMi(c)) l.push(ad);
+    return l;
   }
 
   // ---- İç işleyiş ----
@@ -495,10 +532,39 @@ export class A3Baglanti {
     }
   }
 
+  /**
+   * İzlemeden çıkış (N1): sunucunun kendi `calistirma/durum` çerçevesi "izleme" dışında bir durum
+   * bildirdiğinde, önbellekte kayıttan kalan çerçeveler atılır ve abonelere "değer yok" bildirilir.
+   * Sunucu `bitir`'de yalnız izleme öncesinde canlı değeri olan kanalları yeniden yollar; ötekiler
+   * için "temizle" işareti yoktur, bu yüzden kayıttaki son değer (ör. SİLAHLI, KİP AUTO) ekranda
+   * canlı gibi kalırdı. Her izleme dışı çerçevede yinelenir (10 Hz): `bitir`'den sonra yolda kalmış
+   * geç kayıt çerçeveleri de bir sonraki durum çerçevesinde atılır.
+   */
+  private kayitCerceveleriniAt(): void {
+    const atilan: string[] = [];
+    for (const [ad, c] of this.sonCerceve) if (kayittanMi(c)) atilan.push(ad);
+    if (atilan.length === 0) return;
+    for (const ad of atilan) this.sonCerceve.delete(ad);
+    for (const ad of atilan) {
+      const a = this.abonelikler.get(ad);
+      if (a === undefined) continue;
+      for (const f of [...a.yok.values()]) {
+        try {
+          f();
+        } catch (h) {
+          console.error(h);
+        }
+      }
+    }
+  }
+
   private ikiliIleti(veri: ArrayBuffer): void {
     for (const c of this.cozucu.ileti(veri)) {
       const ad = c.kanal.ad;
       this.sonCerceve.set(ad, c);
+      if (ad === 'calistirma/durum' && !kayittanMi(c) && !c.gecersiz.includes('durum') && (c as Cerceve<YukCalistirmaDurum>).yuk.durum !== DURUM_IZLEME) {
+        this.kayitCerceveleriniAt();
+      }
       if (ad === 'olay') {
         const o = cercevedenOlay(c as Cerceve<YukOlay>);
         // Kayıttan gelen olaylar (izleme; A3-K112) canlı imlece göre elenmez ve imleci değiştirmez.

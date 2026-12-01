@@ -46,6 +46,14 @@ export interface Cerceve<T = unknown> {
   readonly eksik: readonly string[];
 }
 
+/**
+ * Çerçeve izleme kipinde kayıttan mı yayınlandı (`kaynak_kayit`; A3-K28, K112)? Kayıttan gelen değer
+ * CANLI durum değildir: emniyet göstergeleri onu ayrı işaretler, canlı komutların etkinliği ona bakmaz.
+ */
+export function kayittanMi(c: Pick<Cerceve, 'baslik'>): boolean {
+  return (c.baslik.bayraklar & BAYRAK.KAYNAK_KAYIT) !== 0;
+}
+
 /** İstemci tarafı sayaçlar (A3-K18, K24, K25). */
 export interface CozucuSayaclari {
   ileti: number;

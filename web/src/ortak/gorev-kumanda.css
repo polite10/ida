@@ -79,6 +79,9 @@
   width: auto;
   min-width: 72px;
 }
+.gk-panel .onay-ileti.iyi {
+  color: var(--iyi);
+}
 .gk-panel .onay-ileti.kotu {
   color: var(--kotu);
 }

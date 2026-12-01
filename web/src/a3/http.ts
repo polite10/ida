@@ -40,6 +40,14 @@ export class A3Hatasi extends Error {
 
 type FetchIslevi = typeof fetch;
 
+/** İsteğe özgü taşıma seçenekleri. */
+export interface IstekSecenegi {
+  /** İsteği (ve yanıt gövdesinin okunmasını) iptal eder; süre sınırı çağıranın işidir. */
+  signal?: AbortSignal;
+  /** Sayfa kapanırken de gönderimin sürmesi için (`fetch` `keepalive`); yalnız küçük gövdelerde. */
+  keepalive?: boolean;
+}
+
 /** Çalıştırma kontrolü komutları (A3-K123). */
 export type CalistirmaKomutu = 'baslat' | 'duraklat' | 'surdur' | 'adimla' | 'hiz' | 'durdur' | 'sifirla';
 
@@ -63,9 +71,11 @@ export class A3Http {
     return this.taban.replace(/\/$/, '') + HTTP_TABAN_YOLU + yol;
   }
 
-  async istek<T>(yontem: string, yol: string, govde?: unknown, ekBaslik?: Record<string, string>): Promise<T> {
+  async istek<T>(yontem: string, yol: string, govde?: unknown, ekBaslik?: Record<string, string>, secenek?: IstekSecenegi): Promise<T> {
     const baslik: Record<string, string> = { Authorization: `Bearer ${this.jeton}`, ...ekBaslik };
     const ayar: RequestInit = { method: yontem, headers: baslik, cache: 'no-store' };
+    if (secenek?.signal !== undefined) ayar.signal = secenek.signal;
+    if (secenek?.keepalive === true) ayar.keepalive = true;
     if (govde !== undefined) {
       baslik['Content-Type'] = 'application/json';
       ayar.body = JSON.stringify(govde);
@@ -76,7 +86,13 @@ export class A3Http {
     } catch (h) {
       throw new A3Hatasi('ag_hatasi', h instanceof Error ? h.message : String(h), null);
     }
-    const metin = await yanit.text();
+    let metin: string;
+    try {
+      metin = await yanit.text();
+    } catch (h) {
+      // Gövde okunurken kesildi (iptal ya da bağlantı): istek sunucuya ulaşmış olabilir.
+      throw new A3Hatasi('ag_hatasi', h instanceof Error ? h.message : String(h), yanit.status);
+    }
     let json: unknown = null;
     try {
       json = metin.length > 0 ? JSON.parse(metin) : null;
@@ -213,15 +229,20 @@ export class A3Http {
     this.istemciId = null;
   }
 
+  /** İstemci kaydı alınmış mı (durum değiştiren istek beklemeden gönderilebilir mi)? */
+  istemciVar(): boolean {
+    return this.istemciId !== null;
+  }
+
   /**
    * Durum değiştiren istek (A3-K50…K56). Kimlik yoksa önce istemci kaydı alınır.
    * `istek_kimligi` verilmezse rastgele üretilir; yeniden denemede aynı kimlik
    * verilerek yineleme güvencesi (A3-K53) kullanılabilir.
    */
-  async komut<T = YanitKuyrukta>(yol: string, govde: Record<string, unknown>): Promise<T> {
+  async komut<T = YanitKuyrukta>(yol: string, govde: Record<string, unknown>, secenek?: IstekSecenegi): Promise<T> {
     if (this.istemciId === null) await this.istemciKaydet();
     const g = { istek_kimligi: istekKimligi(), ...govde };
-    return this.istek<T>('POST', yol, g, { 'Ida-Istemci': String(this.istemciId) });
+    return this.istek<T>('POST', yol, g, { 'Ida-Istemci': String(this.istemciId) }, secenek);
   }
 
   /**
@@ -243,12 +264,16 @@ export class A3Http {
   /**
    * İkili gövdeli GET (kayıt dosyası: `GET /kayitlar/{run_id}/dosya`, A3 §3.6). `Authorization`
    * başlığı gerektiği için düz bağlantıyla indirilemez (A3-K06); gövde `Blob` olarak okunur,
-   * yani bellekte tutulur: büyük dosyaların sınırı çağıranın işidir. Hata yanıtı JSON `yanit_ret`'tir.
+   * yani bellekte tutulur. `enCokBayt` verilirse sınır AKTARILAN dosyaya uygulanır: önce yanıtın
+   * `Content-Length` başlığına bakılır, sonra gövde parça parça okunurken fiilî bayt sayılır; sınır
+   * aşılırsa okuma iptal edilir ve `indirme_siniri` (istemci içi kod) atılır. Liste alındıktan sonra
+   * büyüyen etkin kayıt da böylece sınırı aşamaz. Hata yanıtı JSON `yanit_ret`'tir.
    */
-  async ikiliAl(yol: string): Promise<Blob> {
+  async ikiliAl(yol: string, enCokBayt?: number): Promise<Blob> {
+    const ctrl = new AbortController();
     let yanit: Response;
     try {
-      yanit = await this.fetchIslevi(this.url(yol), { headers: { Authorization: `Bearer ${this.jeton}` }, cache: 'no-store' });
+      yanit = await this.fetchIslevi(this.url(yol), { headers: { Authorization: `Bearer ${this.jeton}` }, cache: 'no-store', signal: ctrl.signal });
     } catch (h) {
       throw new A3Hatasi('ag_hatasi', h instanceof Error ? h.message : String(h), null);
     }
@@ -264,9 +289,40 @@ export class A3Http {
       }
       throw new A3Hatasi('yanit_cozulemedi', `HTTP ${yanit.status}`, yanit.status);
     }
+    const sinirAsildi = (bayt: number): A3Hatasi =>
+      new A3Hatasi('indirme_siniri', `aktarılan dosya en az ${bayt} bayt; sınır ${enCokBayt} bayt`, yanit.status, { bayt, sinir: enCokBayt ?? null });
+    if (enCokBayt !== undefined) {
+      const bildirilen = Number(yanit.headers.get('Content-Length') ?? Number.NaN);
+      if (Number.isFinite(bildirilen) && bildirilen > enCokBayt) {
+        ctrl.abort();
+        throw sinirAsildi(bildirilen);
+      }
+    }
     try {
-      return await yanit.blob();
+      const govde = yanit.body;
+      if (enCokBayt === undefined || govde === null) {
+        const b = await yanit.blob();
+        if (enCokBayt !== undefined && b.size > enCokBayt) throw sinirAsildi(b.size);
+        return b;
+      }
+      // Gövde parça parça okunur; fiilî bayt sayısı sınırı aşarsa okuma iptal edilir.
+      const okuyucu = govde.getReader();
+      const parcalar: Uint8Array<ArrayBuffer>[] = [];
+      let toplam = 0;
+      for (;;) {
+        const { done, value } = await okuyucu.read();
+        if (done) break;
+        toplam += value.byteLength;
+        if (toplam > enCokBayt) {
+          void okuyucu.cancel().catch(() => undefined);
+          ctrl.abort();
+          throw sinirAsildi(toplam);
+        }
+        parcalar.push(new Uint8Array(value));
+      }
+      return new Blob(parcalar, { type: yanit.headers.get('Content-Type') ?? 'application/octet-stream' });
     } catch (h) {
+      if (h instanceof A3Hatasi) throw h;
       throw new A3Hatasi('ag_hatasi', h instanceof Error ? h.message : String(h), yanit.status);
     }
   }

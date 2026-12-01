@@ -7,6 +7,7 @@ import type { OlayKaydi } from '../a3/olay';
 import { OTOPILOT_KIPLERI, aracNedHizi, bayt, buyuk, euler, isaretli, sayi, simZamani, sure_ns, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kart, okuma, sinifSec, yaz } from '../ortak/dom';
 import { olayGunlugu } from '../ortak/gunluk';
+import { kaynakIsareti } from '../ortak/kaynak';
 import { panelBaslat } from '../ortak/kabuk';
 
 const SAGLIK_BITLERI: readonly { ad: string; iyiDeger: 0 | 1; aciklama: string }[] = [
@@ -39,7 +40,10 @@ panelBaslat(
     // ---- Araç ----
     const kipCip = el('span', { class: 'cip notr' }, '—');
     const armCip = el('span', { class: 'cip notr', title: 'Otopilot arm durumu (motor silahlandırması); atış kontrol silahlandırması değildir' }, '—');
-    const arac = kart('Araç', kipCip, armCip);
+    // Kayıttan izleme: kip ve silahlılık rozetleri kayıttaki değerdir; başlıkta işaretlenir (A3-K112).
+    const kartKaynak = kaynakIsareti();
+    const fizikKaynak = kaynakIsareti();
+    const arac = kart('Araç', kartKaynak.cip, kipCip, armCip);
     const derinlik = okuma('Derinlik', 'm');
     const yon = okuma('Yön', '°');
     const hiz = okuma('Yatay hız', 'm/s');
@@ -62,7 +66,7 @@ panelBaslat(
     );
 
     // ---- Güç ve iticiler ----
-    const guc = kart('Güç ve iticiler');
+    const guc = kart('Güç ve iticiler', fizikKaynak.cip);
     const gerilim = okuma('Bara gerilimi', 'V');
     const akim = okuma('Paket akımı', 'A');
     const soc = okuma('Şarj', '%');
@@ -181,6 +185,11 @@ panelBaslat(
         yatis.ayarla(eg ? `${sayi((eg.yatis * 180) / Math.PI, 1)} / ${sayi((eg.yunuslama * 180) / Math.PI, 1)}` : '—', ek ? `kart ${sayi((ek.yatis * 180) / Math.PI, 1)} / ${sayi((ek.yunuslama * 180) / Math.PI, 1)}` : 'kart —');
         const ad = KUTLE[f.kutle_durumu] ?? String(f.kutle_durumu);
         kutle.ayarla(KUTLE_AD[ad] ?? ad, 'yer gerçeği');
+      } else {
+        hiz.ayarla('—', `kart ${k && k.v_n[0] != null && k.v_n[1] != null ? sayi(Math.hypot(k.v_n[0], k.v_n[1]), 2) : '—'}`);
+        dikey.ayarla('—', `kart ${isaretli(k?.v_n[2], 2)}`);
+        yatis.ayarla('—', ek ? `kart ${sayi((ek.yatis * 180) / Math.PI, 1)} / ${sayi((ek.yunuslama * 180) / Math.PI, 1)}` : 'kart —');
+        kutle.ayarla('—', 'yer gerçeği yok');
       }
       if (f && k && k.p_n[0] != null && k.p_n[1] != null && k.p_n[2] != null) {
         const yatayFark = Math.hypot(k.p_n[0] - f.p_n[0]!, k.p_n[1] - f.p_n[1]!);
@@ -199,6 +208,13 @@ panelBaslat(
         yaz(armCip, k.silahli === 1 ? 'SİLAHLI' : k.silahli === 0 ? 'SİLAHSIZ' : 'ARM ?');
         sinifSec(armCip, ['uyari', 'notr'], k.silahli === 1 ? 'uyari' : 'notr');
         kestirim.ayarla(k.kestirim_gecerli === 1 ? 'Geçerli' : k.kestirim_gecerli === 0 ? 'Geçersiz' : 'Bilinmiyor', `kart t ${simZamani(k.kart_t_ns)}`, k.kestirim_gecerli === 1 ? null : 'gecersiz-deger');
+      } else {
+        // Kart durumu yok (ör. izleme bitti, kayıttan kalan değer atıldı): rozetler eski değeri taşımaz.
+        yaz(kipCip, '—');
+        sinifSec(kipCip, ['vurgu', 'notr'], 'notr');
+        yaz(armCip, '—');
+        sinifSec(armCip, ['uyari', 'notr'], 'notr');
+        kestirim.ayarla('—', 'kart durumu yok');
       }
     };
 
@@ -206,6 +222,7 @@ panelBaslat(
       'fizik/durum',
       (c) => {
         sonFizik = c.yuk;
+        fizikKaynak.cerceve(c);
         const y = c.yuk;
         gerilim.ayarla(sayi(y.bara_gerilimi_v, 2));
         akim.ayarla(sayi(y.paket_akimi_a, 1));
@@ -225,12 +242,28 @@ panelBaslat(
         aracGuncelle();
       },
       10,
+      () => {
+        sonFizik = null;
+        fizikKaynak.yok();
+        gerilim.ayarla('—');
+        akim.ayarla('—');
+        soc.ayarla('—', 'kart —');
+        for (const [i, g] of iticiler.entries()) {
+          g.istek.style.cssText = '';
+          g.itki.style.cssText = '';
+          yaz(g.deger, '—');
+          g.kok.title = `T${i + 1}: canlı değer yok`;
+          g.kok.classList.toggle('zayif', false);
+        }
+        aracGuncelle();
+      },
     );
 
     b.abone(
       'kart/durum',
       (c) => {
         sonKart = c;
+        kartKaynak.cerceve(c);
         const y = c.yuk;
         ledler.forEach((l, i) => {
           const bit = (y.saglik >> i) & 1;
@@ -238,14 +271,28 @@ panelBaslat(
         });
         adim.ayarla(y.adim_suresi_us === null ? '—' : tamsayi(y.adim_suresi_us), 'tanısal');
         acilis.ayarla(y.acilis_sayaci === 0 ? '—' : tamsayi(y.acilis_sayaci));
+        aracGuncelle();
       },
       10,
+      () => {
+        sonKart = null;
+        kartKaynak.yok();
+        for (const l of ledler) sinifSec(l.led, ['iyi', 'kotu', 'uyari'], null);
+        adim.ayarla('—', 'tanısal');
+        acilis.ayarla('—');
+        aracGuncelle();
+      },
     );
 
-    b.abone('kart/cekirdek_sayaclari', (c) => {
-      const sifirOlmayan = Object.entries(c.yuk).filter(([k, v]) => k !== 'acilis_sayaci' && k !== 'saglik' && typeof v === 'number' && v > 0);
-      yaz(cekirdekNot, sifirOlmayan.length === 0 ? '22 çekirdek sayacının hepsi sıfır.' : 'Sıfır olmayan: ' + sifirOlmayan.map(([k, v]) => `${k} ${v}`).join(', '));
-    });
+    b.abone(
+      'kart/cekirdek_sayaclari',
+      (c) => {
+        const sifirOlmayan = Object.entries(c.yuk).filter(([k, v]) => k !== 'acilis_sayaci' && k !== 'saglik' && typeof v === 'number' && v > 0);
+        yaz(cekirdekNot, sifirOlmayan.length === 0 ? '22 çekirdek sayacının hepsi sıfır.' : 'Sıfır olmayan: ' + sifirOlmayan.map(([k, v]) => `${k} ${v}`).join(', '));
+      },
+      undefined,
+      () => yaz(cekirdekNot, 'Çekirdek sayaçları bekleniyor…'),
+    );
 
     b.abone('sayac/gercek_zaman', (c) => {
       const y = c.yuk;
@@ -275,6 +322,11 @@ panelBaslat(
       yaz(satirlar.get('Yeniden bağlanma')!, tamsayi(b.bilgi.yenidenBaglanma));
     }, 1000);
 
+    const arizaYok = (): void => {
+      yaz(arizaSayi, '—');
+      sinifSec(arizaSayi, ['uyari', 'notr'], 'notr');
+      arizaGovde.replaceChildren(el('tr', null, el('td', { colspan: '4', class: 'yok' }, 'Canlı değer yok (izleme bitti)')));
+    };
     b.abone('ariza/etkin', (c) => {
       const liste = c.yuk.arizalar;
       yaz(arizaSayi, String(liste.length));
@@ -295,7 +347,7 @@ panelBaslat(
               ),
             )),
       );
-    });
+    }, undefined, arizaYok);
 
     // Ön denetim raporu: ilk açılışta ve her `on_denetim_sonucu` olayında HTTP'den alınır (A3-K62).
     const onDenetimYukle = async (): Promise<void> => {

@@ -1281,3 +1281,24 @@
     grid-template-areas: 'liste' 'ayrinti' 'izleme' 'sonuc';
   }
 }
+
+/* Kayıttan izleme (A3-K112): kayıttan gelen olay satırı ve değer işaretleri. */
+.kayit-imi {
+  border: 1px solid var(--uyari);
+  border-radius: 3px;
+  color: var(--uyari);
+  font: 600 10px/1.2 var(--yazi);
+  letter-spacing: 0.04em;
+  padding: 0 4px;
+}
+.gunluk li.gunluk-kayittan {
+  opacity: 0.85;
+}
+/* Kaynak rozeti görünürken kart başlığı satır kırabilir: öteki rozetler (fark, revizyon) kesilmesin. */
+.kart-bas:has(.kaynak-cip:not([hidden])) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.kaynak-cip {
+  flex: none;
+}

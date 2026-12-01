@@ -85,13 +85,25 @@ function senaryoDosyalari(uv: YanitKayitUstVerisi['ust_veri']): string[] | null 
   }
 }
 
+/** Aynı anda en çok bir indirme nesnesi tutulur: ardışık indirmeler bellekte birikmez. */
+let sonIndirme: { url: string; zamanlayici: ReturnType<typeof setTimeout> } | null = null;
+
+function indirmeyiBirak(): void {
+  if (sonIndirme === null) return;
+  clearTimeout(sonIndirme.zamanlayici);
+  URL.revokeObjectURL(sonIndirme.url);
+  sonIndirme = null;
+}
+
 function blobuKaydet(blob: Blob, ad: string): void {
+  indirmeyiBirak();
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: ad, hidden: true });
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  // Tarayıcı kaydetmeyi başlatana kadar adres geçerli kalmalı; sonra bellek geri verilir.
+  sonIndirme = { url, zamanlayici: setTimeout(indirmeyiBirak, 30_000) };
 }
 
 panelBaslat(
@@ -484,8 +496,10 @@ panelBaslat(
       indiriyor = true;
       dugmeleriGuncelle();
       mesaj(eylemIleti, `indiriliyor… (${bayt(o.boyut_bayt)})`);
+      // Sınır listedeki (eski olabilecek) boyuta değil, aktarılan dosyaya uygulanır: etkin kayıt liste
+      // alındıktan sonra büyümüş olabilir.
       void kayit
-        .dosya(o.run_id)
+        .dosya(o.run_id, INDIRME_SINIRI_BAYT)
         .then(
           (blob) => {
             blobuKaydet(blob, `${o.run_id}.mcap`);
@@ -561,7 +575,9 @@ panelBaslat(
         );
       }
     }
-    kayit.takip.dinle((liste, son) => {
+    // Sayfa yaşam döngüsü: abonelikler, zamanlayıcı ve izleyiciler sayfa kapanırken kaldırılır.
+    const kaldir: (() => void)[] = [];
+    kaldir.push(kayit.takip.dinle((liste, son) => {
       sonucCiz(liste);
       if (son === null) return;
       // Sunucunun "uygulandı" dediği son hız komutu gösterilir; başka hiçbir yerden çıkarım yapılmaz.
@@ -569,7 +585,7 @@ panelBaslat(
         uygulananHiz = son.ek.carpan;
         izlemeCiz();
       }
-    });
+    }));
 
     // ---- Bağlantı, çerçeve ve olaylar ----
     let yenileZamani: ReturnType<typeof setTimeout> | undefined;
@@ -581,7 +597,7 @@ panelBaslat(
     let oncekiEtkin: boolean | null = null;
     let oncekiImza = '';
     let oncekiDurum: string | null = null;
-    izleme.dinle((g) => {
+    kaldir.push(izleme.dinle((g) => {
       if (oncekiEtkin === true && g.etkin === false) uygulananHiz = null;
       oncekiEtkin = g.etkin;
       // Çerçeveler sık gelir; liste yalnız çalıştırma durumu ya da kimliği değişince yeniden çizilir.
@@ -598,20 +614,33 @@ panelBaslat(
       }
       if (g.durum !== null) oncekiDurum = g.durum;
       izlemeCiz();
-    });
+    }));
 
     let bagliydi = false;
-    b.durumDinle((bi) => {
+    kaldir.push(b.durumDinle((bi) => {
       const bagli = bi.durum === 'bagli';
       if (bagli && !bagliydi) void listele();
       bagliydi = bagli;
       dugmeleriGuncelle();
-    });
+    }));
 
-    b.olaylar((o) => {
+    kaldir.push(b.olaylar((o) => {
       // Kayıt açıldı/kapandı/yazılamadı: liste sunucudan yenilenir. Kayıttan yayınlanan olaylar sayılmaz.
       if (o.gecmisten || o.kaynak_kayit || o.tur !== 'kayit_durumu') return;
       yenilemeyiPlanla();
+    }));
+
+    // Sayfa gerçekten kapanırken (geri-ileri önbelleğine alınmıyorsa) kaynaklar bırakılır: bekleyen
+    // liste yenilemesi iptal edilir, abonelikler kalkar, izleyiciler kapanır (bekleyen komut sözleri
+    // "bilinmiyor" ile sonuçlanır), indirme nesnesi geri verilir.
+    window.addEventListener('pagehide', (e) => {
+      if (e.persisted) return;
+      clearTimeout(yenileZamani);
+      for (const k of kaldir) k();
+      kaldir.length = 0;
+      izleme.kapat();
+      kayit.kapat();
+      indirmeyiBirak();
     });
 
     ayrintiCiz();

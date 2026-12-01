@@ -124,10 +124,22 @@ export function olayGunlugu(b: A3Baglanti, azami: number, secenek: GunlukSeceneg
     const onem = ONEM_ADI[o.onem] ?? o.onem;
     const li = el(
       'li',
-      { title: `sıra ${o.sira} · kaynak ${o.kaynak}${o.adim_no !== null ? ` · adım ${o.adim_no}` : ''}${o.gecmisten ? ' · geçmişten' : ''}` },
+      {
+        class: o.kaynak_kayit ? 'gunluk-kayittan' : undefined,
+        title: `sıra ${o.sira} · kaynak ${o.kaynak}${o.adim_no !== null ? ` · adım ${o.adim_no}` : ''}${o.gecmisten ? ' · geçmişten' : ''}${o.kaynak_kayit ? ' · KAYITTAN (izleme): canlı olay değil' : ''}`,
+      },
       el('span', { class: 'zaman' }, simZamani(o.t_ns)),
       el('span', { class: `onem ${o.onem}` }, onem),
-      el('span', null, el('span', { class: 'tur', title: o.tur }, olayTurEkranAdi(o.tur)), ' ', el('span', { class: 'ayrinti' }, olayOzeti(o))),
+      el(
+        'span',
+        null,
+        // Kayıttan izlemede yayınlanan olay (A3-K112) canlı olay gibi okunmasın.
+        o.kaynak_kayit ? el('span', { class: 'kayit-imi' }, 'KAYITTAN') : null,
+        o.kaynak_kayit ? ' ' : null,
+        el('span', { class: 'tur', title: o.tur }, olayTurEkranAdi(o.tur)),
+        ' ',
+        el('span', { class: 'ayrinti' }, olayOzeti(o)),
+      ),
     );
     // Yeni çalıştırma başlangıcını ayırıcıyla göster.
     if (o.tur === 'calistirma_durumu_degisti' && o.ayrinti?.['sonraki'] === 'hazirlaniyor') {

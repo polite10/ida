@@ -259,6 +259,11 @@ export interface YerYaniti {
   adim: number | null;
   /** `veri.adim` beklenen tamsayı ya da `null` biçiminde değilse true. */
   adimGecersiz: boolean;
+  /**
+   * Yanıtta `veri.adim` alanı hiç yoksa true. Bileşik komutun sonucunda `adim` zorunludur
+   * (katalog `sonuc.required`); eksik alan açık `adim: null` ("bütün adımlar kabul") sayılmaz.
+   */
+  adimEksik: boolean;
   /** `param_save` kabul yanıtındaki kalıcı kayıt özet alanları (A1-K68); öteki komutlarda null. */
   saveGen: number | null;
   saveLen: number | null;
@@ -321,7 +326,8 @@ export class YerYanitIzleyici {
       if (typeof a.durum === 'string' && !iz.asamalar.some((x) => x.sira === o.sira)) iz.asamalar.push({ durum: a.durum, sira: o.sira });
     } else {
       const v = nesne(a.veri);
-      const adimHam = v !== null && Object.hasOwn(v, 'adim') ? v.adim : undefined;
+      const adimEksik = v === null || !Object.hasOwn(v, 'adim');
+      const adimHam = adimEksik ? undefined : v.adim;
       const adimGecersiz = adimHam !== undefined && adimHam !== null && !tamsayiMi(adimHam);
       iz.yanit = {
         sonuc: typeof a.sonuc === 'string' ? a.sonuc : '?',
@@ -329,6 +335,7 @@ export class YerYanitIzleyici {
         reason: v !== null && tamsayiMi(v.reason) ? v.reason : null,
         adim: tamsayiMi(adimHam) ? adimHam : null,
         adimGecersiz,
+        adimEksik,
         saveGen: v !== null && tamsayiMi(v.save_gen) ? v.save_gen : null,
         saveLen: v !== null && tamsayiMi(v.save_len) ? v.save_len : null,
         saveCrc: v !== null && tamsayiMi(v.save_crc) ? v.save_crc : null,
@@ -476,14 +483,20 @@ export function bilesikGorunum(
     const neden = `${ack} ${nedenMetni(y.reason)}.`;
     switch (y.sonuc) {
       case 'kabul':
-        if (y.ack === 'ACCEPTED' && y.adim === null && !y.adimGecersiz) {
+        // Başarı yalnız `adim` alanı VAR ve açıkça `null` iken: eksik alan tutarsız yanıttır.
+        if (y.ack === 'ACCEPTED' && y.adim === null && !y.adimGecersiz && !y.adimEksik) {
           const kayitBilgi =
             y.saveGen !== null && y.saveLen !== null && y.saveCrc !== null
               ? ` (save_gen ${y.saveGen}, save_len ${y.saveLen}, save_crc ${y.saveCrc})`
               : '';
           return { baslik: 'KART KABUL ETTİ', sinif: 'iyi', ayrinti: `kartın yanıtı: bütün iletiler ACCEPTED${kayitBilgi} (yer istasyonu yanıt olayı).`, nihai: true };
         }
-        return { baslik: 'YANIT TUTARSIZ', sinif: 'uyari', ayrinti: `sonuç "kabul" ama${neden}${adimYazisi}${y.adimGecersiz ? ' adim alanı geçersiz.' : ''} Kabul sayılmadı.`, nihai: true };
+        return {
+          baslik: 'YANIT TUTARSIZ',
+          sinif: 'uyari',
+          ayrinti: `sonuç "kabul" ama${neden}${adimYazisi}${y.adimGecersiz ? ' adim alanı geçersiz.' : ''}${y.adimEksik ? ' Zorunlu adim alanı yanıtta yok.' : ''} Kabul sayılmadı.`,
+          nihai: true,
+        };
       case 'ret':
         return { baslik: 'KART REDDETTİ', sinif: 'kotu', ayrinti: `komut kabul edilmedi;${neden}${adimYazisi}`, nihai: true };
       case 'suruyor':

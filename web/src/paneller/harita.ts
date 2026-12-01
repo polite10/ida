@@ -193,7 +193,9 @@ panelBaslat(
     const imlec = el('div', { class: 'harita-imlec yuzen sabit' }, 'K —  D —');
     kok.append(lejant, imlec);
     // W5-gorev-yukleme: görev yükleme ve elle kumanda (yer istasyonu `mission_upload`, `manual`).
-    kok.append(gorevKumandaPaneli({ baglanti: b, komutlar, emniyet }));
+    // Harita paneli belge boyunca yaşar; panel aynı belgede kaldırılacak olursa `gorevKumanda.kapat()` çağrılır.
+    const gorevKumanda = gorevKumandaPaneli({ baglanti: b, komutlar, emniyet });
+    kok.append(gorevKumanda.kok);
 
     // ---- Durum ----
     const gercekIz = new Iz();
@@ -374,6 +376,13 @@ panelBaslat(
         kirli = true;
       },
       25,
+      () => {
+        // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki araç konumu ve izi canlı gibi kalmasın.
+        arac = null;
+        canliHedef.clear();
+        gercekIz.temizle();
+        kirli = true;
+      },
     );
 
     b.abone(
@@ -402,6 +411,13 @@ panelBaslat(
         kirli = true;
       },
       25,
+      () => {
+        kestirim = null;
+        kestirimIz.temizle();
+        gorevDurumu = gorevOgesi = null;
+        gorevOzetiniYaz();
+        kirli = true;
+      },
     );
 
     // ---- Görünüm ----

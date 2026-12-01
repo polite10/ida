@@ -3,6 +3,10 @@
 // Emniyet kararını sunucu verir; bu panel istek gönderir ve sunucunun bildirdiğini gösterir:
 //  - Tablodaki "yetkili" ve "kart" sütunları yalnız `emniyet/girdiler` çerçevesinden gelir
 //    (W5-K51); bir düğmeye basmak bu değerleri değiştirmez.
+//  - Kayıttan izleme sırasında o çerçeve kayıttan yayınlanır (`kaynak_kayit`; A3-K112): tablo bunu
+//    başlığında ve alt satırında "KAYITTAN · canlı durum değil" diye işaretler; izleme bitince
+//    kayıttan kalan değerler silinir. İstek düğmeleri kayıt çerçevesine göre açılıp kapanmaz;
+//    emniyeti artıran yön her durumda tek adımda basılabilir.
 //  - Emniyeti artıran yön (acil durdurmayı bas, fişi çıkar, pimi tak) tek adımdır.
 //  - Emniyeti azaltan yön iki adımdır: "Gevşet…" onay jetonu ister; ardından onay kutusu
 //    (önceden işaretli gelmez) işaretlenip "Gönder"e basılır. Jeton süresi dolarsa, revizyon
@@ -12,6 +16,7 @@
 //    gösterilmez (W5-K54, A3-K99).
 // Onay sayfa içindedir; tarayıcı `confirm`/`alert` kutusu kullanılmaz.
 
+import { kayittanMi } from '../a3/cerceve';
 import { sonucMetni, type GirdiAdi, type HedefDurum, type KomutTanimi, type Secim, type Tup } from '../a3/emniyet-istek';
 import { EmniyetIstekleri } from '../a3/emniyet-istek';
 import type { KomutKaydi } from '../a3/komut';
@@ -19,6 +24,7 @@ import { tamsayi } from '../ortak/bicim';
 import { el, kart, sinifSec, yaz } from '../ortak/dom';
 import { girdiGosterimi } from '../ortak/emniyet';
 import { olayGunlugu } from '../ortak/gunluk';
+import { kaynakIsareti } from '../ortak/kaynak';
 import { panelBaslat } from '../ortak/kabuk';
 import { formAlanlari, parametreleriOku, type FormAlani } from '../ortak/sema-form';
 
@@ -64,7 +70,8 @@ panelBaslat(
     // ---- 1. Sanal emniyet girdileri ----
     const revEl = el('span', { class: 'rev', title: 'Emniyet revizyonu (A3-K117); sunucudan' }, 'rev —');
     const farkCip = el('span', { class: 'cip notr' }, '—');
-    const girdi = kart('Sanal emniyet girdileri · sunucunun bildirdiği durum', farkCip, revEl);
+    const girdiKaynak = kaynakIsareti();
+    const girdi = kart('Sanal emniyet girdileri · sunucunun bildirdiği durum', girdiKaynak.cip, farkCip, revEl);
     const govde = el('tbody');
     const satirlar = SATIRLAR.map((s) => {
       const yetkili = el('td', { class: 'durum-hucre' }, '—');
@@ -365,6 +372,7 @@ panelBaslat(
       'emniyet/girdiler',
       (c) => {
         const y = c.yuk;
+        girdiKaynak.cerceve(c);
         const g = girdiGosterimi(y, c.gecersiz);
         g.satirlar.forEach((gs, i) => {
           const s = satirlar[i]!;
@@ -378,9 +386,32 @@ panelBaslat(
         yaz(farkCip, g.ozet.metin);
         sinifSec(farkCip, ['iyi', 'kotu', 'notr', 'uyari'], g.ozet.sinif);
         yaz(revEl, `rev ${y.emniyet_rev === null ? '—' : tamsayi(y.emniyet_rev)}${y.emniyet_rev_doydu === 1 ? ' · DOYDU (gevşetme kabul edilmez)' : ''}`);
-        yaz(girdiAlt, `son değişim: ${y.son_degisim_adimi === null ? 'yok' : `adım ${tamsayi(y.son_degisim_adimi)}`} · alım zamanı sunucu saatiyle`);
+        yaz(
+          girdiAlt,
+          kayittanMi(c)
+            ? 'KAYITTAN İZLEME: bu tablo kayıttaki değerleri gösteriyor; sunucunun şu anki emniyet durumu DEĞİLDİR. İstek düğmeleri canlı sunucuya gider.'
+            : `son değişim: ${y.son_degisim_adimi === null ? 'yok' : `adım ${tamsayi(y.son_degisim_adimi)}`} · alım zamanı sunucu saatiyle`,
+        );
+        girdiAlt.classList.toggle('uyari', kayittanMi(c));
       },
       10,
+      () => {
+        // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki değer canlı gibi kalmasın.
+        girdiKaynak.yok();
+        for (const s of satirlar) {
+          yaz(s.yetkili, '—');
+          yaz(s.kartD, '—');
+          sinifSec(s.yetkili, SINIFLAR, null);
+          sinifSec(s.kartD, SINIFLAR, null);
+          yaz(s.fark, '—');
+          sinifSec(s.fark, ['fark-cip'], null);
+        }
+        yaz(farkCip, '—');
+        sinifSec(farkCip, ['iyi', 'kotu', 'notr', 'uyari'], 'notr');
+        yaz(revEl, 'rev —');
+        yaz(girdiAlt, 'İzleme bitti; sunucu henüz canlı emniyet durumu bildirmedi.');
+        girdiAlt.classList.toggle('uyari', true);
+      },
     );
 
     const hepsiniCiz = (): void => {

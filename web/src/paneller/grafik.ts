@@ -294,6 +294,12 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
         kirli = true;
       },
       HZ[kanal] ?? 10,
+      () => {
+        // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki eğriler canlı veriyle karışmasın.
+        for (const t of tamponlar.values()) t.temizle();
+        sonX = 0;
+        kirli = true;
+      },
     );
   }
 

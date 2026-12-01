@@ -326,7 +326,8 @@ export class SahteDunya {
       gorev: {
         yukleme_zamani_ns: 0,
         ogeler: [
-          { item_type: 'DIVE_TO', frame: 'NONE', p: [3, 0.25, 0, 0], lat_e7: 0, lon_e7: 0, north_m: 0, east_m: 0, depth: 3 },
+          // Katalog (protocol/komutlar.json, DIVE_TO): p[0] dikey hız 0,05–1 m/s; p[1] derinlik toleransı 0,05–5 m.
+          { item_type: 'DIVE_TO', frame: 'NONE', p: [0.25, 0.25, 0, 0], lat_e7: 0, lon_e7: 0, north_m: 0, east_m: 0, depth: 3 },
           ...YOL_NOKTALARI.map((y) => ({
             item_type: 'WAYPOINT',
             frame: 'LOCAL',
@@ -531,8 +532,13 @@ export class SahteDunya {
    * denetimleri sunucudadır; burada yalnız geçiş yapılır. Kontrol komutu durum geçişi
    * yapmıyorsa `durum_rev` yine bir artar (A3-K122).
    */
-  uygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number; run_id?: string; t_ns?: number }): void {
+  uygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number; run_id?: string; t_ns?: number }): string | null {
     if (komut.startsWith('izleme_')) return this.izlemeUygula(komut, ek);
+    this.calistirmaUygula(komut, ek);
+    return null;
+  }
+
+  private calistirmaUygula(komut: string, ek: { carpan?: number; periyot_sayisi?: number; run_id?: string; t_ns?: number }): void {
     switch (komut) {
       case 'baslat':
         this.calistirmaBaslat('baslat');
@@ -1568,7 +1574,7 @@ export class SahteDunya {
    * `t_ns` kayıttaki konumdur (A3-K113). Durumu değiştirmeyen komutlar da `durum_rev`'i artırır (A3-K122).
    * Oynatma durumu yalnız `izleme_durumu` olaylarıyla bildirilir; `baslat` kaydı duraklatılmış açar.
    */
-  private izlemeUygula(komut: string, ek: { carpan?: number; run_id?: string; t_ns?: number }): void {
+  private izlemeUygula(komut: string, ek: { carpan?: number; run_id?: string; t_ns?: number }): string | null {
     if (komut === 'izleme_baslat') {
       const kayitRunId = ek.run_id ?? '';
       this.izleme = {
@@ -1587,39 +1593,48 @@ export class SahteDunya {
       this.adimBekleyen = 0;
       this.gecis('izleme', 'izleme/baslat');
       this.izlemeOlay('basladi');
-      return;
+      return null;
     }
     const z = this.izleme;
-    if (z === null) return;
+    if (z === null) return 'gecersiz_durum';
+    // Ret kuralları gerçek `ida_sim` ile aynıdır (docs/olcumler/W5-kayit-izleme-deneme.md 2e, 2g, 2h):
+    // oynarken ya da kayıt sonunda `oynat`, duraklatılmışken `duraklat` → `gecersiz_durum`; kayıt
+    // sonunun ötesine `ara` → `gecersiz_deger`. Reddedilen komut durumu ve `durum_rev`'i değiştirmez.
     switch (komut) {
       case 'izleme_oynat':
-        if (z.konumNs >= z.sureNs) {
-          z.konumNs = 0;
-          this.t_ns = 0;
-        }
+        if (z.oynuyor || z.konumNs >= z.sureNs) return 'gecersiz_durum';
         z.oynuyor = true;
         this.durum_rev++;
         this.izlemeOlay('oynuyor');
         this.calistirmaDurumuUret();
-        return;
+        return null;
       case 'izleme_duraklat':
+        if (!z.oynuyor) return 'gecersiz_durum';
         z.oynuyor = false;
         this.durum_rev++;
         this.izlemeOlay('duraklatildi');
         this.calistirmaDurumuUret();
-        return;
-      case 'izleme_ara':
-        z.konumNs = Math.min(z.sureNs, Math.max(0, ek.t_ns ?? 0));
+        return null;
+      case 'izleme_ara': {
+        const hedef = ek.t_ns ?? 0;
+        if (!(hedef >= 0) || hedef > z.sureNs) return 'gecersiz_deger';
+        z.konumNs = hedef;
         this.t_ns = Math.round(z.konumNs);
         this.durum_rev++;
         this.izlemeOlay('arandi');
+        // Tam sona aranırsa oynatma durur ve kayıt sonu bildirilir (gerçek sim: `arandi` ardından `kayit_sonu`).
+        if (z.konumNs >= z.sureNs) {
+          z.oynuyor = false;
+          this.izlemeOlay('kayit_sonu');
+        }
         this.calistirmaDurumuUret();
-        return;
+        return null;
+      }
       case 'izleme_hiz':
         z.carpan = ek.carpan ?? 1;
         this.durum_rev++;
         this.calistirmaDurumuUret();
-        return;
+        return null;
       case 'izleme_bitir':
         this.izlemeOlay('bitti');
         this.izleme = null;
@@ -1627,8 +1642,9 @@ export class SahteDunya {
         this.t_ns = z.oncekiTns;
         this.adim_no = z.oncekiAdim;
         this.gecis(z.onceki, 'izleme/bitir');
-        return;
+        return null;
     }
+    return null;
   }
 
   /** İzlemede dünya ilerlemez: oynuyorsa yalnız konum; durum çerçevesi 10 Hz tazelenir. */

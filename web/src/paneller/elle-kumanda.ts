@@ -1,17 +1,28 @@
 // "Elle kumanda" bölümü (W5-gorev-yukleme, web tarafı): altı eksenden ileri, yan, dikey ve yön için
-// kaydırıcılar; "gönder" basılıyken ≤ 20 Hz `manual`, bırakılınca bir kez sıfır eksen. Mantık
-// `a3/elle-istek.ts`'tedir; bu dosya yalnız görünümdür.
+// kaydırıcılar; "gönder" basılıyken ≤ 20 Hz `manual`, bırakılınca hemen sıfır eksen (süre sınırlı,
+// yeniden denemeli, sonucu izlenir). Mantık `a3/elle-istek.ts`'tedir; bu dosya yalnız görünümdür.
+//
+//  - Bırakma yolları: tuş/işaretçi bırakma (düğmede ve pencere düzeyinde), işaretçi iptali, yakalamanın
+//    kaybı, düğmenin odağı yitirmesi, odağın bölümden çıkması, pencere odağının gitmesi, sekmenin
+//    gizlenmesi, bölümün daraltılması ve sayfadan çıkış (`pagehide`: `fetch` `keepalive` ile son sıfır).
+//    Sıfırın doğrulanmadığı her durumda bu bölüm "SIFIR KOMUTU DOĞRULANMADI" yazar.
 //
 //  - Etkinlik yalnız sunucunun bildirdiğinden çıkar (W5-K44): bağlantı, çalıştırma "koşuyor", kartın
 //    kipi MANUAL ve komut listesinde `manual` bulunması. Etkin değilken düğme nedenini söyler.
+//  - Akış kendiliğinden sürmez: sunucu acil durdurmanın etkin olduğunu, kartın silahsızlandığını ya da
+//    kipin MANUAL dışına çıktığını bildirirse ya da akış kesilirse (gönderim aralığı 500 ms'yi aşarsa)
+//    akış sonlanır ve yerel basış da biter; koşul düzelse bile yeniden başlaması için tuşun/işaretçinin
+//    bırakılıp YENİDEN basılması gerekir (tutulan tuş itkiyi geri getirmez).
 //  - Bu bölüm yalnız `manual` gönderir. Silahlandırma, acil durdurma ve öteki emniyet denetimleri
 //    burada atlanmaz ve bu bölümde bunlara ait hiçbir düğme ya da kısayol yoktur; araç silahsızken
 //    ya da acil durdurma etkinken itki üretilmemesi çekirdeğin kapılarından gelir.
 //  - Boşluk tuşu yalnız bu bölümün "gönder" düğmesini basılı tutmanın klavye karşılığıdır ve
-//    varsayılan kapalıdır; metin alanı, seçici ve öteki düğmelerdeyken çalışmaz.
+//    varsayılan kapalıdır; yalnız klavye odağı BU BÖLÜMÜN içindeyken çalışır (üst gezinme
+//    bağlantısında, başka panelde ya da belgede odak varken çalışmaz); metin alanı, seçici ve öteki
+//    düğmelerdeyken de çalışmaz.
 
-import type { ElleDurumu, ElleKumandaIstegi } from '../a3/elle-istek';
-import { EKSENLER, eksenDizisi, GONDERIM_HIZLARI, type EksenAdi } from '../a3/elle-istek';
+import type { ElleDurumu, ElleKumandaIstegi, SifirDurumu } from '../a3/elle-istek';
+import { EKSENLER, eksenDizisi, GONDERIM_HIZLARI, SIFIR_DOGRULANMADI, type EksenAdi } from '../a3/elle-istek';
 import { nedenMetni, type YerKatalogu } from '../a3/gorev-istek';
 import { OTOPILOT_KIPLERI } from '../ortak/bicim';
 import { el, sinifSec, yaz } from '../ortak/dom';
@@ -22,7 +33,50 @@ function silahliYazisi(s: number | null): string {
   return s === 0 ? 'hayır' : s === 1 ? 'evet' : 'bilinmiyor';
 }
 
-export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu): HTMLElement {
+/** Sıfır eksen işinin ekran metni ve rengi. */
+function sifirYazisi(z: SifirDurumu): { metin: string; sinif: 'kotu' | 'uyari' | 'iyi' | null } {
+  const no = z.komut_no !== null ? ` (komut #${z.komut_no})` : '';
+  const ek = z.ayrinti !== '' ? ` ${z.ayrinti}.` : '';
+  switch (z.asama) {
+    case 'yok':
+      return { metin: '', sinif: null };
+    case 'gonderiliyor':
+      return { metin: `Sıfır eksen gönderiliyor… (${z.deneme}. deneme)${ek}`, sinif: 'uyari' };
+    case 'kuyrukta':
+      return { metin: `Sıfır eksen${no}: sunucu kuyruğa aldı (202); kartın uyguladığı henüz bildirilmedi.${ek}`, sinif: 'uyari' };
+    case 'sunucu_isledi':
+      return { metin: `Sıfır eksen${no}: sunucu işledi; karta iletildiği henüz bildirilmedi.${ek}`, sinif: 'uyari' };
+    case 'karta_iletildi':
+      return { metin: `Sıfır eksen${no}: karta iletildi; kartın yanıtı bekleniyor.${ek}`, sinif: 'uyari' };
+    case 'kart_kabul':
+      return z.suruyor
+        ? { metin: `Sıfır eksen${no}: kart kabul etti; pekiştirme sıfırı gönderiliyor…`, sinif: 'uyari' }
+        : { metin: `Sıfır eksen${no}: KART KABUL ETTİ (yer istasyonu yanıtı).`, sinif: 'iyi' };
+    case 'gonderilmedi':
+      return { metin: `Sıfır eksen gönderilmedi: ${z.ayrinti}.`, sinif: 'uyari' };
+    case 'kosu_yok':
+      return { metin: `Sıfır eksen uygulanmadı: ${z.ayrinti}. Bu koşuda manual komutu artık uygulanmaz.`, sinif: 'uyari' };
+    default:
+      return {
+        metin: `SIFIR KOMUTU DOĞRULANMADI${no} — ${z.ayrinti}. Kartın son manual komutu geçerli kalmış olabilir; "Sıfır eksen gönder" ile yeniden deneyin, gerekirse ACİL DURDUR.`,
+        sinif: 'kotu',
+      };
+  }
+}
+
+export interface ElleKumandaBolumu {
+  kok: HTMLElement;
+  /** Dinleyicileri, zamanlayıcıları ve abonelikleri kaldırır (bölüm belgeden çıkarılacaksa). */
+  kapat(): void;
+}
+
+export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu): ElleKumandaBolumu {
+  const kaldir: (() => void)[] = [];
+  /** Belge/pencere dinleyicisi ekler; `kapat()` kaldırır. */
+  const dinle = (hedef: EventTarget, tur: string, f: (e: Event) => void): void => {
+    hedef.addEventListener(tur, f);
+    kaldir.push(() => hedef.removeEventListener(tur, f));
+  };
   const degerler: Record<EksenAdi, number> = { ileri: 0, yan: 0, dikey: 0, yon: 0 };
   const okumalar = new Map<EksenAdi, HTMLElement>();
   const girdiler = new Map<EksenAdi, HTMLInputElement>();
@@ -62,7 +116,7 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
   const hz = (): number => Number(hizSecici.value);
 
   const tumunuSifirla = el('button', { class: 'dugme', type: 'button', title: 'Dört kaydırıcıyı da 0 yapar (komut göndermez)' }, 'Kaydırıcıları sıfırla');
-  const sifirGonder = el('button', { class: 'dugme', type: 'button', title: 'Tek bir sıfır eksen komutu gönderir (akışı durdurmaz)' }, 'Sıfır eksen gönder');
+  const sifirGonder = el('button', { class: 'dugme', type: 'button', title: 'Akış açıksa durdurur ve sıfır eksen komutu gönderir (yeniden denemeli; sonucu aşağıda)' }, 'Sıfır eksen gönder');
   const gonderDugme = el(
     'button',
     { class: 'dugme gk-ana-dugme gk-tut', type: 'button', 'aria-describedby': 'gk-elle-neden' },
@@ -85,7 +139,7 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
     el(
       'div',
       { class: 'aciklama-satiri' },
-      'Yalnız `manual` komutu gönderir; araç MANUAL kipindeyken ve çalıştırma koşarken etkindir (kip kartın bildirdiğidir). Silahlandırma ve acil durdurma denetimlerini atlamaz: itkinin üretilmesi kartın ve çekirdeğin kapılarındadır.',
+      'Yalnız `manual` komutu gönderir; araç MANUAL kipinde ve silahlıyken, acil durdurma serbestken ve çalıştırma koşarken etkindir (hepsi sunucunun bildirdiğidir). Akış kesilirse yeniden basmanız gerekir. Silahlandırma ve acil durdurma denetimlerini atlamaz: itkinin üretilmesi kartın ve çekirdeğin kapılarındadır.',
     ),
     el('div', { class: 'gk-durum-satiri' }, el('span', { class: 'etiket' }, 'Etkinlik'), durumCip),
     neden,
@@ -93,7 +147,7 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
     ...EKSENLER.map(eksenSatiri),
     el('div', { class: 'gk-satir' }, el('span', { class: 'gk-etiket' }, 'Sıklık'), hizSecici, el('span', { class: 'denetim-birim' }, 'üst sınır 20 Hz')),
     el('div', { class: 'gk-dugmeler' }, gonderDugme, sifirGonder, tumunuSifirla),
-    el('label', { class: 'onay-etiket', for: 'gk-klavye' }, klavye, ' Boşluk tuşu da "gönder" olsun (yalnız bu bölüm; metin alanında çalışmaz)'),
+    el('label', { class: 'onay-etiket', for: 'gk-klavye' }, klavye, ' Boşluk tuşu da "gönder" olsun (yalnız odak bu bölümdeyken; metin alanında çalışmaz)'),
     yerel,
     durma,
     sifirSatiri,
@@ -104,6 +158,8 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
   // ---- Gönderim: basılı tut ----
   let basili = false;
   let klavyeBasili = false;
+  /** Etkin işaretçi basışının kimliği ve pencere düzeyindeki bırakma dinleyicilerini kaldıran işlev. */
+  let isaretci: { kimlik: number; birak: () => void } | null = null;
   const bas = (): void => {
     if (basili) return;
     yerel.textContent = '';
@@ -115,10 +171,14 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
     basili = true;
   };
   const birak = (): void => {
+    if (isaretci !== null) {
+      isaretci.birak();
+      isaretci = null;
+    }
     if (!basili) return;
     basili = false;
     klavyeBasili = false;
-    void istek.birak();
+    istek.birak();
   };
 
   gonderDugme.addEventListener('pointerdown', (e) => {
@@ -127,9 +187,25 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
     try {
       gonderDugme.setPointerCapture(e.pointerId);
     } catch {
-      /* yakalama yoksa pointerup/pointercancel yine bırakır */
+      /* yakalanamadı: bırakma aşağıda pencere düzeyinde izlenir */
     }
     bas();
+    if (!basili) return;
+    // Yakalama başarısız olsa ya da sonradan düşse de bırakma kaçmasın: bu işaretçinin bırakılması ve
+    // iptali basış boyunca pencere düzeyinde de dinlenir (yakalama aşamasında; başka öğe durdursa da).
+    const kimlik = e.pointerId;
+    const pencere = (p: Event): void => {
+      if ((p as PointerEvent).pointerId === kimlik) birak();
+    };
+    window.addEventListener('pointerup', pencere, true);
+    window.addEventListener('pointercancel', pencere, true);
+    isaretci = {
+      kimlik,
+      birak: () => {
+        window.removeEventListener('pointerup', pencere, true);
+        window.removeEventListener('pointercancel', pencere, true);
+      },
+    };
   });
   gonderDugme.addEventListener('pointerup', birak);
   gonderDugme.addEventListener('pointercancel', birak);
@@ -145,10 +221,25 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
   });
   gonderDugme.addEventListener('blur', birak);
   gonderDugme.addEventListener('contextmenu', (e) => e.preventDefault());
+  // Klavye odağı bölümün dışına çıkarsa (Sekme tuşu, başka öğeye tıklama) basış biter.
+  kok.addEventListener('focusout', (e) => {
+    const yeni = e.relatedTarget;
+    if (!(yeni instanceof Node) || !kok.contains(yeni)) birak();
+  });
   // Pencere odağı ya da görünürlüğü giderse (zamanlayıcılar kısılır) akış durur ve sıfır gider.
-  window.addEventListener('blur', birak);
-  document.addEventListener('visibilitychange', () => {
+  dinle(window, 'blur', birak);
+  dinle(document, 'visibilitychange', () => {
     if (document.hidden) birak();
+  });
+  // Sayfadan çıkış: zamanlayıcı ve yeniden deneme çalışmaz; tek sıfır `keepalive` ile hemen gönderilir.
+  dinle(window, 'pagehide', () => {
+    basili = false;
+    klavyeBasili = false;
+    if (isaretci !== null) {
+      isaretci.birak();
+      isaretci = null;
+    }
+    istek.sayfaKapaniyor();
   });
 
   const klavyeHedefiUygun = (t: EventTarget | null): boolean => {
@@ -159,31 +250,36 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
     return true;
   };
   const bolumGorunur = (): boolean => kok.isConnected && kok.closest('details:not([open])') === null;
-  document.addEventListener('keydown', (e) => {
-    if (!klavye.checked || !bolumGorunur() || e.code !== 'Space' || e.repeat || basili || !klavyeHedefiUygun(e.target)) return;
+  /** Klavye odağı bu bölümün içinde mi (gövde, gezinme bağlantısı ya da başka bölüm değil). */
+  const odakBolumde = (): boolean => {
+    const a = document.activeElement;
+    return a !== null && a !== document.body && kok.contains(a);
+  };
+  dinle(document, 'keydown', (olay) => {
+    const e = olay as KeyboardEvent;
+    if (!klavye.checked || !bolumGorunur() || e.code !== 'Space' || e.repeat || basili) return;
+    if (!odakBolumde() || !(e.target instanceof Node) || !kok.contains(e.target) || !klavyeHedefiUygun(e.target)) return;
     e.preventDefault();
     klavyeBasili = true;
     bas();
     if (!basili) klavyeBasili = false;
   });
-  document.addEventListener('keyup', (e) => {
-    if (e.code === 'Space' && klavyeBasili) birak();
+  dinle(document, 'keyup', (olay) => {
+    if ((olay as KeyboardEvent).code === 'Space' && klavyeBasili) birak();
   });
   klavye.addEventListener('change', () => {
-    klavye.blur(); // odak onay kutusunda kalırsa Boşluk onu değiştirir
     if (!klavye.checked && klavyeBasili) birak();
+    // Odak onay kutusunda kalırsa Boşluk onu değiştirir: odak bölümün ilk kaydırıcısına alınır.
+    if (klavye.checked) girdiler.get('ileri')?.focus();
   });
 
   sifirGonder.addEventListener('click', () => {
+    // Sıfır eksen nötrleştiren komuttur: etkinlik koşulu aranmaz. İstek, akışla aynı hız ve bütçe
+    // kapısından geçer; sunucunun reddedeceği bilinen durumda gönderilmez ve nedeni aşağıda yazar.
     yerel.textContent = '';
-    const e = istek.etkinlik();
-    if (!e.etkin) {
-      yaz(yerel, `Sıfır eksen gönderilmedi: ${e.neden}.`);
-      return;
-    }
-    void istek.sifirGonder().then((ok) => {
-      if (!ok) yaz(yerel, 'Sıfır eksen gönderilemedi (ayrıntı aşağıda).');
-    });
+    basili = false;
+    klavyeBasili = false;
+    istek.sifirGonder();
   });
   tumunuSifirla.addEventListener('click', () => {
     for (const e of EKSENLER) {
@@ -205,56 +301,66 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
     const kipAdi = k.kip === null ? 'bilinmiyor' : (OTOPILOT_KIPLERI[k.kip] ?? String(k.kip));
     yaz(
       kartSatiri,
-      `Sunucunun bildirdiği · kart kipi: ${kipAdi}${k.kip !== null && !k.taze ? ' (bayat)' : ''} · kart silahlı: ${silahliYazisi(k.silahli)} · çalıştırma: ${istek.calismaDurumu() ?? 'bilinmiyor'}`,
+      `Sunucunun bildirdiği · kart kipi: ${kipAdi}${k.kip !== null && !k.taze ? ' (bayat)' : ''} · kart silahlı: ${silahliYazisi(k.silahli)} · acil durdurma: ${k.acil === true ? 'ETKİN' : k.acil === false ? 'serbest' : 'bilinmiyor'} · çalıştırma: ${istek.calismaDurumu() ?? 'bilinmiyor'}`,
     );
     const etkin = d.etkin || d.gonderiyor;
     gonderDugme.setAttribute('aria-disabled', etkin ? 'false' : 'true');
     gonderDugme.classList.toggle('kapali', !etkin);
     gonderDugme.classList.toggle('basili', d.gonderiyor);
     gonderDugme.title = etkin ? 'Basılı tuttuğunuz sürece manual komutu gönderir; bırakınca bir kez sıfır eksen gider' : `Şu an kullanılamaz: ${d.neden}`;
-    sifirGonder.setAttribute('aria-disabled', d.etkin ? 'false' : 'true');
-    sifirGonder.classList.toggle('kapali', !d.etkin);
-    sifirGonder.title = d.etkin ? 'Tek bir sıfır eksen komutu gönderir (akışı durdurmaz)' : `Şu an kullanılamaz: ${d.neden}`;
     yaz(
       sayac,
       `bu basışta: gönderilen ${d.gonderilen} · sunucu kuyruğa aldı ${d.kabul} · reddedilen ${d.reddedilen} · atlanan ${d.atlanan} · emülatör/kuyruk düşürdü ${d.dusen}`,
     );
     yaz(durma, d.durmaNedeni !== '' ? `Akış durdu: ${d.durmaNedeni}.${d.sonHata !== '' ? ` ${d.sonHata}` : ''}` : d.sonHata !== '' ? d.sonHata : '');
-    if (d.sifirlaniyor) {
-      yaz(sifirSatiri, 'Havadaki istekler bitince sıfır eksen gönderilecek…');
-      sinifSec(sifirSatiri, ['kotu', 'uyari'], null);
-    } else if (d.sifirGitti === true) {
-      yaz(sifirSatiri, 'Son sıfır eksen: sunucu kuyruğa aldı (202). Kartın uyguladığı bu satırdan anlaşılmaz.');
-      sinifSec(sifirSatiri, ['kotu', 'uyari'], null);
-    } else if (d.sifirGitti === false) {
-      yaz(sifirSatiri, 'SIFIR EKSEN GÖNDERİLEMEDİ — kartın son manual komutu geçerli kalmış olabilir. "Sıfır eksen gönder" ile yeniden deneyin.');
-      sinifSec(sifirSatiri, ['kotu', 'uyari'], 'kotu');
-    } else {
-      yaz(sifirSatiri, '');
-    }
+    const sy = sifirYazisi(d.sifir);
+    yaz(sifirSatiri, sy.metin);
+    sinifSec(sifirSatiri, ['kotu', 'uyari', 'iyi'], sy.sinif);
+    sifirSatiri.setAttribute('data-sifir', d.sifir.asama);
+    sifirSatiri.setAttribute('data-dogrulanmadi', SIFIR_DOGRULANMADI.has(d.sifir.asama) ? 'evet' : 'hayir');
     const ky = d.kartYaniti;
     yaz(yaniti, ky === null ? '' : `Kartın son yanıtı: ${ky.sonuc}${ky.ack !== null ? ` · ${ky.ack}` : ''}${ky.reason !== null ? ` · ${nedenMetni(ky.reason)}` : ''}`);
   };
 
-  let bekliyor = false;
+  let cizimIstegi: number | null = null;
+  let kapali = false;
   const planla = (): void => {
-    if (bekliyor) return;
-    bekliyor = true;
-    requestAnimationFrame(() => {
-      bekliyor = false;
+    if (cizimIstegi !== null || kapali) return;
+    cizimIstegi = requestAnimationFrame(() => {
+      cizimIstegi = null;
       ciz();
     });
   };
-  istek.dinle(() => {
-    if (!istek.durum().gonderiyor) {
-      basili = false;
-      klavyeBasili = false;
-    }
-    planla();
-  });
-  katalog.dinle(planla);
+  kaldir.push(
+    istek.dinle(() => {
+      if (!istek.durum().gonderiyor) {
+        // Akış sunucu durumu yüzünden durduysa (kip, koşu, ret) yerel basış da biter.
+        basili = false;
+        klavyeBasili = false;
+        if (isaretci !== null) {
+          isaretci.birak();
+          isaretci = null;
+        }
+      }
+      planla();
+    }),
+  );
+  kaldir.push(katalog.dinle(planla));
   // Kipin tazeliği zamana bağlıdır: çerçeve gelmese de ekran tazelenir.
-  setInterval(planla, 500);
+  const tazele = setInterval(planla, 500);
+  kaldir.push(() => clearInterval(tazele));
   ciz();
-  return kok;
+  return {
+    kok,
+    kapat(): void {
+      if (kapali) return;
+      // Açık akış varsa önce bırakılır (sıfır eksen işi istek sınıfında sürer).
+      birak();
+      kapali = true;
+      if (cizimIstegi !== null) cancelAnimationFrame(cizimIstegi);
+      cizimIstegi = null;
+      for (const k of kaldir) k();
+      kaldir.length = 0;
+    },
+  };
 }

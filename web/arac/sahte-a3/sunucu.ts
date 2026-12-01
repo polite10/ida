@@ -1149,6 +1149,8 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     const c = await onHazirlik(req, res, yol, emn ? 'istek_onay_jetonu_emniyet' : 'istek_onay_jetonu_yer_istasyonu');
     if (c === null) return;
     const oz = dunya.ozet();
+    // A3-K69: izleme sürerken emniyet ve yer istasyonu uçları `izleme_etkin` döner (gerçek sim ile aynı).
+    if (oz.durum === 'izleme') return c.reddet(409, 'izleme_etkin', 'izleme sürerken canlı komut verilemez (A3-K69)');
     if (!CANLI.includes(oz.durum)) return c.reddet(409, 'canli_calistirma_yok', 'komut canlı bir çalıştırma gerektiriyor');
     if (c.b.beklenen_run_id !== oz.run_id) return c.reddet(409, 'beklenen_durum_uyusmuyor', 'beklenen_run_id güncel değil', { guncel_run_id: oz.run_id, guncel_durum: oz.durum });
     if (emn && emniyetArtiranMi(c.b)) return c.reddet(400, 'gecersiz_istek', 'emniyeti artıran yön onay jetonu istemez (A3-K92)');
@@ -1185,6 +1187,9 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     const red = (http: number, kod: string, ileti: string, ayrinti?: Record<string, unknown>): void =>
       sonuc(http, { sonuc: 'ret', komut_no: no, hata: ayrinti ? { kod, ileti, ayrinti } : { kod, ileti } });
     const oz = dunya.ozet();
+    // A3-K69: izleme sürerken emniyet girdisi ve yer istasyonu komutu `izleme_etkin` döner; kısıtlayan
+    // yön (acil durdurmaya basma) dahil (gerçek sim böyle davranır; bkz. docs/olcumler/W5-kayit-izleme-deneme.md 3c).
+    if (oz.durum === 'izleme') return red(409, 'izleme_etkin', 'izleme sürerken canlı komut verilemez (A3-K69)');
     if (!CANLI.includes(oz.durum)) return red(409, 'canli_calistirma_yok', 'komut canlı bir çalıştırma gerektiriyor');
     let kisitlayan: boolean;
     if (emn) kisitlayan = emniyetArtiranMi(b);
@@ -1278,6 +1283,7 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
       sonuc(http, { sonuc: 'ret', komut_no: no, hata: ayrinti ? { kod, ileti, ayrinti } : { kod, ileti } });
 
     const oz = dunya.ozet();
+    if (oz.durum === 'izleme') return red(409, 'izleme_etkin', 'izleme sürerken arıza eklenemez (A3-K69)');
     if (!ARIZA_DURUMLARI.includes(oz.durum) || oz.run_id === null || b.beklenen_run_id === null) {
       return red(409, 'canli_calistirma_yok', 'arıza yalnız kosuyor ya da duraklatildi durumunda eklenir (A3-K82)');
     }
@@ -1405,6 +1411,7 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
       sonuc(http, { sonuc: 'ret', komut_no: no, hata: ayrinti ? { kod, ileti, ayrinti } : { kod, ileti } });
 
     const oz = dunya.ozet();
+    if (oz.durum === 'izleme') return red(409, 'izleme_etkin', 'izleme sürerken arıza kaldırılamaz (A3-K69)');
     if (!ARIZA_DURUMLARI.includes(oz.durum) || oz.run_id === null || b.beklenen_run_id === null) {
       return red(409, 'canli_calistirma_yok', 'arıza yalnız kosuyor ya da duraklatildi durumunda kaldırılır (A3-K82)');
     }
@@ -1510,9 +1517,15 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
         komutSonuclari.set(k.no, { durum: 'reddedildi', hata: { kod, ileti: kod } });
         ayrinti = { komut_no: k.no, sonuc: 'reddedildi', hata_kodu: kod };
       } else {
-        dunya.uygula(k.komut, k.govde as { carpan?: number; periyot_sayisi?: number });
-        komutSonuclari.set(k.no, { durum: 'uygulandi', uygulama_adimi: dunya.adim_no });
-        ayrinti = { komut_no: k.no, sonuc: 'uygulandi', uygulama_adimi: dunya.adim_no };
+        // İzleme komutları uygulama anında da reddedilebilir (kayıt sonunda `oynat`, aralık dışı `ara`).
+        const uygulamaReddi = dunya.uygula(k.komut, k.govde as { carpan?: number; periyot_sayisi?: number });
+        if (uygulamaReddi !== null) {
+          komutSonuclari.set(k.no, { durum: 'reddedildi', hata: { kod: uygulamaReddi, ileti: uygulamaReddi } });
+          ayrinti = { komut_no: k.no, sonuc: 'reddedildi', hata_kodu: uygulamaReddi };
+        } else {
+          komutSonuclari.set(k.no, { durum: 'uygulandi', uygulama_adimi: dunya.adim_no });
+          ayrinti = { komut_no: k.no, sonuc: 'uygulandi', uygulama_adimi: dunya.adim_no };
+        }
       }
       olayiIsle({ tur: 5, onem: 0, kaynak: 1, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti });
     }
