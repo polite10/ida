@@ -350,22 +350,33 @@ bool DalgaAlani::nokta_modeli_uygun(double d_ust, double l_maks) const noexcept
     return true;
 }
 
-double DalgaAlani::yuzey_yuksekligi(double x_n, double y_n, double t_s) const noexcept
+void DalgaAlani::zaman_fazlarini_hesapla(double t_s, std::span<double> fazlar) const noexcept
+{
+    for (std::size_t i = 0; i < on_.size(); ++i) {
+        fazlar[i] = on_[i].omega * t_s;
+    }
+}
+
+double DalgaAlani::yuzey_yuksekligi(double x_n, double y_n, double t_s,
+                                  std::span<const double> zaman_fazlari) const noexcept
 {
     double zeta = 0.0;
-    for (const OnHesap& o : on_) {
-        const double th = o.omega * t_s - (o.kx * x_n + o.ky * y_n) + o.phi;
+    for (std::size_t i = 0; i < on_.size(); ++i) {
+        const OnHesap& o = on_[i];
+        const double wt = zaman_fazlari.empty() ? o.omega * t_s : zaman_fazlari[i];
+        const double th = wt - (o.kx * x_n + o.ky * y_n) + o.phi;
         zeta += o.a * std::cos(th);
     }
     return zeta;
 }
 
-double DalgaAlani::basinc_yuksekligi(double x_n, double y_n, double z_n, double t_s) const noexcept
+double DalgaAlani::basinc_yuksekligi(const V& p_n, std::span<const double> zaman_fazlari) const noexcept
 {
-    const double z_u = std::max(-derinlik_, -z_n);
+    const double z_u = std::max(-derinlik_, -p_n.z);
     double dyn = 0.0;
-    for (const OnHesap& o : on_) {
-        const double th = o.omega * t_s - (o.kx * x_n + o.ky * y_n) + o.phi;
+    for (std::size_t i = 0; i < on_.size(); ++i) {
+        const OnHesap& o = on_[i];
+        const double th = zaman_fazlari[i] - (o.kx * p_n.x + o.ky * p_n.y) + o.phi;
         double fp = 0.0;
         if (o.derin) {
             const double kz = std::min(o.k * z_u, 10.0);
@@ -376,7 +387,7 @@ double DalgaAlani::basinc_yuksekligi(double x_n, double y_n, double z_n, double 
         }
         dyn += o.a * fp * std::cos(th);
     }
-    return z_n + dyn;
+    return p_n.z + dyn;
 }
 
 void DalgaAlani::kinematik(const V& p_n, double t_s, V& hiz, V& ivme, M& grad) const noexcept

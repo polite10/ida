@@ -21,7 +21,10 @@
 #include <Eigen/LU>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <limits>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -41,6 +44,47 @@ using X = std::array<double, kN>;   // gövde durumu (RK4 ile ilerler)
 // ayrıklaştırmayla (matris üsteli) ilerler.
 using XF = std::array<double, kIticiSayisi * ic::kAzamiFiltreDerecesi>;
 using Y = std::array<double, kIticiSayisi>;   // filtre çıkışları (havalanmadan önce), itici sırası
+
+// Komşu üçgenler aynı kenar orta noktasında aynı basıncı ister. Her poz için
+// yalnız bitleri eşit dünya koordinatlarını paylaş; kırpma yuvarlamalarına dokunma.
+class DalgaBasincTamponu {
+public:
+    void kur() { girdiler_.resize(kBoyut); }
+
+    void yeni_poz() noexcept
+    {
+        if (++poz_ == 0) {
+            std::fill(girdiler_.begin(), girdiler_.end(), Girdi{});
+            ++poz_;
+        }
+    }
+
+    double yukseklik(const V& p, const ic::DalgaAlani& dalga, std::span<const double> fazlar) noexcept
+    {
+        const Anahtar k{std::bit_cast<std::uint64_t>(p.x),
+                        std::bit_cast<std::uint64_t>(p.y),
+                        std::bit_cast<std::uint64_t>(p.z)};
+        std::uint64_t h = k[0] ^ std::rotl(k[1], 21) ^ std::rotl(k[2], 42);
+        h = (h ^ (h >> 32)) * 0x9e3779b97f4a7c15ULL;
+        Girdi& g = girdiler_[static_cast<std::size_t>(h >> (64 - kDizinBitleri))];
+        if (g.poz != poz_ || g.anahtar != k) {
+            g = {k, dalga.basinc_yuksekligi(p, fazlar), poz_};
+        }
+        return g.deger;
+    }
+
+private:
+    static constexpr int kDizinBitleri = 12;
+    static constexpr std::size_t kBoyut = std::size_t{1} << kDizinBitleri;
+    using Anahtar = std::array<std::uint64_t, 3>;
+    struct Girdi {
+        Anahtar anahtar{};
+        double deger{};
+        std::uint32_t poz{};
+    };
+    std::uint32_t poz_ = 0;
+    std::vector<Girdi> girdiler_;
+};
 
 // Yer tutucu yüzerlik ağı (04 §2.6, mimari varsayımı): tek kapalı kutu, taban 0,40 m (boy, x)
 // × 0,48 m (genişlik, y), yüksekliği hacimden, merkezi r_b'de. Gerçek BUOY_* ağları A7 ile gelir.
@@ -169,6 +213,17 @@ struct Dunya::Ic {
     ic::DalgaAlani dalga;
     mutable std::vector<V> tampon;
     mutable std::vector<double> tampon_zrel;
+    mutable DalgaBasincTamponu dalga_basinc_tamponu;
+    mutable std::vector<double> dalga_zaman_fazlari;
+    mutable double dalga_faz_zamani = std::numeric_limits<double>::quiet_NaN();
+    struct DalgaGeriGetirici {
+        std::array<std::uint64_t, kNu + 1> anahtar{};  // zaman, NED konumu ve kuaterniyon bitleri
+        V kuvvet{};
+        V moment{};
+        ic::BatikSonuc batik{};
+        bool gecerli = false;
+    };
+    mutable DalgaGeriGetirici dalga_geri_getirici;
 
     // Durum
     X x{};
@@ -207,7 +262,7 @@ struct Dunya::Ic {
     void guc_coz(const Y& y_basi);
     void esc_guncelle();
     void geri_getirici(const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc* bs) const;
-    void geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc* bs) const;
+    void geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc& bs) const;
     void yuzey_hesapla();
     Girdi girdi_kur() const;
     bool turetilmis_sonlu() const;
@@ -494,6 +549,10 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     tam_merkez_b = mom / tam_hacim;
     tampon.reserve(en_cok_kose);
     tampon_zrel.reserve(en_cok_kose);
+    if (dalga.etkin()) {
+        dalga_basinc_tamponu.kur();
+        dalga_zaman_fazlari.resize(dalga.bilesenler().size());
+    }
 
     h = static_cast<double>(s.adim_ns) * 1e-9;
 
@@ -658,7 +717,7 @@ void Dunya::Ic::geri_getirici(const V& p, const ic::M& R, V& f, V& mo, ic::Batik
 }
 
 // Dalgalı suda hidrostatik + dinamik basınç integrali ya da nokta modeli (04 §2.4).
-void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc* bs) const
+void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f, V& mo, ic::BatikSonuc& bs) const
 {
     double d_ust_en_az = HUGE_VAL;
     for (const auto& ag : aglar) {
@@ -676,11 +735,7 @@ void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f
         const V f_fk = (rho * tam_hacim) * ic::devrik_carp(R, a_fk);
         f = fb + f_fk + fg;
         mo = ic::capraz(tam_merkez_b, fb + f_fk) + ic::capraz(rg, fg);
-        if (bs != nullptr) {
-            bs->hacim = tam_hacim;
-            bs->moment = tam_hacim * p_cb;
-            bs->en_ust_derinlik = d_ust_en_az - gen_top;
-        }
+        bs = {tam_hacim, {}, d_ust_en_az - gen_top};
         return;
     }
 
@@ -689,7 +744,22 @@ void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f
     b_son.en_ust_derinlik = HUGE_VAL;
     V f_bas_n{};
     V m_bas_n{};
-    const V p0{p.x, p.y, -dalga.yuzey_yuksekligi(p.x, p.y, t_s)};
+    dalga_basinc_tamponu.yeni_poz();
+    const V p0{p.x, p.y, -dalga.yuzey_yuksekligi(p.x, p.y, t_s, dalga_zaman_fazlari)};
+
+    // Basınç momenti doğrudan integralden gelir. Hacim momentine gerek yoktur.
+    const auto ucgen_kat = [&](const V& va, const V& vb, const V& vc) {
+        b_son.hacim += dortyuzlu_hacmi_dalga(p0, va, vb, vc);
+        const V n_da = 0.5 * ic::capraz(vb - va, vc - va);
+        const V orta[3] = {0.5 * (va + vb), 0.5 * (vb + vc), 0.5 * (vc + va)};
+        for (const V& mq : orta) {
+            const double basinc = dalga_basinc_tamponu.yukseklik(mq, dalga, dalga_zaman_fazlari);
+            const double pg = rho * g * std::max(0.0, basinc);
+            const V df_n = -(pg / 3.0) * n_da;
+            f_bas_n += df_n;
+            m_bas_n += ic::capraz(mq - p, df_n);
+        }
+    };
 
     for (const auto& ag : aglar) {
         const std::size_t nk = ag.koseler.size();
@@ -697,16 +767,26 @@ void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f
         tampon_zrel.resize(nk);
         double en_az = HUGE_VAL;
         double en_cok = -HUGE_VAL;
+        bool tumu_batik = true;
         for (std::size_t i = 0; i < nk; ++i) {
             const V pw = p + R * ag.koseler[i];
             tampon[i] = pw;
-            const double zr = pw.z + dalga.yuzey_yuksekligi(pw.x, pw.y, t_s);
+            const double zr = pw.z + dalga.yuzey_yuksekligi(pw.x, pw.y, t_s, dalga_zaman_fazlari);
             tampon_zrel[i] = zr;
             en_az = std::min(en_az, zr);
             en_cok = std::max(en_cok, zr);
+            tumu_batik &= zr >= 0.0;
         }
         b_son.en_ust_derinlik = std::min(b_son.en_ust_derinlik, en_az);
         if (en_cok <= 0.0) {
+            continue;
+        }
+        if (tumu_batik) {
+            for (const auto& u : ag.ucgenler) {
+                ucgen_kat(tampon[static_cast<std::size_t>(u[0])],
+                          tampon[static_cast<std::size_t>(u[1])],
+                          tampon[static_cast<std::size_t>(u[2])]);
+            }
             continue;
         }
         for (const auto& u : ag.ucgenler) {
@@ -730,30 +810,14 @@ void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f
                 }
             }
             for (int kk = 1; kk + 1 < nv; ++kk) {
-                const V& va = cokgen[0];
-                const V& vb = cokgen[kk];
-                const V& vc = cokgen[kk + 1];
-                const double dv = dortyuzlu_hacmi_dalga(p0, va, vb, vc);
-                b_son.hacim += dv;
-                b_son.moment += (dv / 4.0) * (p0 + va + vb + vc);
-                const V n_da = 0.5 * ic::capraz(vb - va, vc - va);
-                const V orta[3] = {0.5 * (va + vb), 0.5 * (vb + vc), 0.5 * (vc + va)};
-                for (int qi = 0; qi < 3; ++qi) {
-                    const V& mq = orta[qi];
-                    const double pg = rho * g * std::max(0.0, dalga.basinc_yuksekligi(mq.x, mq.y, mq.z, t_s));
-                    const V df_n = -(pg / 3.0) * n_da;
-                    f_bas_n += df_n;
-                    m_bas_n += ic::capraz(mq - p, df_n);
-                }
+                ucgen_kat(cokgen[0], cokgen[kk], cokgen[kk + 1]);
             }
         }
     }
     b_son.hacim = std::clamp(b_son.hacim, 0.0, tam_hacim);
     f = ic::devrik_carp(R, f_bas_n) + fg;
     mo = ic::devrik_carp(R, m_bas_n) + ic::capraz(rg, fg);
-    if (bs != nullptr) {
-        *bs = b_son;
-    }
+    bs = b_son;
 }
 
 void Dunya::Ic::turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const
@@ -770,7 +834,26 @@ void Dunya::Ic::turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const
     ic::BatikSonuc bs;
     V f, mo;
     if (dalga_var) {
-        geri_getirici_dalga(t_s, p, R, f, mo, &bs);
+        if (t_s != dalga_faz_zamani) {
+            dalga.zaman_fazlarini_hesapla(t_s, dalga_zaman_fazlari);
+            dalga_faz_zamani = t_s;
+        }
+        // Adım sonu çıktısı ile sıradaki RK4 başlangıcı aynı zaman ve pozu kullanır.
+        // Bu integral, bu dünyanın kurulumda sabitlenen ağ ve ortamına bağlıdır.
+        auto& onceki = dalga_geri_getirici;
+        decltype(onceki.anahtar) anahtar;
+        anahtar[0] = std::bit_cast<std::uint64_t>(t_s);
+        for (std::size_t i = 0; i < kNu; ++i) {
+            anahtar[i + 1] = std::bit_cast<std::uint64_t>(xs[i]);
+        }
+        if (!onceki.gecerli || onceki.anahtar != anahtar) {
+            geri_getirici_dalga(t_s, p, R, onceki.kuvvet, onceki.moment, onceki.batik);
+            onceki.anahtar = anahtar;
+            onceki.gecerli = true;
+        }
+        f = onceki.kuvvet;
+        mo = onceki.moment;
+        bs = onceki.batik;
     } else {
         geri_getirici(p, R, f, mo, &bs);
     }
@@ -783,7 +866,7 @@ void Dunya::Ic::turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const
         double derinlik = 0.0;
         if (dalga_var) {
             const V p_it = p + R * r_i[u];
-            derinlik = p_it.z + dalga.yuzey_yuksekligi(p_it.x, p_it.y, t_s);
+            derinlik = p_it.z + dalga.yuzey_yuksekligi(p_it.x, p_it.y, t_s, dalga_zaman_fazlari);
         } else {
             derinlik = p.z + R.m[2][0] * r_i[u].x + R.m[2][1] * r_i[u].y + R.m[2][2] * r_i[u].z;
         }

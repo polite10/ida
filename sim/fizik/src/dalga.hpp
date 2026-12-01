@@ -13,6 +13,7 @@
 #include "vek.hpp"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -32,11 +33,16 @@ public:
     // 04 §2.4 nokta modeli ikinci koşulu: her bileşen için F_p,i(−d_ust) ≤ 0,01 ya da k_i · L_maks ≤ 2π/5.
     bool nokta_modeli_uygun(double d_ust, double l_maks) const noexcept;
 
+    // RK4 aşama zamanı ortak olduğunda ω · t terimini noktalardan bağımsız hesapla.
+    // Fazın diğer terimleri, yuvarlama sırasını korumak için nokta sorgusunda eklenir.
+    void zaman_fazlarini_hesapla(double t_s, std::span<double> fazlar) const noexcept;
+
     // Yerel yüzey yüksekliği ζ(x, y, t), ortalama yüzeye göre yukarı pozitif (m).
-    double yuzey_yuksekligi(double x_n, double y_n, double t_s) const noexcept;
+    double yuzey_yuksekligi(double x_n, double y_n, double t_s,
+                            std::span<const double> zaman_fazlari = {}) const noexcept;
 
     // Basınç yüksekliği (p − p_atm)/(ρ g) = z_n + Σ_i a_i · F_p,i(−z_n) · cos θ_i (m; 04 §2.4).
-    double basinc_yuksekligi(double x_n, double y_n, double z_n, double t_s) const noexcept;
+    double basinc_yuksekligi(const V& p_n, std::span<const double> zaman_fazlari) const noexcept;
 
     // Dalga yörünge hızı v_w (NED, m/s; akıntı hariç).
     V yorunge_hizi(const V& p_n, double t_s) const noexcept;
