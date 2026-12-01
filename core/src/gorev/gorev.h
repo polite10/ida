@@ -83,6 +83,17 @@ typedef struct {
     float dikey_hiz;   /* m/s, referansın hız sınırı (> 0)                                  */
 } ida_gor_hedef_t;
 
+/* Tarama deseni: yalnız yürütücünün iç durumu, A4 alanı değildir. */
+typedef struct {
+    uint8_t asama; /* 0 yaklaşma, 1 düz hat, 2 yarım daire */
+    uint8_t hat;
+    uint8_t yay;
+    float bas_ne[2];
+    float tur_ref;
+    float tur_olculen;
+    float son_yon;
+} ida_gor_tarama_t;
+
 typedef struct {
     /* Yürürlükteki görev */
     ida_gor_oge_t oge[IDA_GOR_GOREV_AZAMI];
@@ -101,6 +112,9 @@ typedef struct {
     bool iptal_bekliyor;       /* görevin iptal isteği arıza mandalına alınmadı               */
     bool gorev_bas_var;
     bool son_now_var;
+    bool acil_olcum_bekle;     /* gevşeten ızgara tick'inden sonra ilk yeni ölçümü bekle */
+    int64_t son_olcum_ns;      /* son kabulün ölçüm zamanı; duvar saatiyle karşılaştırılmaz */
+    bool acil_izi;             /* reddedilen çağrıdaki acil dönem de kabulde tüketilir */
     bool onceki_yol;           /* önceki öğe yol noktasıydı: bacak onun hedefinden başlar     */
     bool bant_say;             /* DIVE_TO bandı sayılıyor / HOLD'da önceki RUNNING adımı içerideydi */
     bool dr_son_var;
@@ -126,6 +140,7 @@ typedef struct {
     float durak_d;
     float durak_yon;
     ida_gor_hedef_t hedef;
+    ida_gor_tarama_t tarama;
 } ida_gor_gorev_t;
 
 /* ---- Modül durumu ------------------------------------------------------------------------ */
@@ -209,6 +224,9 @@ typedef struct {
     ida_gor_gorev_t gv;
 } ida_gor_t;
 
+/* Her çağrıda (b)/(b3) sonrası, out NULL ve ret dahil: öğe ilerlemesinin acil izi. */
+void ida_gor_acil_izle(ida_gor_t *g, const ida_emn_t *yetki);
+
 void ida_gor_kur(ida_gor_t *g);
 void ida_gor_oturum_basi(ida_gor_t *g);
 /* Kabul edilen BATT ve LEAK örnekleri (A4-K76). */
@@ -225,6 +243,7 @@ void ida_gor_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *
 bool ida_gor_daraldi(const ida_gor_t *g);
 uint8_t ida_gor_fs_duzey(const ida_gor_t *g);      /* IDA_FS_* */
 uint32_t ida_gor_fs_nedenleri(const ida_gor_t *g); /* IDA_FSR_* (IMU_LAG çerçevece eklenir) */
+bool ida_gor_gcs_kayip(const ida_gor_t *g);        /* W5-K72: etkin GCS_1 koşulu */
 /* status'un görev alanları: regime, phase, mission_state, mission_item. */
 void ida_gor_durum(const ida_gor_t *g, ida_status_t *st);
 bool ida_gor_tutarli(const ida_gor_t *g);

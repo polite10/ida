@@ -81,7 +81,11 @@ bool gecis_gecerli(CalistirmaDurumu d, KomutTuru t)
     }
 }
 
-bool calistirma_mi(KomutTuru t) { return t != KomutTuru::emniyet_degistir && t != KomutTuru::yer_istasyonu_komut; }
+bool calistirma_mi(KomutTuru t)
+{
+    return t != KomutTuru::emniyet_degistir && t != KomutTuru::yer_istasyonu_komut && t != KomutTuru::ariza_ekle &&
+           t != KomutTuru::ariza_kaldir;
+}
 
 }  // namespace a3b
 
@@ -90,16 +94,17 @@ using a3b::canli;
 using a3b::durum_adi;
 using a3b::gecis_gecerli;
 
-A3Alici::A3Alici(bool hil) : hil_(hil), halka_(kGenelKuyruk + 1u)
+A3Alici::A3Alici(bool hil, bool bariyer) : hil_(hil), halka_(kGenelKuyruk + 1u)
 {
     AnlikPod p;
-    p.kip = static_cast<std::uint8_t>(hil ? a3::ZamanKipi::hil_1x : a3::ZamanKipi::sil);
+    p.kip = static_cast<std::uint8_t>(!hil ? a3::ZamanKipi::sil
+                                           : (bariyer ? a3::ZamanKipi::hil_bariyer : a3::ZamanKipi::hil_1x));
     tampon_.fill(p);
 }
 
 A3Alici::~A3Alici() = default;
 
-void A3Alici::kip_ayarla(bool hil)
+void A3Alici::kip_ayarla(bool hil, bool /*bariyer: ilk görüntüden sonrasını dünya yazar*/)
 {
     // Yeni dünya başka kipte olabilir (senaryo/yukle). Okuma `al` içinde aynı kilit altındadır.
     std::lock_guard<std::mutex> kl(uretici_m_);
@@ -401,6 +406,25 @@ AlimSonucu A3Alici::al(const Komut& k)
     if (calistirma_mi(k.tur)) {
         if (const std::optional<AlimSonucu> r = calistirma_denetle_(k, a)) {
             return *r;
+        }
+        return kuyruga(k, a3b::YiKarsilik{});
+    }
+    if (k.tur == KomutTuru::ariza_ekle || k.tur == KomutTuru::ariza_kaldir) {
+        // A3-K69, K82: arıza enjeksiyonu yalnız kosuyor ya da duraklatildi durumunda, canlı çalıştırmada.
+        if (a.durum == CalistirmaDurumu::izleme) {
+            return ret("izleme_etkin", "izleme kipinde arıza değiştirilemez (A3-K69)");
+        }
+        if (a.kip == a3::ZamanKipi::tekrar_girdi_sil || a.kip == a3::ZamanKipi::tekrar_yeniden_kurma) {
+            return ret("tekrar_kipinde_yasak", "tekrar kipinde arıza değiştirilemez (A3-K69, K82)");
+        }
+        if (!k.beklenen_run_id) {
+            return ret("canli_calistirma_yok", "canlı çalıştırma gerektiren uçta beklenen_run_id null (A3-K54, K82)");
+        }
+        if (!a.run_id || (a.durum != CalistirmaDurumu::kosuyor && a.durum != CalistirmaDurumu::duraklatildi)) {
+            return ret("canli_calistirma_yok", "arıza yalnız kosuyor ya da duraklatildi durumunda değiştirilir (A3-K82)");
+        }
+        if (!run_uyar) {
+            return run_ret();
         }
         return kuyruga(k, a3b::YiKarsilik{});
     }

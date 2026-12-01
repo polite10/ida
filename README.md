@@ -4,11 +4,34 @@ Tek bir hibrit insansız deniz aracı (su üstünde seyreden ve dalabilen tek ar
 
 ## Durum
 
-**Araştırma aşaması tamamlandı.** Bu depoda henüz ürün kodu yok. On üç araştırma raporu yazıldı, her biri bağımsız bir model tarafından doğrulandı ve düzeltmeler tek belgede toplandı. Mimari iskelet ve dokuz bölüm taslak olarak yazıldı (`docs/mimari/`); incelemelerden çıkan açık bulgular `docs/mimari/acik-bulgular.md` belgesinde toplandı; mimari 2026-11-14'te bilinen açık bulgularla onaylandı; ölçüm prototipleri aşaması (W0) başladı; ürün kodu henüz yok. Ölçüm prototipleri (W0) büyük ölçüde tamamlandı; arayüz sözleşmeleri (W1) yazılıyor; ürün kodu henüz yok.
+2026-11-29 itibarıyla; ayrıntılı ve güncel durum [docs/DURUM.md](docs/DURUM.md) belgesindedir.
+
+Araştırma (on üç rapor, her biri bağımsız doğrulandı) ve mimari tamamlandı; mimari 2026-11-14'te bilinen açık bulgularla onaylandı. Arayüz sözleşmeleri (A1–A8, `docs/sozlesmeler/`) 2026-11-21'de 1.0 olarak donduruldu; sonraki düzeltmeler küçük sürüm notu olarak eklendi (A1 1.0.2, A2 1.0.1, A3 1.0.2, A4 1.0.2, A5 1.0.1, A6 1.0.1, A7 1.0, A8 1.0). Kimi notları kod henüz uygulamıyor; bunlar notta "uygulama bekliyor" diye yazılıdır. Uygulama sürüyor.
+
+Depoda bulunan parçalar (ayrıntı ve sınırlar ilgili `BENIOKU.md` dosyalarında):
+
+| Parça | İçerik |
+|---|---|
+| Ortak çekirdek ([core/](core/BENIOKU.md)) | Kestirim (yönelim, derinlik; DVL ve GNSS ile yatay hız ve konum), kontrol ve itki tahsisi, görev yükleme ve yürütme, atış kontrolünün emniyet zinciri. Kartta ve kartsız koşuda aynı kaynak |
+| Kart yazılımı ([firmware/](firmware/BENIOKU.md)) | ST-LINK sanal seri portundan simülatör oturumu (A1) ve kalıcı bellek; kartta alınan ölçümler `docs/DURUM.md` ve `docs/olcumler/` altında |
+| Sim sunucusu ([sim/sunucu/](sim/sunucu/BENIOKU.md)) | Başsız `ida_sim`: fizik, sensör modelleri, sonar (Ping1D, Ping360; sade kademe), kartsız (SIL) ve kartlı (HIL) çalışma, senaryo dosyası (A5), web panelleri için A3 sunucusu, görselleştirici için A2 sunucusu, kayıt dosyası (A6). Kartsız çekirdek koşucusu `ida_sil` |
+| Görselleştirici ([viz/](viz/BENIOKU.md)) | Godot 4.7.2 ile 3B görünüm; `ida_sim`'e bağlanır. Bugün fizik dünyasından yalnız araç gövdesi yayınlanır |
+| Web panelleri ([web/](web/BENIOKU.md)) | Durum, grafik, harita, sonar, atış, emniyet girdileri ve senaryo panelleri |
+
+Henüz olmayanlar:
+
+- Kamera hattı (görselleştiriciden kare teslimi ve kamera algılama bileşeni).
+- Tekrar oynatma: kayıt dosyası yazılıyor, tekrar sürücüleri yok.
+- Kartta sonar işleme: kart sonar iletilerini denetleyip sayar; çekirdekteki sonar işleme yer tutucudur. Kart ekranında sonar haritası ayrı bir daldadır (`is/w5-kart-ekran`; 2026-11-29'da `main`'de değil, fiziksel panel doğrulanmadı).
+- Hedef Windows bilgisayarında deneme: Windows derlemesi otomatik derlemede yapılır; `viz/calistir.ps1` gerçek bir Windows makinesinde koşturulmadı.
+
+**Açık sorunlar.** 2026-11-28 tarihli bağımsız statik incelemeler açık kritik bulgular bildirdi; aralarında acil durdurmanın çekirdekte geç uygulanabilmesi ve çalıştırmayı sıfırlamanın başlangıç emniyet girdisini koruyamayabilmesi vardır. Bulgular testle yeniden üretilmedi. Karar günlüğündeki K35 gereği testler şimdilik duruyor. İnceleme kayıtları `docs/gorevler/inceleme/` altında, özet `docs/DURUM.md`'dedir.
 
 Proje bir araştırma ödevidir; bir yarışmaya hazırlık değildir. Raporlar başlangıçta yarışma varsayımıyla yazıldı; yarışma kurallarına dayalı çıkarımlar tasarımı bağlamaz.
 
 ## Proje özeti
+
+Aşağıdakiler projenin hedef kapsamıdır; bugün neyin bulunduğu yukarıdaki "Durum" bölümündedir.
 
 - Gerçek otopilot yazılımı bir STM32 kartında koşar; deniz, araç dinamiği, sensörler (sonar dahil) ve aktüatörler PC'de simüle edilir.
 - Aynı çekirdek kod PC'de de derlenir; kart olmadan geliştirme ve otomatik test yapılabilir.
@@ -60,33 +83,36 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir.
 
 ```
 core/                ortak çekirdek (ISO C17; kart ve SIL aynı kaynak)
-firmware/            kart yazılımı (C; STM32U5A9J-DK); third_party/ ST kütüphaneleri (W3)
-protocol/            A1 MAVLink dialect'i ve komut kataloğu; ida_link (W2)
-sim/                 sim sunucusu (C++20)
-viz/                 Godot projesi ve GDExtension (W5)
-web/                 web panelleri (W5)
+firmware/            kart yazılımı (C; STM32U5A9J-DK); third_party/ ST kütüphaneleri
+protocol/            A1 MAVLink dialect'i, komut kataloğu ve ida_link
+sim/                 sim sunucusu ve kitaplıkları (C++20): fizik, sensor, sonar, kopru,
+                     senaryo, sunucu, sil, a2, a3, kayit
+viz/                 görselleştirici: Godot projesi, GDExtension ve A2 istemcisi
+web/                 web panelleri (A3 istemcisi)
 scenarios/           senaryo ve araç tanım dosyaları (A5)
 assets/              sahne ve model varlıkları (A7)
-tests/               bütünleme, duman ve denetim testleri; kabul/ (W2 sonrası)
+tests/               bütünleme, duman, zincir ve sözleşme başlığı testleri; kabul/ bağımsız
+                     kabul testleri
 tools/               yardımcı betikler; denetim/ derleme ve depo denetimleri, ci/ otomatik
                      derleme betikleri, olcum/ W0 ölçüm prototipleri (ürün kodu değil)
 cmake/               araç zinciri ve ortak CMake dosyaları
-.github/workflows/   otomatik derleme (Windows x64 her gönderimde, macOS arm64 `ci-mac`
-                     etiketiyle) ve belge denetimi (Linux koşucusunda; ürün derlemesi değil)
+vcpkg-overlay/       depo içi vcpkg portları
+.github/workflows/   otomatik derleme, web ve belge denetimi iş akışları
 docs/DURUM.md        projenin şu anki durumu ve sıradaki adım
 docs/mimari/         mimari belgeler ve açık bulgular kaydı
+docs/kilavuz/        operatör kılavuzu (KULLANIM.md: canlı gösterimin kurulumu ve kullanımı)
 docs/sozlesmeler/    arayüz sözleşmeleri (A1–A8)
-docs/gorevler/       görev belgeleri
+docs/gorevler/       görev belgeleri ve kod inceleme kayıtları
 docs/olcumler/       ölçüm raporları
 docs/research/       ham araştırma raporları ve 00 numaralı düzeltme belgesi
 AGENTS.md            yapay zeka agent'ları için çalışma kuralları
 ```
 
-Her kod dizininde amacını anlatan kısa bir `BENIOKU.md` vardır.
+Her kod dizininde amacını anlatan kısa bir `BENIOKU.md` vardır. İskelet ile bir sözleşme çelişirse sözleşme geçerlidir.
 
 ## Derleme
 
-Gerekenler: CMake 3.25 ya da üstü, Ninja, Python 3 (derleme zamanında MAVLink kod üreteci için). Ön ayarlar `CMakePresets.json`'dadır; derleme dizini `build/<ön-ayar>/`'dır.
+Gerekenler: CMake 3.25 ya da üstü, Ninja, Python 3.9 ya da üstü (derleme zamanında kod üreteçleri için). Ön ayarlar `CMakePresets.json`'dadır; derleme dizini `build/<ön-ayar>/`'dır.
 
 ```
 cmake --preset host-debug        # PC (macOS: Apple Clang, Windows: MSVC geliştirici ortamında)
@@ -94,7 +120,7 @@ cmake --build --preset host-debug
 ctest --preset host-debug
 ```
 
-Öteki PC ön ayarları: `host-asan` (ASan, Clang'da UBSan ile), `host-release`. vcpkg bağımlılıkları için `VCPKG_ROOT` ortam değişkeni vcpkg'nin köküne işaret etmelidir; verilmezse bağımlılık duman testi atlanır (otomatik derlemede zorunludur).
+Öteki PC ön ayarları: `host-asan` (ASan, Clang'da UBSan ile), `host-release`. PC bağımlılıkları kökteki `vcpkg.json`'dadır ve `VCPKG_ROOT` ortam değişkeni vcpkg'nin köküne işaret etmelidir. Verilmezse vcpkg isteyen dizinler (`sim/fizik`, `sim/senaryo`, `sim/kayit`, `sim/sunucu`, `tests/zincir`, `tests/butunleme`) ve bağımlılık duman testi atlanır; yani **`ida_sim` derlenmez** (otomatik derlemede bağımlılıklar zorunludur).
 
 Kart için (kartsız derleme; yükleme bu ön ayarların işi değildir):
 
@@ -105,11 +131,59 @@ cmake --build --preset fw-debug
 ctest --preset fw-debug          # bellek ayırma denetimleri
 ```
 
-Denetimler: `python3 -I tools/denetim/belge-denetimi.py` (belge ve depo), `tools/denetim/statik-analiz.sh` (clang-tidy, cppcheck). Otomatik derleme (`.github/workflows/`): Windows x64 derleme işi ve belge denetimi her pull request gönderiminde koşar; macOS arm64 derleme işi kota nedeniyle yalnız PR'a `ci-mac` etiketi eklendiğinde (ya da elle) koşar, çünkü her iş Mac'te yerelde de derlenip test edilir. Ayrıntı iş akışı dosyalarının başındaki yorumdadır.
+Karta yükleme (macOS) `firmware/araclar/yukle.sh <ön-ayar>` iledir; araç yolları ve öteki kart araçları [firmware/BENIOKU.md](firmware/BENIOKU.md)'dedir.
+
+Denetimler: `python3 -I tools/denetim/belge-denetimi.py` (belge ve depo), `tools/denetim/statik-analiz.sh` (clang-tidy, cppcheck). Otomatik derleme (`.github/workflows/`): Windows x64 derlemesi kod değiştiren pull request gönderimlerinde (yalnız belge değiştiren gönderimde koşmaz), belge denetimi her pull request'te, web testleri `web/` ya da sözleşme belgeleri değişince, görselleştiricinin Windows derlemesi `viz/` değişince koşar; macOS arm64 derlemesi kota nedeniyle yalnız PR'a `ci-mac` etiketi eklendiğinde (ya da elle) koşar. Ayrıntı iş akışı dosyalarının başındaki yorumdadır.
+
+## Çalıştırma
+
+**Tek komutla canlı gösterim** (sim + web panelleri + 3B pencere; Ctrl-C hepsini kapatır). Önce bir kez derleme gerekir (sim, web, 3B eklentisi, Godot: ön koşullar ve komutlar [docs/kilavuz/KULLANIM.md](docs/kilavuz/KULLANIM.md)'de); betik eksik olanı ve onu üreten komutu söyleyip çıkar, kendiliğinden derlemez. Komutlar depo kökünden verilir.
+
+```
+tools/canli.sh --sil      # macOS, kartsız (SIL): açık deniz senaryosu, paneller tarayıcıda, 3B pencere
+tools/canli.sh            # macOS, kartlı (HIL): ST-LINK sanal seri portu kendiliğinden bulunur
+tools\canli.ps1 -Sil      # Windows (bu betik Windows'ta henüz koşturulmadı)
+```
+
+Çalıştırma `--a3-bekle` gereği panelden `Başlat` ile başlar; 3B pencere de o zaman bağlanır. Seçenekler (`--3b-yok`, `--tarayici-yok`, `--seri`, `--senaryo`, `--kademe`, `--kayit-dizini`), panellerin anlamı, sanal acil durdurma, 3B tuşları ve sık görülen sorunlar [docs/kilavuz/KULLANIM.md](docs/kilavuz/KULLANIM.md)'dedir. Varsayılan senaryolar `scenarios/gorev-acik-su-hil.toml` ve eşi `scenarios/gorev-acik-su-sil.toml`'dır (600 s: yüzeyde kısa seyir, 3 m'ye dalış, dört noktalı güzergâhta iki tur, yüzeye çıkış, `DISARM`; sonar açık).
+
+**Parça parça (elle).** Aşağıdakiler `host-release` derlemesini varsayar (`cmake --preset host-release && cmake --build --preset host-release`).
+
+```
+# Kartsız (SIL), senaryo dosyasından, CSV çıktısıyla
+build/host-release/sim/sunucu/ida_sim --senaryo scenarios/z1.toml --csv z1.csv
+
+# Kartlı (HIL); kart yazılımı yüklü, bağlantı ST-LINK sanal seri portundan
+build/host-release/sim/sunucu/ida_sim --senaryo scenarios/z1-hil.toml --seri /dev/cu.usbmodemXXXX
+
+# Web panelleriyle (açılış adresi standart çıktıya yazılır)
+(cd web && npm ci && npm run derle)
+build/host-release/sim/sunucu/ida_sim --senaryo scenarios/gorev-havuz.toml --sil-hiz 1 \
+    --a3-port 47100 --a3-kok web/dist
+
+# 3B görünüm ve web birlikte (macOS; Godot 4.7.2 ikilisinin yolu GODOT değişkeninde)
+IDA_SIM_SECENEKLER="--a3-port 47100 --a3-kok web/dist" viz/calistir.sh --sim scenarios/gorev-havuz-3b.toml
+```
+
+Seçeneklerin tamamı ve sınırlar [sim/sunucu/BENIOKU.md](sim/sunucu/BENIOKU.md), [viz/BENIOKU.md](viz/BENIOKU.md) ve [web/BENIOKU.md](web/BENIOKU.md) dosyalarındadır (sahte veriyle panel geliştirme de oradadır).
+
+## Windows paketi
+
+Windows x64 Native Tools ortamında `VCPKG_ROOT` ayarlıyken depo kökünden çalıştırın.
+
+```powershell
+cmake --preset host-release -DIDA_VIZ=ON
+cmake --build --preset host-release --target ida_sim ida_sil ida_viz_eklenti
+npm --prefix web ci
+npm --prefix web run derle
+.\tools\paket.ps1
+```
+
+`out/ida-windows-x64.zip` dosyasını çıkarın. Paketin kökünde `.\calistir.ps1 -Sil -UcBoyutYok` ile kartsız çalıştırın ve panelde **Başlat**'a basın. 3B için `-Godot` ile ayrı hazırladığınız Godot 4.7.2 x64 ikilisinin yolunu verin. Varsayılan 3B kademe `sade` olur. Kartlı kip, ST-LINK sanal seri portunu otomatik arar ve `-Seri COMx` ile elle seçim yapılabilir. Hedef makinede Visual C++ 2015–2022 Redistributable (x64) gerekir. Windows'ta doğrulanmadı. [Paketleme raporu](docs/gorevler/inceleme/W5-paket-windows-rapor.md)
 
 ## Çalışma yöntemi
 
-Araştırma, bağımsız doğrulama, düzeltme belgesi, mimari ve uygulama sırasıyla ilerler. Araştırma ve uygulama işlerini yapay zeka agent'ları yürütür; her çıktı ikinci bir model tarafından denetlenir. Web araştırmasıyla kapanmayan sorular kart üzerinde ya da prototiple ölçülür. Ayrıntılar [AGENTS.md](AGENTS.md) dosyasında.
+Araştırma, bağımsız doğrulama, düzeltme belgesi, mimari ve uygulama sırasıyla ilerler. Araştırma ve uygulama işlerini yapay zeka agent'ları yürütür; kural, her çıktının yazandan farklı bir model tarafından denetlenmesidir (ertelenen kod incelemeleri `docs/gorevler/W5-ortak.md`'deki inceleme borcu listesindedir). Web araştırmasıyla kapanmayan sorular kart üzerinde ya da prototiple ölçülür. Ayrıntılar [AGENTS.md](AGENTS.md) dosyasında.
 
 Yeni bir raporu doğrulatmak için:
 

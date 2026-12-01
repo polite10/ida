@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Sürüm | 1.0 (donduruldu, 2026-11-21) |
+| Sürüm | 1.0.1 (2026-11-29; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0 2026-11-21'de donduruldu; tel sürümü ve `sim/include/ida/a2_wire.h` değişmedi |
 | Durum | **Donduruldu (2026-11-21; kullanıcı kararı K20).** Fark incelemesi turunun (D-17…D-27) düzeltmeleri sol'a yeniden incelettirilmedi; kalan hatalar uygulama sırasında bulunur ve küçük sürüm artışıyla (1.0.x) düzeltilir. |
 | Görev | `docs/gorevler/W1-A2A7.md`; ortak kurallar `docs/gorevler/W1-ortak.md` |
 | Makinece okunur tanım | `sim/include/ida/a2_wire.h` (bayt düzeni; bu belgeyle çelişemez) |
@@ -112,6 +112,8 @@ Sınırlar (mimari seçimi): `n ≤ 64` gövde, `m ≤ 256` dalga bileşeni, `c 
 | `pencere_cizilebilir` | u8 | bağlanma anında pencere çizilebilir mi | 0/1 | 0 sayılır |
 | `surec_kimligi` | u32 | işletim sistemi süreç kimliği (tanı için) | herhangi | — |
 | `godot_surumu`, `uzanti_surumu`, `gpu_adi` | metin | tanı ve kayıt için | UTF-8, NUL ile biter | NUL yoksa `ret(protokol)` |
+
+**1.0.1 notu (W5-K34):** Bu tablonun "Geçersizse" sütunundaki `ret(protokol)`, A2-K06'nın genel `veda(protokol_hatasi)` kuralının önüne geçer (A2-K06'nın 1.0.1 notu).
 
 **`Hosgeldin`** (sim → görselleştirici)
 
@@ -373,11 +375,13 @@ Halka hiçbir koşulda poz, montaj, iç parametre, hedef konumu ya da başka bir
 ### 4.1 Taşıma
 
 - **A2-K01.** Sim, durum kanalını yalnız `127.0.0.1` adresinde bir TCP dinleyicisi olarak açar; varsayılan port 47210'dur (mimari seçimi: IANA kayıt defterinde 47101–47556 aralığı atanmamış; macOS ve Windows'un geçici port aralığı 49152–65535'in dışında; Microsoft KB 929851). Port sim yapılandırmasından değiştirilir (A2-K93); başka bir arabirime bağlanılmaz.
+  - **1.0.1 notu (W5-K31) — `ida_sim` A2'yi yalnız `--a2-port` ile açar:** `ida_sim` A2 dinleyicisini yalnız `--a2-port <n>` verildiğinde açar (A3'teki `--a3-port` ile aynı düzen); seçenek yokken sahiplik kilidi alınmaz, dinleyici açılmaz, davranış ve çıktılar A2'nin bağlanmasından öncekiyle bayt bayt aynıdır. Bu maddedeki "varsayılan port" dinlemesi `ida_sim`'de bu yüzden kendiliğinden başlamaz. Gerekçe: var olan testler ve kart koşuları eşzamanlı çalışır; varsayılanın açık olması kilit ve port yarışına yol açar. Varsayılanın açılması, laboratuvar uygulaması süreçleri başlatır hâle gelince yeniden ele alınır. `kalite.gorunum = "kapali"` iken `--a2-port` verilirse dinleyici açılmaz ve tek satır bilgi yazılır (A2-K02).
 - **A2-K02.** 3B görünüm kademesi kapalıysa sim A2 dinleyicisini açmaz ve kamera kademesi kapalı olmak zorundadır (A5 doğrulaması; §6).
 - **A2-K03.** Sim aynı anda en çok bir görselleştirici bağlantısı tutar; ikinci bir bağlantıya `ret(mesgul)` gönderir ve onu kapatır, mevcut oturumu etkilemez.
 - **A2-K04.** İki taraf bağlantı kurulur kurulmaz sokette `TCP_NODELAY` ayarlar.
 - **A2-K05.** Dinleyici açılamazsa (port kullanımda) sim çalışmayı A2'siz sürdürür, durumu A3'e bildirir ve her kamera periyodunu `gorsellestirici_yok` nedeniyle düşen kare sayar.
 - **A2-K06.** Alıcı; sihirli sayı yanlış, tür bilinmiyor, `bayraklar ≠ 0`, `yuk_bayt` türün beklenen boyutundan (§3.2) farklı ya da 1 048 576'dan büyük, metin alanında NUL yok, sayı alanı §3'teki sınırı aşıyor ise `veda(protokol_hatasi)` gönderir ve bağlantıyı kapatır.
+  - **1.0.1 notu (W5-K34) — `merhaba` alan hatalarında `ret(protokol)`:** `merhaba`nın alan hatalarında (geçersiz `platform` ya da `cizici`, NUL ile bitmeyen metin) sim `ret(protokol)` gönderir; §3.3'ün tablosu bu maddenin önüne geçer. Başlık ve sıra hataları bu maddeye ve A2-K07'ye göre `veda(protokol_hatasi)` almayı sürdürür; ana sürüm öteki alanlardan önce değerlendirilir (A2-K11).
 - **A2-K07.** Her yönde ilk iletinin `sira` değeri 0'dır ve gönderen her iletide 1 artırır. Alıcı kesin artışı denetler; azalan ya da yinelenen sıra protokol hatasıdır. Sim → görselleştirici yönünde boşluk yalnız A2-K25 ve A2-K26'daki `durum` seyreltmesinden doğar; görselleştirici boşlukları sayar, hata saymaz. Görselleştirici → sim yönünde boşluk protokol hatasıdır.
 - **A2-K08.** `*_duvar_ns` alanlarının hepsi §2'deki duvar saatiyle doldurulur.
 
@@ -389,6 +393,7 @@ Halka hiçbir koşulda poz, montaj, iç parametre, hedef konumu ya da başka bir
 - **A2-K13.** Görselleştirici `manifest_yolu`ndaki dosyayı okur, baytlarının SHA-256'sını hesaplar (A7-K05), sahneyi A7 kurallarıyla kurar (A7-K53), her kameranın halkasını eşleyip başlığını doğrular (A2-K74) ve `hazir` gönderir. Herhangi bir adım başarısızsa `hazir.durum` ilgili hata kodunu taşır (§5).
 - **A2-K14.** Sim `hazir.manifest_sha256`yı kendi özetiyle bayt bayt karşılaştırır. Özetler farklıysa ya da `hazir.durum ≠ 0` ise sim `ret(manifest)` (halka hatasında `ret(halka)`) gönderir, bağlantıyı kapatır ve o oturumda hiçbir kamera isteği göndermez.
 - **A2-K15.** `hosgeldin`'den sonra 120 s (duvar saati; mimari seçimi: sahne yükleme ve ilk gölgelendirici derlemesi için; Metal derleme süresi ayrıca ölçülecek, 12.9) içinde `hazir` gelmezse sim `ret(zaman_asimi)` gönderir ve kapatır.
+  - **1.0.1 notu (W5-K28):** `hazir` beklenen bu 120 s'lik pencerede de A2-K62'nin 3 s'lik ölü sayma ölçütü işler (A2-K62'nin 1.0.1 notu).
 - **A2-K16.** Görselleştirici `ret(surum)` ya da `ret(manifest)` aldıktan sonra kendiliğinden yeniden bağlanmaz ve nedeni kullanıcıya gösterir; diğer ret ve kapanmalardan sonra A2-K63 geçerlidir.
 - **A2-K17.** El sıkışma sırasında ve sonrasında sim hiçbir adımı görselleştirici yüzünden bekletmez (A2-K47).
 
@@ -396,11 +401,15 @@ Halka hiçbir koşulda poz, montaj, iç parametre, hedef konumu ya da başka bir
 
 - **A2-K20.** Sim, `durum` iletisini sim zamanında 60 Hz takvimle gönderir (mimari seçimi; 07 §3.2); takvim 04'ün rasyonel zamanlayıcısıyla en yakın adım sınırına bağlanır (ardışık iletiler arası 13 ya da 14 adım, en çok 0,625 ms sapma; hesap: 16,67 ms / 1,25 ms = 13⅓).
 - **A2-K21.** **Süreklilik sınırı (tek tanım).** `T` anındaki bir olay, `T` ile başlayan fizik adımının başında uygulanır; `T` zamanlı her durum (`durum` iletisi, kamera isteğindeki gövde durumu) olaydan **sonraki** durumu taşır. Doğan bir gövdenin ilk `sureklilik_no` değeri 0'dır; yaşayan bir gövdenin numarası, `T` adımının başında darbe (fırlatma geri tepmesi), kütle durumu değişimi ya da tekrar oynatmada atlama varsa, aynı adımda birden çok neden olsa da, `T` zamanlı durumda tam 1 artmış olarak görünür. Bir gövdenin sürekliliği `T`'de değiştiyse sim, takvimde değilse takvim dışı bayrağıyla, iki `durum` iletisi gönderir: `T − 1 250 000 ns` zamanlı (eski parçanın son durumu, eski numarayla) ve `T` zamanlı (olay sonrası ilk durum, yeni numarayla).
+  - **1.0.1 notu (W5-K34) — doğum ve ölümde sınır iletileri; seyreltme:** `T − h` ve `T` zamanlı iki `durum` iletisi yalnız süreklilik numarası değiştiğinde değil, gövde doğumunda ve ölümünde de gider. Takvim adımına denk gelen sınır iletisi seyreltilmez (A2-K25). Uygulama ayrıntısı (`sim/a2/BENIOKU.md`, "Seçilen okumalar"): `T − h` iletisi az önce takvimli olarak gittiyse yinelenmez.
 - **A2-K22.** Sim, `T` anındaki bir `sahne_olayi`nı, `T` zamanlı `durum` iletisinden önce gönderir.
 - **A2-K23.** `durum` iletisinin gövde listesi o anda yaşayan bütün gövdeleri içerir: `T`'de doğan gövde `T` zamanlı durumda ilk kez yer alır; `T`'de ölen gövde `T` zamanlı durumda yer almaz. Gövde kimliği oturum içinde yeniden kullanılmaz.
 - **A2-K24.** Sim duraklatıldığında `duraklat` olayını gönderir ve devam edene kadar `durum` göndermez; `sim_nabzi` duvar saatine göre 1 s aralıkla sürer.
+  - **1.0.1 notu (W5-K34) — oturumun ilk `durum`u (bu maddeye istisna):** Oturumun ilk `durum` iletisi çalıştırma duraklatılmışken de gider. Uygulama (`sim/a2`): `malzeme_optik`'ten hemen sonra, kesitin adım sınırındaki durum; duraklatılmışsa `calisma_durumu = 2` ile, adım takvimde değilse takvim dışı bayrağıyla.
 - **A2-K25.** SIL'de sim, takvimli `durum` iletilerini duvar saatinin her saniyesinde en çok 120 olacak biçimde seyreltir (mimari seçimi); takvim dışı iletiler seyreltilmez.
+  - **1.0.1 notu (W5-K34):** Takvim adımına denk gelen sınır iletisi (A2-K21'in 1.0.1 notu) seyreltilmez.
 - **A2-K26.** Sim gönderimde hiçbir zaman bloklanmaz. Bağlantı başına gönderme kuyruğu 8 MiB ile sınırlıdır (mimari seçimi). Kuyruk sınıra ulaşınca sim gönderilmemiş takvimli `durum` iletilerini atar (her biri `sira` boşluğu olarak görünür ve sayılır); diğer iletiler için yer kalmazsa `veda(tampon_tasti)` gönderir ve bağlantıyı kapatır.
+  - **1.0.1 notu (W5-K34) — yayın taşması:** Yayın taşmasında oturum `veda(tampon_tasti)` ile yeniden eşitlenir: istemci yeniden bağlanınca tam durumu yeniden alır (A2-K65). Bu, yukarıdaki gönderme kuyruğu sınırından ayrı bir nedendir. Uygulama (`sim/a2/BENIOKU.md`, "Taşma"): dünyadan A2'ye giden halkaya sığmayan takvimli `durum` atılır ve sayılır; atılamayan bir kayıt (olay, takvim dışı `durum`, küme) yazılamazsa ya da bir adım sınırında 192'den çok olay verilirse bağlı oturum bu yolla kapanır.
 - **A2-K27.** Görselleştirici her `GovdeDurumu`nu §3.4'teki geçerlilik koşuluyla denetler; geçersiz gövde son geçerli pozunda çizilir ve sayılır. Bu gövdeyi içeren kamera isteği `kare_dustu(gecersiz_istek)` ile yanıtlanır.
 - **A2-K28.** `durum.dalga_kumesi_surumu` görselleştiricinin son aldığı `dalga_kumesi` sürümüyle uyuşmazsa görselleştirici o durum geçerli kalana kadar operatör görünümünü "tutarsız" işaretler; bu sürede çizilen kamera kareleri `tutarsiz` bayrağı taşır.
 - **A2-K29.** `sifirlama` olayıyla birlikte bütün gövdeler ölmüş sayılır ve çalıştırma nesli artar (A2-K80); görselleştirici gövde geçmişini siler. Sim sıfırlamadan sonra yaşayan gövdeler için `govde_dogdu` olaylarını yeni sim zamanında gönderir. `atlama` olayında da çalıştırma nesli artar; görselleştirici geçmişi siler ve sahneyi A2-K90–K92'deki gövde tablosundan yeniden kurar.
@@ -449,9 +458,11 @@ Halka hiçbir koşulda poz, montaj, iç parametre, hedef konumu ya da başka bir
 ### 4.7 Nabız, kopma, çökme ve yeniden bağlanma
 
 - **A2-K62.** Görselleştirici `goruntuleyici_nabzi`ni, sim `sim_nabzi`ni duvar saatine göre 1 s aralıkla gönderir. Bir taraf karşıdan 3 s (duvar saati; mimari seçimi) boyunca hiçbir ileti almazsa karşıyı ölü sayar, `veda(nabiz_zaman_asimi)` gönderir ve bağlantıyı kapatır (AB-202).
+  - **1.0.1 notu (W5-K28; A2-K15 ile bağdaştırma) — nabız el sıkışma sırasında da gider:** Bu maddenin 1 s'lik nabzı ve 3 s'lik ölü sayma ölçütü bağlantı kurulduğu andan başlar: görselleştirici `merhaba`dan, sim `hosgeldin`den itibaren nabız gönderir; `hazir` beklenen 120 s'lik pencerede (A2-K15) de 3 s ölçütü işler. Uygulama (`sim/a2`; W5-K34 ile kabul edilen okuma): sim `merhaba` beklerken A2-K10'un 5 s sınırını uygular; 3 s ölçütünü `merhaba` alındıktan sonra denetler.
 - **A2-K63.** Görselleştirici sim'e bağlanamazsa ya da bağlantı koparsa son sahneyi dondurur, "bağlantı yok" gösterir, hiçbir kare üretmez ve hiçbir şeyi simüle etmez, halkayı eşlemeden çıkarır ve 1 s aralıkla yeniden bağlanmayı dener.
 - **A2-K64.** Görselleştirici bağlantısı herhangi bir nedenle kapanınca A2 oturumu biter ve sim: yanıtlanmamış ve **henüz sonuçlandırılmamış** (A2-K97) istekleri `gorsellestirici_yok` nedeniyle düşürür; daha önce sonuçlandırılmış isteklere (ör. A2-K81 ile `calisma_nesli_degisti`, A2-K86 ile `halka_yenilendi` ya da A2-K46 ile `kamera_gec` nedeniyle düşmüş) yeni bir düşme, kayıt ya da sayım üretmez, yalnız yuvalarını kapatır; o oturumun bütün halkalarını (etkin ve emekli) teslime kapatır, henüz sonuçlandırılmamış **hazır** karelerini `gorsellestirici_yok` nedeniyle düşürür, adlarını kaldırır ve oturum sonu olduğu için kendi eşlemelerini ve tutamaklarını bırakır (A2-K88; tüketicilerin kendi eşlemeleri geçerli kalır, okudukları karelere kimse yazmaz); tüketicilere oturum sonunu A8 yoluyla bildirir; bağlantı yokken her kamera periyodunu `gorsellestirici_yok` nedeniyle düşen kare sayar; fizik, HIL, sonar ve diğer sensörler çalışmayı sürdürür (A2-K47); yeni bağlantıyı kabul etmeye hazırdır.
 - **A2-K65.** Her yeni oturumda sim yeni bir `oturum_kimligi` ve her kamera için yeni bir halka nesnesi (yeni ad, yeni nesil) oluşturur ve tam durumu yeniden gönderir (`hosgeldin` ile yaşayan gövdeler, `dalga_kumesi`, `ortam`, `malzeme_optik`). Eski oturumun halkası yeni oturumda kullanılmaz.
+  - **1.0.1 notu (W5-K34):** Yeni oturumun ilk `durum`u çalıştırma duraklatılmışken de gider (A2-K24'ün 1.0.1 notu).
 - **A2-K66.** Sıfırlama ve atlamada sim A2-K81–K84'ü uygular.
 - **A2-K67.** Taraflardan biri olağan biçimde kapanırken `veda(olagan)` ya da `veda(sim_kapaniyor)` gönderir; sim bundan önce yanıtlanmamış her istek için `kamera_iptal(oturum_sonu)` gönderir. `veda`dan sonra gelen iletiler yok sayılır.
 - **A2-K68.** Görselleştirici hiç çalışmıyorsa (3B kademesi açık ama bağlantı yok) sim A2-K64'teki "bağlantı yok" davranışıyla çalışır; sim görselleştiriciyi başlatmayı beklemez.
@@ -535,6 +546,8 @@ Bu başlıktaki "taraf", bir halkaya bağlı olan görselleştirici ya da bir t�
   | Operatör gecikmesi `D_op` | `--a2-operator-gecikme-us <ondalık>` (görselleştirici) | 0 … 100 000 µs | 33 333 µs (tahmin) | A2-K31 |
 
   Paylaşımlı bellek adı ayar değildir: biçimi A2-K70–K72 ile sabittir. Sahiplik kilidi ve kayıt dosyasının yeri (A2-K75, K77) de sabittir. Geçersiz bir seçenek değeriyle sim ya da görselleştirici başlamaz ve nedenini bildirir.
+
+  **1.0.1 notu (W5-K31):** `ida_sim`'e `--a2-port` verilmezse A2 açılmaz; tablodaki varsayılan port `ida_sim`'de dinlemeyi kendiliğinden başlatmaz (A2-K01'in 1.0.1 notu).
 - **A2-K94.** **S çerçevesinden optik çerçeveye sabit dönüşüm.** Kamera montajı (`montaj_l_b`, `montaj_q_bs`) S çerçevesinde verilir: x ileri (optik eksen), y sağ, z aşağı; bu, A5'in sensör montaj kabulü ve A8'in sensör çerçevesiyle aynıdır. İç parametrelerin ve izdüşümün tanımlandığı optik çerçeve (§3.6: x sağ, y aşağı, z ileri) ile S arasındaki dönüşüm sabittir:
 
   ```
@@ -733,3 +746,25 @@ Bu satırlar kendi gruplarında kapatılır; durum değerlendirmesi o işlerindi
 | AB-202 | Godot sahnesi | Geçersizlik kuralı A2-K50, nabız zaman aşımı A2-K62 |
 | AB-203 | Godot sahnesi | İki okuyuculu halka, okuyucu çökmesi, iptal, yeniden başlatma testleri A2-U13, U14, U09 |
 | AB-217 | Ölçüm | Durum akışı gecikmesi A2-U20'de ölçülür |
+
+---
+
+## Sürüm geçmişi
+
+`1.0.x` belge düzeltme sürümüdür (K20: dondurulmuş sözleşmenin hataları uygulama sırasında bulunur ve küçük sürüm artışıyla düzeltilir). Var olan maddelerin metni ve numaraları değişmez; her düzeltme ilgili maddenin ya da tablonun altına "1.0.x notu" olarak, kaynağı olan mimar kararıyla (`docs/gorevler/W5-ortak.md`) eklenir. Not ile 1.0 metni çelişirse not geçerlidir ve notta bu açıkça yazılıdır. Tel sürümü (`merhaba` ve `hosgeldin`'deki `surum_ana`, `surum_alt`; A2-K11) ayrıdır: 1.0.x onu değiştirmez.
+
+| Sürüm | Tarih | Değişiklik |
+|---|---|---|
+| 1.0 | 2026-11-21 | Donduruldu (kullanıcı kararı K20). |
+| 1.0.1 | 2026-11-29 | W5 mimar kararlarının notları (K35: sözleşmelerin tamamlanması). Bayt düzeni, ileti türleri, `sim/include/ida/a2_wire.h` ve sabitler değişmedi; yeni kural numarası yok. |
+
+**1.0.1 notları** (hepsi `sim/a2` ve `sim/sunucu` koduyla karşılaştırıldı; yeni test koşturulmadı):
+
+| Kaynak | Not düşülen yer | Konu |
+|---|---|---|
+| W5-K28 | A2-K62; çapraz: A2-K15 | Nabız ve 3 s ölçütü bağlantı kurulduğu andan başlar; `hazir` penceresinde de işler (W3'te biriken A2-K15/K62 notunun karara bağlanmış hâli) |
+| W5-K31 | A2-K01; çapraz: A2-K93 | `ida_sim` A2'yi yalnız `--a2-port` verilince açar |
+| W5-K34 | A2-K06; çapraz: §3.3 `Merhaba` | `merhaba` alan hatalarında `ret(protokol)` |
+| W5-K34 | A2-K24; çapraz: A2-K65 | Oturumun ilk `durum`u duraklatılmışken de gider |
+| W5-K34 | A2-K21; çapraz: A2-K25 | Sınır iletileri doğum ve ölümde de gider; takvime denk gelen sınır iletisi seyreltilmez |
+| W5-K34 | A2-K26 | Yayın taşmasında oturum `veda(tampon_tasti)` ile yeniden eşitlenir |

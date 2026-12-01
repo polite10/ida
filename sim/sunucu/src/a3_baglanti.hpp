@@ -158,14 +158,14 @@ public:
     // kabul edilmiş bir istek hiçbir kuyruk durumu yüzünden alınmadan kalmaz.
     static constexpr std::size_t kDenetimYolu = 8;
 
-    explicit A3Alici(bool hil);
+    explicit A3Alici(bool hil, bool bariyer = false);
     ~A3Alici() override;
     A3Alici(const A3Alici&) = delete;
     A3Alici& operator=(const A3Alici&) = delete;
 
     // Zaman kipi (Tablo 4.7b denetimi): ilk dünya kurulurken ve senaryo/yukle ya da sifirla ile yeni dünya
     // başka kipte kurulduğunda dünya iş parçacığından verilir (yeni dünya hiçbir istek işlenmeden önce).
-    void kip_ayarla(bool hil);
+    void kip_ayarla(bool hil, bool bariyer = false);   // bariyer: hil_bariyer (denetimler HIL ile aynı)
 
     // ---- A3 G/Ç iş parçacığı ----
     a3::AnlikDurum anlik() override;

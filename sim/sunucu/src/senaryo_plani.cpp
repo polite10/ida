@@ -35,6 +35,50 @@ bool mantik(const Deger* d, bool v0 = false) { return d != nullptr && d->mantiks
 
 int tup_no(const std::string& s) { return s == "f1" ? 0 : (s == "f2" ? 1 : -1); }
 
+// `baglanti.profiller.<ad>.{yukari,asagi}` (A5 §3.11, K74). false: bu dilimde yürütülemeyen alan.
+bool baglanti_yonu_oku(const Deger* d, const std::string& yer, YonAyari& y, std::string& hata)
+{
+    if (d == nullptr) {
+        return true;   // A5-K99: boş yön ideal
+    }
+    if (d->bul("hava_paketi") != nullptr) {
+        hata = yer + ".hava_paketi: hava paketi gruplaması bu dilimde yok";
+        return false;
+    }
+    if (sayi(d->bul("bayt_bozma_orani")) > 0.0) {
+        hata = yer + ".bayt_bozma_orani: bayt bozma bu dilimde yok";
+        return false;
+    }
+    y.gecikme_taban_ns = tam(d->bul("gecikme_taban_ns"));
+    y.titresim_ns = tam(d->bul("titresim_ns"));
+    y.bant_genisligi = sayi(d->bul("bant_genisligi"));
+    y.kuyruk_siniri = static_cast<std::uint64_t>(tam(d->bul("kuyruk_siniri")));
+    const std::string model = dizgi(d->bul("kayip_modeli"));
+    if (model.empty() || model == "yok") {
+        y.kayip = KayipModeli::yok;
+    } else if (model == "bernoulli") {
+        y.kayip = KayipModeli::bernoulli;
+        y.kayip_p = sayi(d->bul("kayip_p"));
+    } else if (model == "gilbert_elliott") {
+        y.kayip = KayipModeli::gilbert_elliott;
+        y.ge_lambda_gb = sayi(d->bul("ge_lambda_gb"));
+        y.ge_lambda_bg = sayi(d->bul("ge_lambda_bg"));
+        y.ge_k = sayi(d->bul("ge_k"), 1.0);
+        y.ge_h = sayi(d->bul("ge_h"));
+        // Geçişler tek tek yürütülür; çok yüksek hız dünya iş parçacığını bekletir (bu dilimin sınırı).
+        constexpr double kAzamiLambda = 1.0e5;
+        if (!(y.ge_lambda_gb > 0.0 && y.ge_lambda_gb <= kAzamiLambda && y.ge_lambda_bg > 0.0 &&
+              y.ge_lambda_bg <= kAzamiLambda)) {
+            hata = yer + ": ge_lambda_gb ve ge_lambda_bg bu dilimde (0, 1e5] 1/s olmalı";
+            return false;
+        }
+    } else {
+        hata = yer + ".kayip_modeli = " + model + " bilinmiyor";
+        return false;
+    }
+    return true;
+}
+
 // A1 Tablo 3.6a ve IDAW_MODE (protocol/ida.xml).
 std::optional<std::uint16_t> kip_kodu(const std::string& k)
 {
@@ -145,11 +189,15 @@ bool olay_cevir(const Deger& e, PlanOlayi& o, std::string& hata)
     }
     if (const Deger* k = e.bul("kosul"); k != nullptr) {
         const std::string b = dizgi(k->bul("buyukluk"));
-        if (b != "derinlik") {
-            hata = on + "kosul.buyukluk = " + b + " bu dilimde yürütülemez (kartın etkin görev öğesi izlenmiyor)";
+        Kosul c;
+        if (b == "derinlik") {
+            c.buyukluk = KosulBuyuklugu::derinlik;
+        } else if (b == "gorev_ogesi") {
+            c.buyukluk = KosulBuyuklugu::gorev_ogesi;
+        } else {
+            hata = on + "kosul.buyukluk = " + b + " bu dilimde yürütülemez";
             return false;
         }
-        Kosul c;
         const std::string kr = dizgi(k->bul("karsilastirma"));
         c.k = kr == ">"    ? Karsilastirma::buyuk
               : kr == ">=" ? Karsilastirma::buyuk_esit
@@ -234,11 +282,14 @@ bool olay_cevir(const Deger& e, PlanOlayi& o, std::string& hata)
         return true;
     }
     if (sinif == "aktuator") {
-        if (tur != "itki_carpani") {
+        if (tur == "itki_carpani") {
+            o.tur = PlanOlayTuru::itici;
+        } else if (tur == "esc_sinyal_kaybi") {
+            o.tur = PlanOlayTuru::esc_kayip;
+        } else {
             hata = on + "aktüatör arıza türü " + tur + " bu dilimde yürütülemez";
             return false;
         }
-        o.tur = PlanOlayTuru::itici;
         const std::string h = dizgi(e.bul("hedef"));
         if (h == "tumu") {
             o.kanal_maskesi = 0xFFu;
@@ -248,10 +299,32 @@ bool olay_cevir(const Deger& e, PlanOlayi& o, std::string& hata)
             hata = on + "aktüatör hedefi t1…t8 ya da tumu olmalı";
             return false;
         }
-        if (const Deger* s = e.bul("siddet"); s != nullptr) {
-            o.carpan = sayi(s->bul("carpan"), 1.0);
+        if (o.tur == PlanOlayTuru::itici) {
+            if (const Deger* s = e.bul("siddet"); s != nullptr) {
+                o.carpan = sayi(s->bul("carpan"), 1.0);
+            }
         }
         return true;
+    }
+    if (sinif == "guc") {
+        if (tur == "ic_direnc_artisi") {
+            o.tur = PlanOlayTuru::guc_direnc;
+            o.carpan = 1.0;
+            if (const Deger* s = e.bul("siddet"); s != nullptr) {
+                o.carpan = sayi(s->bul("carpan"), 1.0);
+            }
+            if (!(o.carpan >= 1.0) || !std::isfinite(o.carpan)) {
+                hata = on + "guc/ic_direnc_artisi carpan ≥ 1 olmalı";
+                return false;
+            }
+            return true;
+        }
+        if (tur == "bara_kopmasi") {
+            o.tur = PlanOlayTuru::guc_bara;
+            return true;
+        }
+        hata = on + "güç arıza türü " + tur + " bu dilimde yürütülemez";
+        return false;
     }
     hata = on + "sınıf " + sinif + (tur.empty() ? "" : "/" + tur) + " bu dilimde yürütülemez";
     return false;
@@ -292,7 +365,7 @@ std::string emniyet_alani(const PlanOlayi& o)
 }
 
 bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRaporu& rapor, Plan& p,
-              std::string& hata, double komut_sil_hizi)
+              std::string& hata, double komut_sil_hizi, bool komut_sil_hizi_verildi)
 {
     const Deger& k = dz.agac();
     p = Plan{};
@@ -304,35 +377,61 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
     const std::string kip = dizgi(k.yol_bul("calistirma.kip"));
     if (kip == "sil") {
         p.kip = Kip::sil;
-        if (!mantik(k.yol_bul("calistirma.sil_azami_hiz")) || sayi(k.yol_bul("calistirma.sil_hiz_carpani"), 1.0) != 1.0) {
-            if (komut_sil_hizi > 0.0) {
-                // W5-K38: --sil-hiz komut satırı geçersiz kılmasıdır; senaryo alanları yine de uygulanmaz.
-                char hiz[32];
-                std::snprintf(hiz, sizeof hiz, "%g", komut_sil_hizi);
+        p.sil_azami_hiz = mantik(k.yol_bul("calistirma.sil_azami_hiz"));
+        p.sil_hiz_carpani = sayi(k.yol_bul("calistirma.sil_hiz_carpani"), 1.0);
+        if (!(std::isfinite(p.sil_hiz_carpani) && p.sil_hiz_carpani > 0.0)) {
+            p.sil_hiz_carpani = 1.0;
+        }
+        const bool cli_verildi = komut_sil_hizi_verildi || komut_sil_hizi > 0.0;
+        if (cli_verildi) {
+            const bool ezildi = (komut_sil_hizi == 0.0)
+                                    ? !p.sil_azami_hiz
+                                    : (p.sil_azami_hiz || p.sil_hiz_carpani != komut_sil_hizi);
+            if (ezildi) {
+                // W5-K38: --sil-hiz komut satırı geçersiz kılmasıdır (0 dahil; senaryo alanlarından önceliklidir).
+                std::string hiz_metin;
+                if (komut_sil_hizi == 0.0) {
+                    hiz_metin = "olabildiğince hızlı";
+                } else {
+                    char hiz[32];
+                    std::snprintf(hiz, sizeof hiz, "%g", komut_sil_hizi);
+                    hiz_metin = std::string(hiz) + "x";
+                }
                 p.uyarilar.push_back("calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: hız komut satırındaki "
-                                     "--sil-hiz ile belirlenir (" + std::string(hiz) + "x; sonuçları değiştirmez)");
-            } else {
-                p.uyarilar.push_back("calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: SIL olabildiğince hızlı koşar "
-                                     "(sonuçları değiştirmez)");
+                                     "--sil-hiz ile belirlenir (" + hiz_metin + "; sonuçları değiştirmez)");
             }
         }
-    } else if (kip == "hil_1x") {
+    } else if (kip == "hil_1x" || kip == "hil_bariyer") {
         p.kip = Kip::hil;
+        p.bariyer = kip == "hil_bariyer";
     } else {
-        hata = "calistirma.kip = " + kip + " bu dilimde yürütülemez (bariyer kipi yok)";
+        hata = "calistirma.kip = " + kip + " yürütülemez";
         return false;
     }
     p.sure_ns = tam(k.yol_bul("calistirma.sure_ns"));
     p.tohum = static_cast<std::uint64_t>(tam(k.yol_bul("rastgelelik.ana_tohum")));
 
-    // Bağlantı emülatörü (kapsam dışı): yalnız L0 (ideal) profil.
+    // Bağlantı emülatörü (06 §2.11): L0'da kurulmaz; L1/L2 yalnız datagram (W5-hil-emulator).
     {
         const std::string etkin = dizgi(k.yol_bul("baglanti.etkin_profil"));
         const Deger* prof = k.yol_bul("baglanti.profiller");
         const Deger* pr = prof != nullptr ? prof->bul(etkin) : nullptr;
-        if (pr == nullptr || dizgi(pr->bul("kademe")) != "L0") {
-            hata = "baglanti.etkin_profil " + etkin + " L0 değil: bağlantı emülatörü bu dilimde yok";
+        if (pr == nullptr) {
+            hata = "baglanti.etkin_profil " + etkin + " baglanti.profiller içinde yok";
             return false;
+        }
+        if (dizgi(pr->bul("kademe")) != "L0") {
+            const std::string yer = "baglanti.profiller." + etkin;
+            if (const std::string tasima = dizgi(pr->bul("tasima")); !tasima.empty() && tasima != "datagram") {
+                hata = yer + ".tasima = " + tasima + ": bu dilimde yalnız datagram";
+                return false;
+            }
+            p.baglanti.etkin = true;
+            p.baglanti.profil = etkin;
+            if (!baglanti_yonu_oku(pr->bul("yukari"), yer + ".yukari", p.baglanti.yukari, hata) ||
+                !baglanti_yonu_oku(pr->bul("asagi"), yer + ".asagi", p.baglanti.asagi, hata)) {
+                return false;
+            }
         }
     }
     if (mantik(k.yol_bul("kalite.kamera_gerekli"))) {
@@ -410,6 +509,19 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
                 return false;
             }
             p.olaylar.push_back(std::move(o));
+        }
+    }
+    if (p.baglanti.etkin) {
+        for (const PlanOlayi& o : p.olaylar) {
+            if (o.tur == PlanOlayTuru::gcs || o.tur == PlanOlayTuru::guided) {
+                hata = "olay " + o.kimlik + ": L0 dışı bağlantı profilinde senaryonun yer istasyonu komutu "
+                       "henüz emülatöre yönlendirilmiyor";
+                return false;
+            }
+        }
+        if (p.gorev_var) {
+            hata = "gorev: L0 dışı bağlantı profilinde görev yükleme henüz emülatöre yönlendirilmiyor";
+            return false;
         }
     }
     return true;

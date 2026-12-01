@@ -66,6 +66,18 @@ class DuzenTesti(unittest.TestCase):
             "ps_son_kaydet_cevrim", "ol_fark_sayi", "ol_fark_en_kotu_cevrim", "ol_fark_toplam_cevrim_lo",
             "ol_fark_toplam_cevrim_hi"])
 
+    def test_ekran_duzeni_eklentisi(self):
+        surum = olcum_oku.duzen()
+        ekran = olcum_oku.duzen(ekran=True)
+        self.assertEqual(ekran[:len(surum)], surum)
+        self.assertEqual(ekran[len(surum):], [
+            "ekran_baslatma", "ekran_satir_alinan", "ekran_satir_atlanan", "ekran_satir_hz",
+            "ekran_cizim_sayisi", "ekran_cizim_en_kotu_cevrim", "ekran_butce_asimi",
+            "ekran_temas_kerteriz", "ekran_temas_menzil_mm"])
+        # Ölçüm ve ekran birlikte: önce ölçüm sözcükleri, sonra ekran sözcükleri.
+        ikisi = olcum_oku.duzen(True, True)
+        self.assertEqual(ikisi[-len(ekran) + len(surum):], ekran[len(surum):])
+
     def test_derleme_turu_uyusmazsa_hata(self):
         olcum_oku.derleme_denetle({"derleme_olcum": 1}, True)
         olcum_oku.derleme_denetle({"derleme_olcum": 0}, False)

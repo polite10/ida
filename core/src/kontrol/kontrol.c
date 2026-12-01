@@ -144,6 +144,7 @@ void ida_kon_kur(ida_kon_t *k)
 
 void ida_kon_oturum_basi(ida_kon_t *k)
 {
+    k->manual_var = 0u;
     dongu_sifirla(k);
     k->cokme = 0u;
     k->t_var = 0u;
@@ -223,14 +224,84 @@ static void rampa_uygula(ida_kon_t *k, float oran)
     }
 }
 
-void ida_kon_komut(ida_kon_t *k, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
+void ida_kon_manual_izle(ida_kon_t *k, const ida_emn_t *e, uint8_t fs, bool gcs_kayip)
+{
+    if (!e->armed || e->d.disarm || e->d.kip_izni_dus || e->d.oturum_sonu ||
+        (k->manual_mode != e->mode) || (fs >= (uint8_t)IDA_FS_HOLD) || gcs_kayip) {
+        k->manual_var = 0u;
+    }
+}
+
+void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *cmd,
                    ida_cmd_result_t *r)
 {
-    (void)k;
-    (void)b;
-    (void)cmd;
-    r->ack = (uint8_t)IDA_ACK_UNSUPPORTED; /* MANUAL bu sürümde yok (A4-K124) */
+    for (uint32_t j = 0u; j < 6u; j++) {
+        const float x = cmd->u.manual.axes[j];
+        if (!ida_sonlu(x) || (x < -1.0f) || (x > 1.0f)) {
+            r->ack = (uint8_t)IDA_ACK_REJECTED;
+            r->reason = (uint16_t)IDA_REASON_OUT_OF_RANGE;
+            return;
+        }
+    }
+    const uint8_t mode = c->emn.mode; /* önceki komutların değiştirdiği canlı kip */
+    if ((mode != (uint8_t)IDA_MODE_MANUAL) && (mode != (uint8_t)IDA_MODE_STABILIZE) &&
+        (mode != (uint8_t)IDA_MODE_DEPTH_HOLD)) {
+        r->ack = (uint8_t)IDA_ACK_REJECTED;
+        r->reason = (uint16_t)IDA_REASON_BAD_MODE;
+        return;
+    }
+    /* Arıza adımı eski eksenleri bıraktı. Aynı çağrıda önce kabul edilen HEARTBEAT
+       canlılığı yenileyebilir. Bağlantı yoksa A4 §3.17 sonucu korunur, eksenler saklanmaz. */
+    if (!ida_gor_gcs_kayip(&c->gor) || (c->gor.gcs_son_ns == b->now_w.ns)) {
+        (void)memcpy(c->kon.manual_axes, cmd->u.manual.axes, sizeof(c->kon.manual_axes));
+        c->kon.manual_mode = mode;
+        c->kon.manual_var = 1u;
+    }
+    r->ack = (uint8_t)IDA_ACK_ACCEPTED;
     r->reason = (uint16_t)IDA_REASON_NONE;
+}
+
+void ida_kon_manual_istek(const ida_core_t *c, ida_kon_istek_t *i)
+{
+    const ida_kon_t *k = &c->kon;
+    const uint8_t mode = c->emn.mode;
+    if ((k->manual_var != 1u) || (k->manual_mode != mode) || !c->emn.armed ||
+        (ida_gor_fs_duzey(&c->gor) >= (uint8_t)IDA_FS_HOLD) ||
+        (i->kip == (uint8_t)IDA_KON_KIP_KAPALI)) {
+        return;
+    }
+    const float *x = k->manual_axes;
+    const ida_param_t *p = &c->prm;
+    if (mode == (uint8_t)IDA_MODE_MANUAL) {
+        i->yatay = (uint8_t)IDA_KON_YATAY_KUVVET;
+        i->dikey = (uint8_t)IDA_KON_DIKEY_KUVVET;
+        i->tutum = (uint8_t)IDA_KON_TUTUM_MOMENT;
+        i->yon_kanali = (uint8_t)IDA_KON_YON_MOMENT;
+        for (uint32_t j = 0u; j < 6u; j++) {
+            const enum ida_prm_indis id = (enum ida_prm_indis)((uint32_t)IDA_PRM_kon_man_tau_x + j);
+            i->kuvvet[j] = x[j] * ida_prm_f32(p, id);
+        }
+    } else if ((mode == (uint8_t)IDA_MODE_STABILIZE) ||
+               (mode == (uint8_t)IDA_MODE_DEPTH_HOLD)) {
+        i->yatay = (uint8_t)IDA_KON_YATAY_KUVVET;
+        i->kuvvet[0] = x[0] * ida_prm_f32(p, IDA_PRM_kon_man_tau_x);
+        i->kuvvet[1] = x[1] * ida_prm_f32(p, IDA_PRM_kon_man_tau_y);
+        i->yon_kanali = (uint8_t)IDA_KON_YON_HIZ;
+        i->yon_hizi = x[5] * ida_prm_f32(p, IDA_PRM_kon_man_omega_n);
+        if (mode == (uint8_t)IDA_MODE_STABILIZE) {
+            i->dikey = (uint8_t)IDA_KON_DIKEY_KUVVET;
+            i->kuvvet[2] = x[2] * ida_prm_f32(p, IDA_PRM_kon_man_tau_z);
+            i->tutum = (uint8_t)IDA_KON_TUTUM_HIZ;
+            i->yalpa_hizi = x[3] * ida_prm_f32(p, IDA_PRM_kon_man_omega_k);
+            i->bas_kic_hizi = x[4] * ida_prm_f32(p, IDA_PRM_kon_man_omega_m);
+        } else {
+            i->dikey = (uint8_t)IDA_KON_DIKEY_HIZ;
+            i->dikey_hiz = x[2] * ida_prm_f32(p, IDA_PRM_kon_man_w);
+            /* K/M yok sayılır: görevin olağan tutum tutması kalır (A4-K49). */
+        }
+    } else {
+        /* Savunma: öteki kiplerde operatör kanalı yoktur. */
+    }
 }
 
 /* Tahsis önbelleği: geometri, model ya da devre dışı maskesi değiştiyse yeniden kurulur. */
@@ -938,7 +1009,10 @@ bool ida_kon_tutarli(const ida_kon_t *k)
 {
     bool t = (k->onb_var <= 1u) && (k->cokme <= 1u) && (k->t_var <= 1u) &&
              (k->d_ref_var <= 1u) && (k->psi_ref_var <= 1u) && (k->acil_mandal <= 1u) &&
-             (k->rampa_var <= 1u) &&
+             (k->rampa_var <= 1u) && (k->manual_var <= 1u) &&
+             ((k->manual_var == 0u) ||
+              ((k->manual_mode >= (uint8_t)IDA_MODE_MANUAL) &&
+               (k->manual_mode <= (uint8_t)IDA_MODE_DEPTH_HOLD))) &&
              /* Rampa izi (inceleme bulgu 3): başlangıç, başlatıldığı adımın zamanından
                 (t_onceki_ns) sonra olamaz ve bir oturumda ölçüm zamanı yalnız artar. */
              ((k->rampa_var == 0u) ||
@@ -949,7 +1023,9 @@ bool ida_kon_tutarli(const ida_kon_t *k)
              kanal_gecerli(k->son_yon, IDA_KON_YON_MOMENT) &&
              kanal_gecerli(k->son_yatay, IDA_KON_YATAY_KUVVET);
     for (uint32_t j = 0u; j < IDA_TAH_EKSEN; j++) {
-        t = t && (k->doyma[j] >= -1) && (k->doyma[j] <= 1);
+        t = t && (k->doyma[j] >= -1) && (k->doyma[j] <= 1) &&
+            ida_sonlu(k->manual_axes[j]) && (k->manual_axes[j] >= -1.0f) &&
+            (k->manual_axes[j] <= 1.0f);
     }
     return t;
 }

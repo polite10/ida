@@ -11,7 +11,7 @@
 # Çıktı: docs/research/dogrulama/<rapor-no>-codex.md
 #
 # Ortam değişkenleri:
-#   CODEX_MODEL   Kullanılacak model (varsayılan: gpt-6.1-sol)
+#   CODEX_MODEL   Kullanılacak model (varsayılan: gpt-6.2-sol; K36)
 #   DRY_RUN=1     Codex'i çalıştırmadan istemi ekrana yazar
 #
 # Codex yalnızca okur ve web'de arar (read-only sandbox); dosya değiştirmez.
@@ -27,7 +27,7 @@ KOK="$(cd "$(dirname "$0")/.." && pwd)"
 ARASTIRMA="docs/research"
 CIKTI="$ARASTIRMA/dogrulama"
 LOG="$KOK/.codex-log"
-MODEL="${CODEX_MODEL:-gpt-6.1-sol}"
+MODEL="${CODEX_MODEL:-gpt-6.2-sol}"
 NO="$1"
 
 cd "$KOK"

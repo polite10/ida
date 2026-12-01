@@ -5,16 +5,72 @@
 // Yol noktaları ve hedefler yüklü çözümlenmiş senaryodan (`GET
 // /senaryo/cozumlenmis`, A3-K80; A5 `gorev.ogeler`, `hedefler`) okunur;
 // hedeflerin anlık konumu `fizik/durum` gövdelerinden (tür = hedef) gelir.
+// Görev ilerlemesi `kart/durum`'dan gelir (A3 1.0.4): `gorev_durumu` ve `gorev_ogesi`
+// kartın A1 `IDA_STATUS` iletisindeki `mission_state` ve `mission_item` değerleridir;
+// `gorev_ogesi` senaryodaki `gorev.ogeler` dizisinin sıfır tabanlı sırasıdır. Panel
+// planı senaryodan, ilerlemeyi karttan okur; ikisini yalnız sıra numarası bağlar.
 
-import { aracNedHizi, euler, sayi, simZamani, yonDerece } from '../ortak/bicim';
+import { A3Hatasi } from '../a3/http';
+import { aracNedHizi, euler, sayi, simZamani, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kanvasBoyutla, kart, okuma, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
 
 interface YolNoktasi {
+  no: number;
   n: number;
   e: number;
   d: number;
-  tur: string;
+}
+
+interface YolKumesi {
+  x: number;
+  y: number;
+  ilk: number;
+  nolar: number[];
+  dEnAz: number;
+  dEnCok: number;
+}
+
+interface GorevOgesi {
+  tur: string | null;
+  derinlik: number | null;
+  nokta?: YolNoktasi;
+}
+
+/** `gorev_durumu` (A4 `IDA_MS_*`) → panel metni. */
+const GOREV_DURUM_ADLARI: Readonly<Record<number, string>> = {
+  0: 'Boşta',
+  1: 'Yüklendi',
+  2: 'Yürütülüyor',
+  3: 'Duraklatıldı',
+  4: 'Tamamlandı',
+  5: 'İptal edildi',
+};
+const GOREV_YURUTULUYOR = 2;
+const GOREV_DURAKLATILDI = 3;
+const GOREV_TAMAMLANDI = 4;
+const GOREV_IPTAL_EDILDI = 5;
+
+/** A5 `gorev.ogeler[i].item_type` (A1 Tablo 3.6a) → panel metni; bilinmeyen tür olduğu gibi yazılır. */
+const GOREV_OGE_TURLERI: Readonly<Record<string, string>> = {
+  WAYPOINT: 'yol noktası',
+  DIVE_TO: 'dalış',
+  SURFACE: 'yüzeye çıkış',
+  HOLD: 'bekleme',
+  SCAN_LINES: 'hat taraması',
+  SCAN_POINT: 'nokta taraması',
+  WAIT_GNSS: 'GNSS bekleme',
+};
+/** `depth` alanı hedef derinliği olan türler (A1 Tablo 3.6a; SURFACE ve WAIT_GNSS'te alan 0'dır). */
+const DERINLIK_HEDEFLI: ReadonlySet<string> = new Set(['WAYPOINT', 'DIVE_TO', 'HOLD', 'SCAN_LINES', 'SCAN_POINT']);
+
+const YOL_BIRLES_PX = 14;
+const YOL_ETIKET_ADET = 3;
+const YOL_AZAMI_ETIKET = 24;
+
+function yolEtiketi(nolar: readonly number[]): string {
+  if (nolar.length <= YOL_ETIKET_ADET) return nolar.join(', ');
+  return `${nolar.slice(0, YOL_ETIKET_ADET).join(', ')}… (+${nolar.length - YOL_ETIKET_ADET})`;
 }
 
 interface Hedef {
@@ -90,9 +146,10 @@ function lejantSvg(tur: 'gercek' | 'kestirim' | 'yol' | 'hedef'): SVGSVGElement 
 panelBaslat(
   'harita',
   ({ baglanti: b, icerik }) => {
+    const gorevOzeti = el('div', { class: 'harita-gorev-ozeti', role: 'status' }, 'Görev planı · Bağlantı yok');
     const kanvas = el('canvas', { class: 'harita-kanvas', 'aria-label': 'NED yerel düzlem haritası' });
     const kok = el('div', { class: 'harita-kok' }, kanvas);
-    icerik.append(kok);
+    icerik.append(gorevOzeti, kok);
 
     // ---- Denetimler ----
     const arti = el('button', { class: 'dugme', type: 'button', title: 'Yakınlaştır' }, '+');
@@ -137,8 +194,13 @@ panelBaslat(
     // ---- Durum ----
     const gercekIz = new Iz();
     const kestirimIz = new Iz();
+    let gorevPlani: GorevOgesi[] | null = null;
+    let gorevDurumu: number | null = null;
+    let gorevOgesi: number | null = null;
     let yolNoktalari: YolNoktasi[] = [];
     let hedefler: Hedef[] = [];
+    let bagli = false;
+    let senaryoIstekNo = 0;
     const canliHedef = new Map<number, { n: number; e: number; d: number }>();
     let arac: { n: number; e: number; d: number; yon: number; hiz: number } | null = null;
     let kestirim: { n: number; e: number; yon: number | null } | null = null;
@@ -160,26 +222,114 @@ panelBaslat(
       vurgu: renk('--vurgu'),
     };
 
-    async function senaryoYukle(): Promise<void> {
+    function senaryoGosteriminiTemizle(ileti: string): void {
+      gorevPlani = null;
+      yolNoktalari = [];
+      hedefler = [];
+      yaz(gorevOzeti, ileti);
+      kirli = true;
+    }
+
+    /** Kartın yürüttüğü öğe (yalnız yürütülürken ya da duraklatılmışken; plan dışı sırada `undefined`). */
+    function etkinOge(): GorevOgesi | undefined {
+      return gorevOgesi !== null && (gorevDurumu === GOREV_YURUTULUYOR || gorevDurumu === GOREV_DURAKLATILDI)
+        ? gorevPlani?.[gorevOgesi]
+        : undefined;
+    }
+
+    /** Geride kalan öğe sayısı: plan sırasında bu sayıdan küçük sıradaki öğeler tamamlanmıştır. */
+    function tamamlananSayisi(): number {
+      if (gorevPlani === null || gorevDurumu === null) return 0;
+      if (gorevDurumu === GOREV_TAMAMLANDI) return gorevPlani.length;
+      // Yürütülen, duraklatılan ya da görevin kesildiği öğeden öncekiler.
+      if (gorevDurumu === GOREV_YURUTULUYOR || gorevDurumu === GOREV_DURAKLATILDI || gorevDurumu === GOREV_IPTAL_EDILDI) {
+        return Math.min(gorevOgesi ?? 0, gorevPlani.length);
+      }
+      return 0;
+    }
+
+    function gorevOzetiniYaz(): void {
+      if (gorevPlani === null) return; // plan okunmadı: bağlantı ve yükleme iletileri yerinde kalır
+      const toplam = gorevPlani.length;
+      const durumAdi = gorevDurumu === null ? null : (GOREV_DURUM_ADLARI[gorevDurumu] ?? null);
+      if (toplam === 0) {
+        yaz(gorevOzeti, durumAdi === null ? 'Görev planı yok' : `Görev planı yok · kart: ${durumAdi}`);
+        return;
+      }
+      if (durumAdi === null || gorevOgesi === null) {
+        yaz(gorevOzeti, `Görev planı · ${tamsayi(toplam)} öğe · İlerleme verisi yok`);
+        return;
+      }
+      const parcalar = [durumAdi];
+      if (gorevDurumu === GOREV_TAMAMLANDI) parcalar.push(`öğe ${tamsayi(toplam)} / ${tamsayi(toplam)}`);
+      else if (gorevDurumu === GOREV_YURUTULUYOR || gorevDurumu === GOREV_DURAKLATILDI || gorevDurumu === GOREV_IPTAL_EDILDI) {
+        parcalar.push(`öğe ${tamsayi(gorevOgesi + 1)} / ${tamsayi(toplam)}`);
+        const oge = gorevPlani[gorevOgesi];
+        if (oge === undefined) parcalar.push('senaryo planında yok');
+        else {
+          if (oge.tur !== null) parcalar.push(GOREV_OGE_TURLERI[oge.tur] ?? oge.tur);
+          if (oge.tur !== null && DERINLIK_HEDEFLI.has(oge.tur) && oge.derinlik !== null) {
+            parcalar.push(`hedef derinliği ${sayi(oge.derinlik, 1)} m`);
+          }
+        }
+      } else parcalar.push(`${tamsayi(toplam)} öğe`); // boşta ya da yüklendi: yürütülen öğe yok
+      yaz(gorevOzeti, parcalar.join(' · '));
+    }
+
+    async function senaryoyuOku(): Promise<void> {
+      const istekNo = ++senaryoIstekNo;
+      senaryoGosteriminiTemizle('Görev planı alınıyor…');
       try {
         const s = await b.http.cozumlenmisSenaryo();
+        if (istekNo !== senaryoIstekNo) return;
         const gorev = s['gorev'] as { ogeler?: Record<string, unknown>[] } | undefined;
-        yolNoktalari = (gorev?.ogeler ?? [])
-          .filter((o) => o['frame'] === 'LOCAL' && typeof o['north_m'] === 'number' && typeof o['east_m'] === 'number')
-          .map((o) => ({ n: o['north_m'] as number, e: o['east_m'] as number, d: Number(o['depth'] ?? 0), tur: String(o['item_type'] ?? '') }));
+        const ogeler = Array.isArray(gorev?.ogeler) ? gorev.ogeler : [];
+        const noktalar: YolNoktasi[] = [];
+        gorevPlani = ogeler.map((oge, i) => {
+          const { north_m: n, east_m: e, depth, item_type: tur, frame } = oge ?? {};
+          const derinlik = typeof depth === 'number' && Number.isFinite(depth) ? depth : null;
+          const planOgesi: GorevOgesi = { tur: typeof tur === 'string' ? tur : null, derinlik };
+          // Yerel haritada çizilemeyen öğelerin de A5 sırası korunur.
+          if (frame === 'LOCAL' && derinlik !== null &&
+              typeof n === 'number' && Number.isFinite(n) && typeof e === 'number' && Number.isFinite(e)) {
+            planOgesi.nokta = { no: i + 1, n, e, d: derinlik };
+            noktalar.push(planOgesi.nokta);
+          }
+          return planOgesi;
+        });
         const h = (s['hedefler'] ?? {}) as Record<string, { konum?: number[] }>;
         hedefler = Object.entries(h)
           .filter(([, v]) => Array.isArray(v.konum) && v.konum.length === 3)
           .map(([ad, v]) => ({ ad, n: v.konum![0]!, e: v.konum![1]!, d: v.konum![2]! }));
+        yolNoktalari = noktalar;
+        gorevOzetiniYaz();
         if (ilkSigdirma) sigdirAyarla();
         kirli = true;
-      } catch {
-        /* senaryo yoksa yol noktası çizilmez */
+      } catch (h) {
+        if (istekNo !== senaryoIstekNo) return;
+        senaryoGosteriminiTemizle(h instanceof A3Hatasi && h.http === 404
+          ? 'Görev planı bulunamadı'
+          : 'Görev planı alınamadı');
       }
     }
 
     b.durumDinle((bi) => {
-      if (bi.durum === 'bagli') void senaryoYukle();
+      const yeniBagli = bi.durum === 'bagli';
+      if (yeniBagli === bagli) return;
+      bagli = yeniBagli;
+      if (bagli) void senaryoyuOku();
+      else {
+        senaryoIstekNo++;
+        gorevDurumu = gorevOgesi = null;
+        senaryoGosteriminiTemizle('Görev planı · Bağlantı yok');
+      }
+    });
+
+    b.olaylar((o) => {
+      if (bagli && !o.gecmisten && o.tur === 'senaryo_yuklendi') {
+        gorevDurumu = gorevOgesi = null;
+        void senaryoyuOku();
+      }
     });
 
     b.abone('calistirma/durum', (c) => {
@@ -188,8 +338,10 @@ panelBaslat(
         sonRun = c.yuk.run_id;
         gercekIz.temizle();
         kestirimIz.temizle();
+        gorevDurumu = gorevOgesi = null;
+        gorevOzetiniYaz();
         kirli = true;
-        if (sonRun !== '') void senaryoYukle();
+        if (bagli && sonRun !== '') void senaryoyuOku();
       }
     });
 
@@ -213,8 +365,20 @@ panelBaslat(
     b.abone(
       'kart/durum',
       (c) => {
+        // `gorev_durumu` null: kart henüz durum bildirmedi ("yok") ya da sunucu alanı taşımıyor
+        // (`kanal_surumu` 1; A3-K19). Değer listesi dışındaki durum da veri sayılmaz (A3-K24).
+        // `gorev_ogesi` yalnız durumla birlikte anlamlıdır.
+        const yeniDurum = c.gecersiz.includes('gorev_durumu') ? null : c.yuk.gorev_durumu;
+        const yeniOge = yeniDurum === null ? null : c.yuk.gorev_ogesi;
+        if (gorevDurumu !== yeniDurum || gorevOgesi !== yeniOge) {
+          gorevDurumu = yeniDurum;
+          gorevOgesi = yeniOge;
+          gorevOzetiniYaz();
+          kirli = true;
+        }
         const [n, e] = c.yuk.p_n;
         if (n == null || e == null) {
+          if (kestirim !== null) kirli = true;
           kestirim = null;
           return;
         }
@@ -413,6 +577,8 @@ panelBaslat(
 
       // yol noktaları
       if (yolNoktalari.length > 0) {
+        const etkin = etkinOge()?.nokta;
+        const tamamlanan = tamamlananSayisi(); // `no` 1 tabanlı: no <= tamamlanan ise geride kaldı
         ctx.strokeStyle = C.yol;
         ctx.globalAlpha = 0.55;
         ctx.setLineDash([2, 4]);
@@ -422,27 +588,75 @@ panelBaslat(
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
-        yolNoktalari.forEach((p, i) => {
+        if (arac && etkin) {
+          // araçtan etkin hedefe
+          ctx.strokeStyle = C.vurgu;
+          ctx.globalAlpha = 0.7;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(X(arac.e), Yy(arac.n));
+          ctx.lineTo(X(etkin.e), Yy(etkin.n));
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        const kumeler: YolKumesi[] = [];
+        const esikKare = YOL_BIRLES_PX * YOL_BIRLES_PX;
+        for (const p of yolNoktalari) {
           const x = X(p.e);
           const yy = Yy(p.n);
+          const { no } = p;
+          let eslesen: YolKumesi | undefined;
+          for (const k of kumeler) {
+            const dx = x - k.x;
+            const dy = yy - k.y;
+            if (dx * dx + dy * dy <= esikKare) {
+              eslesen = k;
+              break;
+            }
+          }
+          if (eslesen !== undefined) {
+            eslesen.nolar.push(no);
+            if (p.d < eslesen.dEnAz) eslesen.dEnAz = p.d;
+            if (p.d > eslesen.dEnCok) eslesen.dEnCok = p.d;
+          } else {
+            kumeler.push({ x, y: yy, ilk: no, nolar: [no], dEnAz: p.d, dEnCok: p.d });
+          }
+        }
+        let cizilenEtiket = 0;
+        for (const k of kumeler) {
+          const etkinKume = etkin !== undefined && k.nolar.includes(etkin.no);
+          const tamamlandi = k.nolar.every((no) => no <= tamamlanan);
+          const noktaRengi = etkinKume ? C.vurgu : C.yol;
+          ctx.globalAlpha = tamamlandi ? 0.35 : 1;
           ctx.fillStyle = '#0b1218';
-          ctx.strokeStyle = C.yol;
-          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = noktaRengi;
+          ctx.lineWidth = etkinKume ? 2.5 : 1.4;
           ctx.beginPath();
-          ctx.arc(x, yy, 9, 0, Math.PI * 2);
+          ctx.arc(k.x, k.y, etkinKume ? 11 : 9, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = C.yol;
+          ctx.fillStyle = noktaRengi;
           ctx.font = '600 10px ui-monospace, Menlo, Consolas, monospace';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(String(i + 1), x, yy + 0.5);
-          ctx.textAlign = 'left';
-          ctx.font = '10.5px ui-monospace, Menlo, Consolas, monospace';
-          ctx.fillStyle = C.metin3;
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(`${sayi(p.d, 1)} m`, x + 11, yy - 9);
-        });
+          ctx.fillText(String(etkinKume ? etkin.no : k.ilk), k.x, k.y + 0.5);
+          if ((etkinKume || cizilenEtiket < YOL_AZAMI_ETIKET) && k.x >= -20 && k.x <= G + 20 && k.y >= -20 && k.y <= Y + 20) {
+            const derinlik =
+              Math.abs(k.dEnCok - k.dEnAz) < 0.05
+                ? `${sayi(k.dEnAz, 1)} m`
+                : `${sayi(k.dEnAz, 1)}–${sayi(k.dEnCok, 1)} m`;
+            const etiket = k.nolar.length > 1 ? `${yolEtiketi(k.nolar)} · ${derinlik}` : derinlik;
+            ctx.textAlign = 'left';
+            ctx.font = '10.5px ui-monospace, Menlo, Consolas, monospace';
+            ctx.fillStyle = etkinKume ? noktaRengi : C.metin3;
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(etiket, k.x + 11, k.y - 9);
+            cizilenEtiket++;
+          }
+        }
+        ctx.globalAlpha = 1;
+        ctx.textAlign = 'left';
+        ctx.font = '10.5px ui-monospace, Menlo, Consolas, monospace';
       }
 
       // hedefler (senaryo konumu; canlı gövde konumu varsa onu kullan)
@@ -608,5 +822,5 @@ panelBaslat(
       kirli = true;
     }).observe(kanvas);
   },
-  { icerikSinifi: 'tam' },
+  { icerikSinifi: 'tam harita-panel' },
 );

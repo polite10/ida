@@ -311,6 +311,9 @@ std::optional<FizikKurulumu> fizik_kur_agac(const Deger& c, std::string* hata)
             b.yuklu_tupler.push_back(x.dizgi);
         }
     }
+    if (o.var("baslangic.batarya_soc")) {
+        b.batarya_soc = o.sayi("baslangic.batarya_soc");
+    }
     if (!o.hata.empty()) {
         if (hata != nullptr) {
             *hata = o.hata;

@@ -70,6 +70,8 @@ enum class KomutTuru : std::uint8_t {
     senaryo_yukle,       // A3-K77 (W5-a3-senaryo): çalıştırma denetimi gibi `beklenen_*` taşır
     emniyet_degistir,
     yer_istasyonu_komut,
+    ariza_ekle,          // A3-K81…K88: elle arıza enjeksiyonu
+    ariza_kaldir,        // A3-K87: etkin arızayı kaldırma
 };
 
 enum class EmniyetGirdisi : std::uint8_t { acil_durdurma, silahlandirma_fisi, emniyet_pimi };
@@ -105,6 +107,11 @@ struct Komut {
     double carpan = 0.0;
     // senaryo/yukle: `SenaryoHizmeti::hazirla`nın verdiği aday (senaryo içeriği dünyaya taşınmaz).
     std::uint64_t senaryo_aday = 0;
+
+    // arizalar (A3-K81…K88): ekle için `ArizaHizmeti::hazirla`nın adayı ve kimliği (E<n>);
+    // kaldir için kaldırılacak fault_id.
+    std::uint64_t ariza_aday = 0;
+    std::string ariza_id;
 
     // emniyet/degistir (A3-K89…K95)
     EmniyetGirdisi girdi = EmniyetGirdisi::acil_durdurma;

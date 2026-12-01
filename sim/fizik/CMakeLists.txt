@@ -26,6 +26,7 @@ function(ida_fizik_ayar hedef)
 endfunction()
 
 add_library(ida_fizik STATIC
+  src/dalga.cpp
   src/dunya.cpp
   src/hidrostatik.cpp
   src/itici.cpp

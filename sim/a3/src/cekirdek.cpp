@@ -14,11 +14,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <mutex>
+#include <thread>
 #include <unordered_set>
 
 namespace ida::a3 {
@@ -112,6 +115,10 @@ struct Baglanti {
     http::Istek istek;
     std::string govde;
     bool govde_asildi = false;
+    // AB-260: bu bağlantının senaryo işçi iş parçacığında süren bir isteği var; yanıt gelene dek
+    // sıradaki normal istekler bekler, kısıtlayan (acil durdurma) istekler öne alınmayı sürdürür.
+    bool asenkron_bekliyor = false;
+    bool asenkron_kapat = false;
     // WebSocket
     std::uint32_t ws_no = 0;
     std::string ws_ileti;
@@ -155,6 +162,8 @@ struct YinelemeKaydi {
     std::string govde;
     std::optional<std::string> run_id;
     Zaman zaman{};
+    bool isleniyor = false;
+    std::uint32_t komut_no = 0;
 };
 
 struct Jeton {
@@ -183,6 +192,39 @@ struct RetSayaci {
     bool hic = false;
     std::uint64_t biriken = 0;
     std::string yol;
+};
+
+constexpr std::size_t kAzamiSenaryoIs = 64;
+
+enum class SenaryoIsTuru : std::uint8_t { listele, oku, dogrula, yukle_hazirla, yukle_bekle };
+
+struct SenaryoIs {
+    SenaryoIsTuru tur = SenaryoIsTuru::listele;
+    BagId bag_id = 0;
+    std::string ad;
+    SenaryoGirdisi girdi;
+    std::uint32_t komut_no = 0;
+    std::uint32_t istemci = 0;
+    Komut komut;
+    std::string yontem;
+    std::string yol;
+    std::array<std::uint8_t, 32> ozet{};
+    std::string istek_kimligi;
+    Zaman zaman{};
+    std::uint64_t aday_id = 0;
+    std::string aday_ozet;
+    std::string aday_rapor;
+};
+
+struct SenaryoSonuc {
+    SenaryoIs is;
+    std::vector<SenaryoDosyasi> liste;
+    DosyaDurumu dosya = DosyaDurumu::tamam;
+    std::string icerik;
+    std::string ileti;
+    SenaryoDogrulama dogrulama;
+    SenaryoAdayi aday;
+    YuklemeSonucu yukleme;
 };
 
 bool canli(CalistirmaDurumu d) noexcept
@@ -255,6 +297,7 @@ struct Cekirdek::Ic {
         : ayar(a), alici(al), yayin(y), jeton(std::move(j)), port(p)
     {
     }
+    ~Ic() { isci_durdur(); }
 
     SunucuAyari ayar;
     KomutAlicisi& alici;
@@ -318,6 +361,123 @@ struct Cekirdek::Ic {
     Zaman sonraki_bakim{};
     bool kapaniyor = false;
     SunucuSayaclari say;
+
+    // AB-260 (EMNİYET, K21): senaryo dosya okuma/listeleme/doğrulama/yükleme hazırlığı işçi iş
+    // parçacığında yürütülür; A3 G/Ç iş parçacığı acil durdurma isteklerini bekletmez.
+    bool isci_acik = false;
+    std::function<void()> isci_uyandir;
+    std::mutex isci_m;
+    std::condition_variable isci_cv;
+    bool isci_dur = false;
+    std::deque<SenaryoIs> senaryo_isler;
+    std::deque<SenaryoSonuc> senaryo_sonuclar;
+    std::thread isci_is;
+
+    void isci_ac(std::function<void()> uyandir)
+    {
+        if (isci_acik || ayar.senaryo == nullptr) {
+            return;
+        }
+        isci_uyandir = std::move(uyandir);
+        isci_dur = false;
+        isci_acik = true;
+        isci_is = std::thread([this] { isci_dongu(); });
+    }
+
+    void isci_durdur()
+    {
+        if (!isci_acik) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> kl(isci_m);
+            isci_dur = true;
+            senaryo_isler.clear();
+        }
+        isci_cv.notify_all();
+        if (isci_is.joinable()) {
+            isci_is.join();
+        }
+        isci_acik = false;
+        isci_uyandir = nullptr;
+    }
+
+    bool isci_gonder(SenaryoIs is, bool sinirsiz = false)
+    {
+        {
+            std::lock_guard<std::mutex> kl(isci_m);
+            if (isci_dur || (!sinirsiz && senaryo_isler.size() >= kAzamiSenaryoIs)) {
+                return false;
+            }
+            senaryo_isler.push_back(std::move(is));
+        }
+        isci_cv.notify_one();
+        return true;
+    }
+
+    void isci_dongu()
+    {
+        for (;;) {
+            SenaryoIs is;
+            {
+                std::unique_lock<std::mutex> kl(isci_m);
+                isci_cv.wait(kl, [this] { return isci_dur || !senaryo_isler.empty(); });
+                if (isci_dur) {
+                    return;
+                }
+                is = std::move(senaryo_isler.front());
+                senaryo_isler.pop_front();
+            }
+            SenaryoSonuc s;
+            s.is = std::move(is);
+            try {
+                switch (s.is.tur) {
+                case SenaryoIsTuru::listele:
+                    s.liste = ayar.senaryo->listele();
+                    break;
+                case SenaryoIsTuru::oku:
+                    s.dosya = ayar.senaryo->oku(s.is.ad, s.icerik, s.ileti);
+                    break;
+                case SenaryoIsTuru::dogrula:
+                    s.dogrulama = ayar.senaryo->dogrula(s.is.girdi);
+                    break;
+                case SenaryoIsTuru::yukle_hazirla:
+                    s.aday = ayar.senaryo->hazirla(s.is.girdi);
+                    break;
+                case SenaryoIsTuru::yukle_bekle:
+                    s.yukleme = ayar.senaryo->yukleme_bekle(s.is.aday_id, std::chrono::seconds(10));
+                    break;
+                }
+            } catch (const std::exception& h) {
+                s.dosya = DosyaDurumu::gecersiz;
+                s.ileti = h.what();
+                s.dogrulama.dosya = DosyaDurumu::gecersiz;
+                s.dogrulama.ileti = h.what();
+                s.aday.sonuc = SenaryoAdayi::Sonuc::dosya_gecersiz;
+                s.aday.ileti = h.what();
+                s.yukleme.tur = YuklemeSonucu::Tur::reddedildi;
+                s.yukleme.hata_kodu = "sunucu_hatasi";
+                s.yukleme.ileti = h.what();
+            } catch (...) {
+                s.dosya = DosyaDurumu::gecersiz;
+                s.ileti = "senaryo işinde beklenmeyen hata";
+                s.dogrulama.dosya = DosyaDurumu::gecersiz;
+                s.dogrulama.ileti = s.ileti;
+                s.aday.sonuc = SenaryoAdayi::Sonuc::dosya_gecersiz;
+                s.aday.ileti = s.ileti;
+                s.yukleme.tur = YuklemeSonucu::Tur::reddedildi;
+                s.yukleme.hata_kodu = "sunucu_hatasi";
+                s.yukleme.ileti = s.ileti;
+            }
+            {
+                std::lock_guard<std::mutex> kl(isci_m);
+                senaryo_sonuclar.push_back(std::move(s));
+            }
+            if (isci_uyandir) {
+                isci_uyandir();
+            }
+        }
+    }
 
     // ---- yardımcılar ---------------------------------------------------------------------------
 
@@ -912,6 +1072,9 @@ struct Cekirdek::Ic {
         b.govde = std::move(e.govde);
         b.govde_asildi = e.asildi;
         istek_isle(b, simdi);
+        if (b.asenkron_bekliyor) {
+            return;   // AB-260: yanıt işçi iş parçacığından gelince yazılacak ve gerekirse kapanacak
+        }
         if (!b.ws && (e.asildi || kapatma_istenir(b.istek))) {
             b.kapanacak = true;
             b.okuma_kapali = true;
@@ -952,7 +1115,7 @@ struct Cekirdek::Ic {
 
     void sirayi_isle(Baglanti& b, Zaman simdi)
     {
-        while (!b.sira.empty() && !b.kapanacak && !b.ws) {
+        while (!b.sira.empty() && !b.kapanacak && !b.ws && !b.asenkron_bekliyor) {
             Baglanti::Bekleyen& on = b.sira.front();
             if (on.islendi) {
                 // Öne alınmış yanıt da çıkış eşiğine ve tavanına uyar (W4-K23 3').
@@ -1016,7 +1179,7 @@ struct Cekirdek::Ic {
         if (b.kapanacak) {
             sira_birak(b);
         }
-        if (b.eof && !b.kapanacak && b.sira.empty()) {
+        if (b.eof && !b.kapanacak && b.sira.empty() && !b.asenkron_bekliyor) {
             b.kapanacak = true;
         }
     }
@@ -1421,7 +1584,7 @@ struct Cekirdek::Ic {
                 .metin("a3_surumu", kA3Surumu)
                 .metin("katalog_ozeti", katalog_ozeti)
                 .metin("ws_alt_protokolu", kWsAltProtokolu)
-                .metin("a6_surumu", "1.0")
+                .metin("a6_surumu", kBildirilenA6Surumu)
                 .metin("sim_surumu", kirp_utf8(ayar.sim_surumu, 128))
 #if defined(_WIN32)
                 .metin("platform", "windows-x64");
@@ -1485,11 +1648,57 @@ struct Cekirdek::Ic {
             on_denetim_ucu(b, {});
         } else if (yol == "/api/v1/on_denetim/{rapor_kimligi}") {
             on_denetim_ucu(b, p[0]);
+        } else if (yol == "/api/v1/arizalar/katalog") {
+            ariza_katalogu_ucu(b);
+        } else if (yol == "/api/v1/arizalar/etkin") {
+            ariza_etkin_ucu(b);
         } else {
-            // Bu dilimin kapsamı dışında (W4-a3 "Kapsam dışı"): arıza, kayıt, izleme, süreçler.
+            // Bu dilimin kapsamı dışında: kayıt, izleme, süreçler.
             // Sözleşmede "uygulanmadı" yanıtı yok; kısıtlayan seçim 404.
             yaz(b, ret("bulunamadi", "bu uç bu sürümde uygulanmadı (W4-a3 dilim 1)"));
         }
+    }
+
+    // ---- arıza okuma uçları (W5-ariza-enjeksiyon; A3 §3.6, A3-K81…K88) --------------------------
+
+    static std::string denetimsiz_kirp(std::string_view s, std::size_t azami)
+    {
+        std::string temiz;
+        temiz.reserve(s.size());
+        for (const char c : s) {
+            if (static_cast<unsigned char>(c) >= 0x20u) {
+                temiz.push_back(c);
+            }
+        }
+        return kirp_utf8(temiz, azami);
+    }
+
+    void ariza_katalogu_ucu(Baglanti& b)
+    {
+        if (ayar.ariza == nullptr) {
+            yaz(b, ret("bulunamadi", "bu uç bu sürümde uygulanmadı (arıza hizmeti yok)"));
+            return;
+        }
+        const std::string j = ayar.ariza->katalog_json();
+        if (!json_nesne_gibi(j)) {
+            yaz(b, ret("sunucu_hatasi", "arıza kataloğu JSON nesnesi değil"));
+            return;
+        }
+        yaz_ham(b, 200, "application/json", j);
+    }
+
+    void ariza_etkin_ucu(Baglanti& b)
+    {
+        if (ayar.ariza == nullptr) {
+            yaz(b, ret("bulunamadi", "bu uç bu sürümde uygulanmadı (arıza hizmeti yok)"));
+            return;
+        }
+        const std::string j = ayar.ariza->etkin_json();
+        if (!json_nesne_gibi(j)) {
+            yaz(b, ret("sunucu_hatasi", "etkin arıza listesi JSON nesnesi değil"));
+            return;
+        }
+        yaz_ham(b, 200, "application/json", j);
     }
 
     // ---- senaryo ve ön denetim uçları (W5-a3-senaryo; A3 §3.6, §3.8, §4.9) -----------------------
@@ -1522,19 +1731,10 @@ struct Cekirdek::Ic {
         return s.size() >= 2 && s.front() == '{' && s.back() == '}';
     }
 
-    // A3-K78: ad kalıba uymuyorsa hizmete hiç gidilmez (dosya sistemine dokunulmaz).
-    void senaryo_dosyasi_ucu(Baglanti& b, std::string_view ad)
+    void senaryo_dosyasi_yanit(Baglanti& b, std::string_view ad, DosyaDurumu d, const std::string& icerik,
+                               const std::string& ileti)
     {
-        if (!senaryo_hizmeti_var(b)) {
-            return;
-        }
-        if (!senaryo_adi_gecerli(ad)) {
-            yaz(b, ret("gecersiz_istek", "senaryo adı ^[a-z0-9_-]{1,64}\\.toml$ kalıbına uymuyor (A3-K78)"));
-            return;
-        }
-        std::string icerik;
-        std::string ileti;
-        switch (ayar.senaryo->oku(ad, icerik, ileti)) {
+        switch (d) {
         case DosyaDurumu::yok: yaz(b, ret("bulunamadi", "senaryo dosyası yok")); return;
         case DosyaDurumu::gecersiz: yaz(b, ret("gecersiz_istek", ileti.empty() ? "senaryo dosyası okunamadı" : ileti)); return;
         case DosyaDurumu::tamam: break;
@@ -1548,14 +1748,42 @@ struct Cekirdek::Ic {
         yaz_ham(b, 200, "application/json", n.bitir());
     }
 
-    void senaryo_listesi(Baglanti& b)
+    // A3-K78: ad kalıba uymuyorsa hizmete hiç gidilmez (dosya sistemine dokunulmaz).
+    // AB-260 (EMNİYET, K21): canlı sunucuda dosya okuması işçi iş parçacığında yürütülür; A3 G/Ç
+    // iş parçacığı acil durdurma isteğini bekletmez.
+    void senaryo_dosyasi_ucu(Baglanti& b, std::string_view ad)
     {
         if (!senaryo_hizmeti_var(b)) {
             return;
         }
+        if (!senaryo_adi_gecerli(ad)) {
+            yaz(b, ret("gecersiz_istek", "senaryo adı ^[a-z0-9_-]{1,64}\\.toml$ kalıbına uymuyor (A3-K78)"));
+            return;
+        }
+        if (isci_acik) {
+            SenaryoIs is;
+            is.tur = SenaryoIsTuru::oku;
+            is.bag_id = b.id;
+            is.ad = std::string(ad);
+            if (!isci_gonder(std::move(is))) {
+                yaz(b, ret("mesgul", "senaryo iş kuyruğu dolu"));
+                return;
+            }
+            b.asenkron_bekliyor = true;
+            b.asenkron_kapat = b.govde_asildi || kapatma_istenir(b.istek);
+            return;
+        }
+        std::string icerik;
+        std::string ileti;
+        const DosyaDurumu d = ayar.senaryo->oku(ad, icerik, ileti);
+        senaryo_dosyasi_yanit(b, ad, d, icerik, ileti);
+    }
+
+    void senaryo_listesi_yanit(Baglanti& b, const std::vector<SenaryoDosyasi>& liste)
+    {
         std::string g = "{\"sonuc\":\"kabul\",\"senaryolar\":[";
         bool ilk = true;
-        for (const SenaryoDosyasi& d : ayar.senaryo->listele()) {
+        for (const SenaryoDosyasi& d : liste) {
             if (!senaryo_adi_gecerli(d.ad)) {
                 continue;   // hizmet kalıp dışı bir ad verse bile listelenmez (A3-K78)
             }
@@ -1570,6 +1798,47 @@ struct Cekirdek::Ic {
         }
         g += "]}";
         yaz_ham(b, 200, "application/json", g);
+    }
+
+    void senaryo_listesi(Baglanti& b)
+    {
+        if (!senaryo_hizmeti_var(b)) {
+            return;
+        }
+        if (isci_acik) {
+            SenaryoIs is;
+            is.tur = SenaryoIsTuru::listele;
+            is.bag_id = b.id;
+            if (!isci_gonder(std::move(is))) {
+                yaz(b, ret("mesgul", "senaryo iş kuyruğu dolu"));
+                return;
+            }
+            b.asenkron_bekliyor = true;
+            b.asenkron_kapat = b.govde_asildi || kapatma_istenir(b.istek);
+            return;
+        }
+        senaryo_listesi_yanit(b, ayar.senaryo->listele());
+    }
+
+    void senaryo_dogrula_yanit(Baglanti& b, const SenaryoDogrulama& d)
+    {
+        if (d.dosya == DosyaDurumu::yok) {
+            yaz(b, ret("bulunamadi", "senaryo dosyası yok"));
+            return;
+        }
+        if (d.dosya == DosyaDurumu::gecersiz || !json_nesne_gibi(d.rapor_json)) {
+            yaz(b, ret("gecersiz_istek", d.ileti.empty() ? "senaryo okunamadı" : d.ileti));
+            return;
+        }
+        json::Nesne n;
+        n.metin("sonuc", "kabul").mantik("gecerli", d.gecerli);
+        if (d.gecerli && !d.ozet.empty()) {
+            n.metin("senaryo_ozeti", d.ozet);
+        } else {
+            n.bos("senaryo_ozeti");
+        }
+        n.ham("rapor", d.rapor_json);
+        yaz_ham(b, 200, "application/json", n.bitir());
     }
 
     void senaryo_dogrula(Baglanti& b)
@@ -1589,24 +1858,20 @@ struct Cekirdek::Ic {
             yaz(b, *hata);
             return;
         }
-        const SenaryoDogrulama d = ayar.senaryo->dogrula(senaryo_girdisi(g));
-        if (d.dosya == DosyaDurumu::yok) {
-            yaz(b, ret("bulunamadi", "senaryo dosyası yok"));
+        if (isci_acik) {
+            SenaryoIs is;
+            is.tur = SenaryoIsTuru::dogrula;
+            is.bag_id = b.id;
+            is.girdi = senaryo_girdisi(g);
+            if (!isci_gonder(std::move(is))) {
+                yaz(b, ret("mesgul", "senaryo iş kuyruğu dolu"));
+                return;
+            }
+            b.asenkron_bekliyor = true;
+            b.asenkron_kapat = b.govde_asildi || kapatma_istenir(b.istek);
             return;
         }
-        if (d.dosya == DosyaDurumu::gecersiz || !json_nesne_gibi(d.rapor_json)) {
-            yaz(b, ret("gecersiz_istek", d.ileti.empty() ? "senaryo okunamadı" : d.ileti));
-            return;
-        }
-        json::Nesne n;
-        n.metin("sonuc", "kabul").mantik("gecerli", d.gecerli);
-        if (d.gecerli && !d.ozet.empty()) {
-            n.metin("senaryo_ozeti", d.ozet);
-        } else {
-            n.bos("senaryo_ozeti");
-        }
-        n.ham("rapor", d.rapor_json);
-        yaz_ham(b, 200, "application/json", n.bitir());
+        senaryo_dogrula_yanit(b, ayar.senaryo->dogrula(senaryo_girdisi(g)));
     }
 
     // A3-K80: kanonik baytlar değiştirilmeden; davranış özeti başlıkta.
@@ -1647,12 +1912,64 @@ struct Cekirdek::Ic {
         yaz_ham(b, 200, "application/json", rapor);
     }
 
-    // A3-K77: senkron yükleme. Doğrulama burada (G/Ç iş parçacığı), uygulama dünyada; yanıt dünya
-    // yeni senaryoyu kurup durum `yuklendi` olduktan sonra gelir. Dünya bu sırada G/Ç'yi beklemez.
-    // W5-K57 (EMNİYET): durum, run_id ve durum revizyonu denetimi ayrıştırmadan ÖNCE yapılır (alıcının ön
-    // denetimi; `al` ile aynı kurallar). Reddedilecek istek (canlı çalıştırma, bayat revizyon) dosyayı
-    // okutmaz ve A5 ayrıştırmasını çalıştırmaz: G/Ç iş parçacığı acil durdurma isteğini okumaktan alıkonmaz.
-    Yanit senaryo_yukle(const json::Deger& g, std::uint32_t istemci, std::uint32_t no)
+    static Yanit senaryo_aday_ret(const SenaryoAdayi& a, std::uint32_t no)
+    {
+        switch (a.sonuc) {
+        case SenaryoAdayi::Sonuc::dosya_yok: return ret("bulunamadi", "senaryo dosyası yok", {}, no);
+        case SenaryoAdayi::Sonuc::dosya_gecersiz:
+            return ret("gecersiz_istek", a.ileti.empty() ? "senaryo okunamadı" : a.ileti, {}, no);
+        case SenaryoAdayi::Sonuc::gecersiz: {
+            json::Nesne ay;
+            ay.ham("rapor", json_nesne_gibi(a.rapor_json) ? std::string_view(a.rapor_json) : std::string_view("{}"));
+            return ret("senaryo_gecersiz", "senaryo A5 doğrulamasından geçmedi (A3-K77)", ay.bitir(), no);
+        }
+        case SenaryoAdayi::Sonuc::yurutulemez: return ret("gecersiz_deger", a.ileti, {}, no);
+        case SenaryoAdayi::Sonuc::hazir: break;
+        }
+        return ret("sunucu_hatasi", "senaryo adayı geçersiz durum", {}, no);
+    }
+
+    static Yanit senaryo_yukleme_yanit(const YuklemeSonucu& s, std::uint32_t no, std::string_view ozet,
+                                       std::string_view rapor_json)
+    {
+        switch (s.tur) {
+        case YuklemeSonucu::Tur::uygulandi: {
+            json::Nesne n;
+            n.metin("sonuc", "kabul").sayi_u("komut_no", no).metin("senaryo_ozeti", ozet);
+            n.ham("rapor", json_nesne_gibi(rapor_json) ? rapor_json : std::string_view("{}"));
+            Yanit r;
+            r.http = 200;
+            r.govde = n.bitir();
+            return r;
+        }
+        case YuklemeSonucu::Tur::reddedildi:
+            return ret(hata_http(s.hata_kodu) == 0 ? std::string_view("sunucu_hatasi") : std::string_view(s.hata_kodu),
+                       s.ileti.empty() ? std::string_view("senaryo yüklenemedi") : std::string_view(s.ileti), {}, no);
+        case YuklemeSonucu::Tur::zaman_asimi: {
+            // AB-254 (A3-K53, K56, K57; A3 §3.9): komut kuyruğa alınmıştır ve sonra uygulanabilir;
+            // "uygulanmadı" anlamındaki 503 `mesgul` yerine 202 `kuyrukta` döner. Komut kaydı
+            // `kuyrukta` kalır ve yineleme kaydı da 202 `kuyrukta` saklar; nihai sonuç `komut_sonucu`
+            // olayı ve `GET /komutlar/{no}` ile bildirilir.
+            json::Nesne n;
+            n.metin("sonuc", "kuyrukta").sayi_u("komut_no", no);
+            Yanit r;
+            r.http = 202;
+            r.govde = n.bitir();
+            return r;
+        }
+        }
+        return ret("sunucu_hatasi", "senaryo yükleme sonucu bilinmiyor", {}, no);
+    }
+
+    // A3-K77: senkron yükleme. W5-K57 (EMNİYET): durum, run_id ve durum revizyonu denetimi
+    // ayrıştırmadan ÖNCE yapılır (alıcının ön denetimi; `al` ile aynı kurallar). Reddedilecek
+    // istek (canlı çalıştırma, bayat revizyon) dosyayı okutmaz ve A5 ayrıştırmasını çalıştırmaz.
+    // AB-260: canlı sunucuda (`isci_acik`) `hazirla` ve `yukleme_bekle` işçi iş parçacığında yürütülür;
+    // A3 G/Ç iş parçacığı bekletilmez.
+    std::optional<Yanit> senaryo_yukle_baslat(Baglanti& b, const json::Deger& g, std::uint32_t istemci, std::uint32_t no,
+                                              const std::string& yontem, const std::string& yol,
+                                              const std::array<std::uint8_t, 32>& oz, const std::string& istek_kimligi,
+                                              Zaman simdi)
     {
         if (ayar.senaryo == nullptr) {
             return ret("bulunamadi", "bu uç bu sürümde uygulanmadı (senaryo hizmeti yok)", {}, no);
@@ -1666,18 +1983,44 @@ struct Cekirdek::Ic {
         if (const std::optional<AlimSonucu> on = alici.on_denetim(k); on && on->tur == AlimSonucu::Tur::ret) {
             return alim_yaniti(*on, k, no);
         }
-        const SenaryoAdayi a = ayar.senaryo->hazirla(senaryo_girdisi(g));
-        switch (a.sonuc) {
-        case SenaryoAdayi::Sonuc::dosya_yok: return ret("bulunamadi", "senaryo dosyası yok", {}, no);
-        case SenaryoAdayi::Sonuc::dosya_gecersiz:
-            return ret("gecersiz_istek", a.ileti.empty() ? "senaryo okunamadı" : a.ileti, {}, no);
-        case SenaryoAdayi::Sonuc::gecersiz: {
-            json::Nesne ay;
-            ay.ham("rapor", json_nesne_gibi(a.rapor_json) ? std::string_view(a.rapor_json) : std::string_view("{}"));
-            return ret("senaryo_gecersiz", "senaryo A5 doğrulamasından geçmedi (A3-K77)", ay.bitir(), no);
+        if (isci_acik) {
+            SenaryoIs is;
+            is.tur = SenaryoIsTuru::yukle_hazirla;
+            is.bag_id = b.id;
+            is.girdi = senaryo_girdisi(g);
+            is.komut_no = no;
+            is.istemci = istemci;
+            is.komut = std::move(k);
+            is.yontem = yontem;
+            is.yol = yol;
+            is.ozet = oz;
+            is.istek_kimligi = istek_kimligi;
+            is.zaman = simdi;
+            if (!isci_gonder(std::move(is))) {
+                // A3-K53: iş kuyruğa alınamazsa yineleme kaydı bırakılmaz.
+                const Yanit ry = ret("mesgul", "senaryo iş kuyruğu dolu", {}, no);
+                komut_yanit_kaydet(no, istemci, yontem, yol, oz, istek_kimligi, simdi, ry, false);
+                yaz(b, ry);
+                return std::nullopt;
+            }
+            komut_kaydet(no, istemci, KomutDurum::kuyrukta);
+            if (yinelemeler.size() < sinir::yineleme_kaydi) {
+                YinelemeKaydi yk;
+                yk.yontem = yontem;
+                yk.yol = yol;
+                yk.ozet = oz;
+                yk.zaman = simdi;
+                yk.isleniyor = true;
+                yk.komut_no = no;
+                yinelemeler.insert_or_assign(std::make_pair(istemci, istek_kimligi), std::move(yk));
+            }
+            b.asenkron_bekliyor = true;
+            b.asenkron_kapat = b.govde_asildi || kapatma_istenir(b.istek);
+            return std::nullopt;
         }
-        case SenaryoAdayi::Sonuc::yurutulemez: return ret("gecersiz_deger", a.ileti, {}, no);
-        case SenaryoAdayi::Sonuc::hazir: break;
+        const SenaryoAdayi a = ayar.senaryo->hazirla(senaryo_girdisi(g));
+        if (a.sonuc != SenaryoAdayi::Sonuc::hazir) {
+            return senaryo_aday_ret(a, no);
         }
         k.senaryo_aday = a.aday_id;   // yetkili denetim `al`'da yinelenir (hazırlık sırasında durum değişmiş olabilir)
         Yanit y = alici_gonder(k, no);
@@ -1686,22 +2029,7 @@ struct Cekirdek::Ic {
             return y;
         }
         const YuklemeSonucu s = ayar.senaryo->yukleme_bekle(a.aday_id, std::chrono::seconds(10));
-        switch (s.tur) {
-        case YuklemeSonucu::Tur::uygulandi: {
-            json::Nesne n;
-            n.metin("sonuc", "kabul").sayi_u("komut_no", no).metin("senaryo_ozeti", a.ozet);
-            n.ham("rapor", json_nesne_gibi(a.rapor_json) ? std::string_view(a.rapor_json) : std::string_view("{}"));
-            Yanit r;
-            r.http = 200;
-            r.govde = n.bitir();
-            return r;
-        }
-        case YuklemeSonucu::Tur::reddedildi:
-            return ret(hata_http(s.hata_kodu) == 0 ? std::string_view("sunucu_hatasi") : std::string_view(s.hata_kodu),
-                       s.ileti.empty() ? std::string_view("senaryo yüklenemedi") : std::string_view(s.ileti), {}, no);
-        case YuklemeSonucu::Tur::zaman_asimi: break;
-        }
-        return ret("mesgul", "senaryo yükleme süresi doldu; nihai sonuç komut_sonucu olayıyla gelir (A3-K57)", {}, no);
+        return senaryo_yukleme_yanit(s, no, a.ozet, a.rapor_json);
     }
 
     void istemci_unut(std::uint32_t id)
@@ -2055,7 +2383,8 @@ struct Cekirdek::Ic {
         return yol.rfind("/api/v1/calistirma/", 0) == 0 ? yol != "/api/v1/calistirma/yeniden_kostur"
                                                          : (yol == "/api/v1/emniyet/degistir" ||
                                                             yol == "/api/v1/yer_istasyonu/komut" || yol == "/api/v1/yayin" ||
-                                                            yol == "/api/v1/senaryo/yukle");
+                                                            yol == "/api/v1/senaryo/yukle" || yol == "/api/v1/arizalar" ||
+                                                            yol == "/api/v1/arizalar/{fault_id}/kaldir");
     }
 
     // Doğrulanmamış gövdede biçimden kısıtlayan mı (jeton tüketimi için; alan yoksa ya da tipi
@@ -2100,7 +2429,6 @@ struct Cekirdek::Ic {
 
     void komut_isle(Baglanti& b, const UcTanimi& uc, const std::vector<std::string>& p, Zaman simdi)
     {
-        (void)p;
         const http::Istek& r = b.istek;
         std::uint32_t istemci = 0;
         auto erken_ret = [&](std::string_view kod, std::string_view ileti, bool kapat = false) {
@@ -2162,6 +2490,12 @@ struct Cekirdek::Ic {
         if (yit != yinelemeler.end()) {
             const YinelemeKaydi& k = yit->second;
             if (k.yontem == r.yontem && k.yol == r.yol && k.ozet == oz) {
+                if (k.isleniyor) {
+                    json::Nesne n;
+                    n.metin("sonuc", "kuyrukta").sayi_u("komut_no", k.komut_no).mantik("yineleme", true);
+                    yaz_ham(b, 202, "application/json", n.bitir());
+                    return;
+                }
                 std::string govde = k.govde;
                 if (govde.size() >= 2 && govde.front() == '{') {
                     govde.insert(1, "\"yineleme\":true,");
@@ -2184,7 +2518,16 @@ struct Cekirdek::Ic {
         } else if (uc.yol == "/api/v1/yer_istasyonu/komut") {
             y = yer_istasyonu_komut(g, istemci, no, simdi, sunulan);
         } else if (uc.yol == "/api/v1/senaryo/yukle") {
-            y = senaryo_yukle(g, istemci, no);
+            std::optional<Yanit> sy =
+                senaryo_yukle_baslat(b, g, istemci, no, r.yontem, r.yol, oz, anahtar.second, simdi);
+            if (!sy) {
+                return;   // AB-260: işçi iş parçacığı tamamlayınca yanıtlanacak ve kaydedilecek
+            }
+            y = std::move(*sy);
+        } else if (uc.yol == "/api/v1/arizalar") {
+            y = ariza_ekle(g, istemci, no);
+        } else if (uc.yol == "/api/v1/arizalar/{fault_id}/kaldir") {
+            y = ariza_kaldir(g, p.empty() ? std::string_view{} : std::string_view(p[0]), istemci, no);
         } else if (uc.yol == "/api/v1/yayin") {
             tavan = static_cast<std::uint8_t>(g.bul("yayin_tavani_hz")->sayi);
             komut_kaydet(no, istemci, KomutDurum::uygulandi);
@@ -2194,6 +2537,14 @@ struct Cekirdek::Ic {
         } else {
             y = calistirma(uc.yol, g, istemci, no);
         }
+        komut_yanit_kaydet(no, istemci, r.yontem, r.yol, oz, anahtar.second, simdi, y);
+        yaz(b, y);
+    }
+
+    void komut_yanit_kaydet(std::uint32_t no, std::uint32_t istemci, const std::string& yontem, const std::string& yol,
+                            const std::array<std::uint8_t, 32>& oz, const std::string& istek_kimligi, Zaman simdi,
+                            const Yanit& y, bool yineleme_ekle = true, bool yalniz_isleniyor_guncelle = false)
+    {
         // Ret ise komut kaydı (kuyrukta olanlar alici_gonder'de kaydedildi).
         if (y.http >= 400) {
             const json::Deger* kod = nullptr;
@@ -2206,18 +2557,35 @@ struct Cekirdek::Ic {
                              il != nullptr ? il->metin : std::string());
             }
         }
+        if (!yineleme_ekle) {
+            return;
+        }
+        const auto anahtar = std::make_pair(istemci, istek_kimligi);
+        if (yalniz_isleniyor_guncelle) {
+            // A3-K53: eşzamansız iş açılırken eklenen "işleniyor" kaydı nihai yanıtla değiştirilir;
+            // süresi dolup ya da istemci silinip temizlenmişse yeniden diriltilmez.
+            const auto it = yinelemeler.find(anahtar);
+            if (it != yinelemeler.end() && it->second.isleniyor && it->second.komut_no == no) {
+                it->second.http = y.http;
+                it->second.govde = y.govde;
+                it->second.run_id = son_run_id;
+                it->second.zaman = simdi;
+                it->second.isleniyor = false;
+            }
+            return;
+        }
         if (yinelemeler.size() < sinir::yineleme_kaydi) {
             YinelemeKaydi k;
-            k.yontem = r.yontem;
-            k.yol = r.yol;
+            k.yontem = yontem;
+            k.yol = yol;
             k.ozet = oz;
             k.http = y.http;
             k.govde = y.govde;
             k.run_id = son_run_id;
             k.zaman = simdi;
+            k.komut_no = no;
             yinelemeler.emplace(anahtar, std::move(k));
         }
-        yaz(b, y);
     }
 
     static std::optional<std::string> run_id_al(const json::Deger& g)
@@ -2448,6 +2816,125 @@ struct Cekirdek::Ic {
                 k.beklenen_emniyet_rev = beklenen;
             }
         }
+        return alici_gonder(k, no);
+    }
+
+    // ---- arıza enjeksiyonu ve kaldırma (W5-ariza-enjeksiyon; A3 §3.6, A3-K81…K88) ---------------
+
+    std::optional<Yanit> ariza_on_kosulu(const json::Deger& g, const AnlikDurum& a, std::uint32_t no)
+    {
+        if (ayar.ariza == nullptr) {
+            return ret("bulunamadi", "bu uç bu sürümde uygulanmadı (arıza hizmeti yok)", {}, no);
+        }
+        if (a.durum == CalistirmaDurumu::izleme) {
+            return ret("izleme_etkin", "izleme kipinde arıza değiştirilemez (A3-K69)", {}, no);
+        }
+        if (a.kip == ZamanKipi::tekrar_girdi_sil || a.kip == ZamanKipi::tekrar_yeniden_kurma) {
+            return ret("tekrar_kipinde_yasak", "tekrar kipinde arıza değiştirilemez (A3-K69, K82)", {}, no);
+        }
+        const std::optional<std::string> beklenen = run_id_al(g);
+        if (!beklenen) {
+            return ret("canli_calistirma_yok", "beklenen_run_id null; canlı çalıştırma gerekli (A3-K54, K82)", {}, no);
+        }
+        if (!a.run_id || (a.durum != CalistirmaDurumu::kosuyor && a.durum != CalistirmaDurumu::duraklatildi)) {
+            return ret("canli_calistirma_yok", "arıza yalnız kosuyor ya da duraklatildi durumunda değiştirilir (A3-K82)",
+                       {}, no);
+        }
+        if (*beklenen != *a.run_id) {
+            json::Nesne ay;
+            ay.metin("guncel_run_id", *a.run_id)
+                .metin("guncel_durum", deger_adi("yuk_calistirma_durum", "durum", static_cast<std::uint32_t>(a.durum)))
+                .sayi_u("guncel_durum_rev", a.durum_rev);
+            return ret("beklenen_durum_uyusmuyor", "beklenen_run_id güncel değil (A3-K54)", ay.bitir(), no);
+        }
+        return std::nullopt;
+    }
+
+    void ariza_reddi_bildir(const AnlikDurum& a, std::string_view fault_id, std::string_view neden,
+                            std::uint32_t istemci, std::uint32_t no)
+    {
+        const std::string fid = denetimsiz_kirp(fault_id, 32);
+        const std::string ned = denetimsiz_kirp(neden, 256);
+        const auto kimlik = fid.empty() ? std::string_view("elle_red") : std::string_view(fid);
+        json::Nesne ay;
+        ay.metin("fault_id", kimlik).metin("islem", "reddedildi").metin("kaynak", "elle");
+        if (!ned.empty()) {
+            ay.metin("neden", ned);
+        }
+        olay_yayinla(a.sim_t_ns, 6, 1, 1, a.adim_no, no, istemci, ay.bitir());
+        ayar.ariza->red_olayi_bildir(kimlik, ned, no, istemci, a.sim_t_ns, a.adim_no, *a.run_id);
+    }
+
+    Yanit ariza_ekle(const json::Deger& g, std::uint32_t istemci, std::uint32_t no)
+    {
+        const AnlikDurum a = alici.anlik();
+        if (auto r = ariza_on_kosulu(g, a, no)) {
+            return *r;
+        }
+        std::string tanim_json;
+        json::yaz(*g.bul("tanim"), tanim_json);
+        const ArizaHazirlik hz = ayar.ariza->hazirla(tanim_json, a.sim_t_ns, *a.run_id);
+        if (hz.sonuc != ArizaHazirlik::Sonuc::hazir) {
+            if (hz.olay_yayinla) {
+                ariza_reddi_bildir(a, hz.fault_id,
+                    hz.ileti.empty() ? std::string_view("arıza isteği reddedildi") : std::string_view(hz.ileti),
+                    istemci, no);
+            }
+            switch (hz.sonuc) {
+            case ArizaHazirlik::Sonuc::senaryo_gecersiz: {
+                const std::string ay =
+                    json_nesne_gibi(hz.rapor_json) ? ("{\"rapor\":" + hz.rapor_json + "}") : std::string();
+                return ret("senaryo_gecersiz",
+                           hz.ileti.empty() ? "arıza tanımı A5 kurallarına uymuyor (A3-K81)" : hz.ileti, ay, no);
+            }
+            case ArizaHazirlik::Sonuc::gecersiz_deger:
+                return ret("gecersiz_deger", hz.ileti.empty() ? "arıza tanımı geçersiz" : hz.ileti, {}, no);
+            case ArizaHazirlik::Sonuc::bulunamadi:
+                return ret("bulunamadi", hz.ileti.empty() ? "arıza hedefi bulunamadı" : hz.ileti, {}, no);
+            case ArizaHazirlik::Sonuc::mesgul:
+                return ret("mesgul", hz.ileti.empty() ? "arıza kuyruğu ya da etkin arıza sınırı dolu" : hz.ileti, {}, no);
+            case ArizaHazirlik::Sonuc::hazir: break;
+            }
+        }
+        Komut k;
+        k.tur = KomutTuru::ariza_ekle;
+        k.istemci_id = istemci;
+        k.beklenen_run_id = run_id_al(g);
+        k.ariza_aday = hz.aday_id;
+        k.ariza_id = hz.fault_id;
+        Yanit y = alici_gonder(k, no);
+        if (y.http != 202) {
+            ayar.ariza->aday_birak(hz.aday_id);
+            return y;
+        }
+        ayar.ariza->aday_kabul_et();
+        json::Nesne n;
+        n.metin("sonuc", "kuyrukta").sayi_u("komut_no", no).metin("fault_id", hz.fault_id);
+        y.govde = n.bitir();
+        return y;
+    }
+
+    Yanit ariza_kaldir(const json::Deger& g, std::string_view fault_id, std::uint32_t istemci, std::uint32_t no)
+    {
+        const AnlikDurum a = alici.anlik();
+        if (auto r = ariza_on_kosulu(g, a, no)) {
+            return *r;
+        }
+        const auto kaldirma = fault_id.empty() || fault_id.size() > 32u
+            ? ArizaKaldirma::bulunamadi : ayar.ariza->kaldirma_durumu(fault_id);
+        if (kaldirma == ArizaKaldirma::bulunamadi) {
+            return ret("bulunamadi", "etkin arıza bulunamadı (A3-K87)", {}, no);
+        }
+        if (kaldirma == ArizaKaldirma::yasak) {
+            constexpr std::string_view neden = "emniyet ya da fırlatıcı hedefli arıza elle kaldırılamaz";
+            ariza_reddi_bildir(a, fault_id, neden, istemci, no);
+            return ret("gecersiz_deger", neden, {}, no);
+        }
+        Komut k;
+        k.tur = KomutTuru::ariza_kaldir;
+        k.istemci_id = istemci;
+        k.beklenen_run_id = run_id_al(g);
+        k.ariza_id = std::string(fault_id);
         return alici_gonder(k, no);
     }
 
@@ -3376,13 +3863,129 @@ struct Cekirdek::Ic {
 
     // ---- zaman aşımları ve bakım ---------------------------------------------------------------
 
+    void asenkron_bitir(Baglanti& b, Zaman simdi)
+    {
+        b.asenkron_bekliyor = false;
+        b.son_etkinlik = simdi;
+        const bool kapat = b.asenkron_kapat;
+        b.asenkron_kapat = false;
+        if (!b.ws && kapat) {
+            b.kapanacak = true;
+            b.okuma_kapali = true;
+            sira_birak(b);
+            return;
+        }
+        sirayi_isle(b, simdi);
+    }
+
+    void senaryo_sonuclari_isle(Zaman simdi)
+    {
+        if (!isci_acik) {
+            return;
+        }
+        std::deque<SenaryoSonuc> biten;
+        {
+            std::lock_guard<std::mutex> kl(isci_m);
+            biten.swap(senaryo_sonuclar);
+        }
+        for (SenaryoSonuc& s : biten) {
+            Baglanti* b = bul(s.is.bag_id);
+            switch (s.is.tur) {
+            case SenaryoIsTuru::listele:
+                if (b != nullptr && !b->kapanacak) {
+                    senaryo_listesi_yanit(*b, s.liste);
+                    asenkron_bitir(*b, simdi);
+                }
+                break;
+            case SenaryoIsTuru::oku:
+                if (b != nullptr && !b->kapanacak) {
+                    senaryo_dosyasi_yanit(*b, s.is.ad, s.dosya, s.icerik, s.ileti);
+                    asenkron_bitir(*b, simdi);
+                }
+                break;
+            case SenaryoIsTuru::dogrula:
+                if (b != nullptr && !b->kapanacak) {
+                    senaryo_dogrula_yanit(*b, s.dogrulama);
+                    asenkron_bitir(*b, simdi);
+                }
+                break;
+            case SenaryoIsTuru::yukle_hazirla: {
+                if (s.aday.sonuc != SenaryoAdayi::Sonuc::hazir) {
+                    const Yanit y = senaryo_aday_ret(s.aday, s.is.komut_no);
+                    komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet,
+                                       s.is.istek_kimligi, simdi, y, true, true);
+                    if (b != nullptr && !b->kapanacak) {
+                        yaz(*b, y);
+                        asenkron_bitir(*b, simdi);
+                    }
+                    break;
+                }
+                if (kapaniyor) {
+                    ayar.senaryo->aday_birak(s.aday.aday_id);
+                    const Yanit y = ret("mesgul", "sunucu kapanıyor", {}, s.is.komut_no);
+                    komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet,
+                                       s.is.istek_kimligi, simdi, y, true, true);
+                    if (b != nullptr && !b->kapanacak) {
+                        yaz(*b, y);
+                        asenkron_bitir(*b, simdi);
+                    }
+                    break;
+                }
+                s.is.komut.senaryo_aday = s.aday.aday_id;
+                const Yanit y = alici_gonder(s.is.komut, s.is.komut_no);
+                if (y.http != 202) {
+                    ayar.senaryo->aday_birak(s.aday.aday_id);
+                    komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet,
+                                       s.is.istek_kimligi, simdi, y, true, true);
+                    if (b != nullptr && !b->kapanacak) {
+                        yaz(*b, y);
+                        asenkron_bitir(*b, simdi);
+                    }
+                    break;
+                }
+                SenaryoIs bekle = std::move(s.is);
+                const std::uint32_t bekle_no = bekle.komut_no;
+                const std::uint32_t bekle_istemci = bekle.istemci;
+                const std::string bekle_kimlik = bekle.istek_kimligi;
+                bekle.tur = SenaryoIsTuru::yukle_bekle;
+                bekle.aday_id = s.aday.aday_id;
+                bekle.aday_ozet = std::move(s.aday.ozet);
+                bekle.aday_rapor = std::move(s.aday.rapor_json);
+                if (!isci_gonder(std::move(bekle), true)) {
+                    if (const auto yit = yinelemeler.find(std::make_pair(bekle_istemci, bekle_kimlik));
+                        yit != yinelemeler.end() && yit->second.isleniyor && yit->second.komut_no == bekle_no) {
+                        yinelemeler.erase(yit);
+                    }
+                    const Yanit ry = ret("mesgul", "sunucu kapanıyor", {}, bekle_no);
+                    if (b != nullptr && !b->kapanacak) {
+                        yaz(*b, ry);
+                        asenkron_bitir(*b, simdi);
+                    }
+                }
+                break;
+            }
+            case SenaryoIsTuru::yukle_bekle: {
+                const Yanit y = senaryo_yukleme_yanit(s.yukleme, s.is.komut_no, s.is.aday_ozet, s.is.aday_rapor);
+                komut_yanit_kaydet(s.is.komut_no, s.is.istemci, s.is.yontem, s.is.yol, s.is.ozet, s.is.istek_kimligi,
+                                   simdi, y, true, true);
+                if (b != nullptr && !b->kapanacak) {
+                    yaz(*b, y);
+                    asenkron_bitir(*b, simdi);
+                }
+                break;
+            }
+            }
+        }
+    }
+
     // Çıkış baskısı yüzünden sırada bekleyen HTTP istekleri, baskı kalkınca işlenir.
     void bekleyen_girdileri_isle(Zaman simdi)
     {
         std::vector<Baglanti*> l;
         for (auto& [id, bp] : bag) {
             (void)id;
-            if (!bp->ws && !bp->kapanacak && !bp->sira.empty() && bp->bekleyen_cikis() <= sinir::okuma_esigi) {
+            if (!bp->ws && !bp->kapanacak && !bp->asenkron_bekliyor && !bp->sira.empty() &&
+                bp->bekleyen_cikis() <= sinir::okuma_esigi) {
                 l.push_back(bp.get());
             }
         }
@@ -3425,9 +4028,9 @@ struct Cekirdek::Ic {
             const bool baslikta = b.asama == Asama::baslik;
             if ((baslikta && b.istek_var && simdi - b.istek_bas > sure::baslik) ||
                 (!baslikta && simdi - b.istek_bas > sure::govde) ||
-                (baslikta && !b.istek_var && b.sira.empty() && b.bekleyen_cikis() == 0 &&
+                (baslikta && !b.istek_var && b.sira.empty() && !b.asenkron_bekliyor && b.bekleyen_cikis() == 0 &&
                  simdi - b.son_etkinlik > sure::bosta) ||
-                (b.eof && simdi - std::max(b.eof_bas, b.son_yazma) > sure::kapanis)) {
+                (b.eof && !b.asenkron_bekliyor && simdi - std::max(b.eof_bas, b.son_yazma) > sure::kapanis)) {
                 eksik_istegi_birak(b);
                 b.kapanacak = true;
                 b.okuma_kapali = true;
@@ -3578,6 +4181,7 @@ void Cekirdek::dongu(Zaman simdi)
             ic.erisim_olayi_yayinla(static_cast<Neden>(n), simdi);
         }
     }
+    ic.senaryo_sonuclari_isle(simdi);
     ic.bekleyen_girdileri_isle(simdi);
     ic.zaman_asimlari(simdi);
     if (simdi >= ic.sonraki_bakim) {
@@ -3604,6 +4208,10 @@ void Cekirdek::dis_tik(bool acik) { ic_->dis_tik = acik; }
 
 void Cekirdek::tik() { ic_->yayin_tiki(); }
 
+void Cekirdek::senaryo_isci_ac(std::function<void()> uyandir) { ic_->isci_ac(std::move(uyandir)); }
+
+void Cekirdek::senaryo_isci_durdur() { ic_->isci_durdur(); }
+
 std::chrono::milliseconds Cekirdek::tike_kalan(Zaman simdi) const
 {
     if (ic_->dis_tik) {
@@ -3624,7 +4232,7 @@ void Cekirdek::kapaniyor(Zaman simdi)
         (void)id;
         if (b->ws) {
             ic.ws_kapat(*b, 1001, "sunucu kapaniyor");  // A3-K49
-        } else if (!b->istek_var && b->sira.empty()) {
+        } else if (!b->istek_var && b->sira.empty() && !b->asenkron_bekliyor) {
             b->kapanacak = true;
             b->okuma_kapali = true;
         }

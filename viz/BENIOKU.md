@@ -7,9 +7,10 @@ bağlanılır (W5-bagla-a2; `ida_sim --a2-port`). Kamera sensörü hattı (kare 
 ## Çalıştırma (macOS)
 
 ```
-viz/calistir.sh                    # sahte kaynak, tam kademe
+viz/calistir.sh                    # sahte kaynak, açık deniz, tam kademe
 viz/calistir.sh --kademe sade      # sahte kaynak, sade kademe
-IDA_SIM_SECENEKLER="--sonar" viz/calistir.sh --sim scenarios/sonar-havuz.toml   # gerçek sim (SIL, gerçek zamana yakın hız)
+viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml                          # gerçek sim, açık deniz (varsayılan gösterim)
+IDA_SIM_SECENEKLER="--sonar" viz/calistir.sh --sim scenarios/sonar-havuz.toml   # gerçek sim, havuz (SIL, gerçek zamana yakın hız)
 ```
 
 Betik gerekiyorsa eklentiyi ve sahte kaynağı derler (`build/viz`, `IDA_VIZ=ON`, Release),
@@ -51,16 +52,50 @@ dokusunu değil, A2 değerlerini aynen kullanmalı. A2 `Ortam` "verildi" ile "ka
 taşımaz: açıkça verilen 0 (berrak su, karanlık sahne) da "verilmedi" sayılır ve görsel varsayılan
 kullanılır (günlük: "sıfır geldi; verilmemiş sayıldı"). Sahne kurulunca günlüğe
 A2'den gelen `ortam` değerleri de yazılır (`ida-viz: ortam (A2): ...`). Kademe ayrımı 07 §5'tedir:
-sade = Godot sisi (geri saçılım rengi + zayıflama yoğunluğu), ekran/derinlik dokusu okumaz; tam = son
-işlem gölgelendirici (`su_alti_son`) ve dalga geometrili yüzey. `havuz_ornek` varlığının `havuz_beton`
+sade kademede su altında Godot sisi, üstten bakışta saydamlık için tek derinlik örneği kullanılır.
+Tam kademede su içindeki görüş yolu piksel başına hesaplanır. Üstten ve alttan bakış aynı ince
+yüzey normallerini paylaşır. Havuz suyu, statik poz uygulanmış `havuz_ornek` tabanının iç
+ölçülerinde çizilir. Serbest kamerayla duvar dışına çıkıldığında su altı rengi kalkar. `havuz_ornek` varlığının `havuz_beton`
 malzemesine (havuz tabanı ve duvarları) görselleştirici dünya uzayında 0,5 m karolu üç düzlemli bir doku
 giydirir (`varlik_yukleyici.gd` `KAPLAMALAR`; doku çalışma zamanında bir kez üretilir ve paylaşılır, depoda
 ikili dosya yok): düz renkli yüzey su altında ölçek ve derinlik hissi vermiyordu. Aynı malzemeyi kullanan
 `acik_su_sonar/deniz_ornek` (açık deniz tabanı) düz kalır. Aracın ön ışıkları (A7 `KHR_lights_punctual`)
-`ARAC_ISIK_CARPANI` ile kısılır. Açık deniz senaryosunda sim'in fiziğinde dalga modeli olmadığı için A2
-dalga kümesi boştur (`a2_baglanti.cpp`); yüzey sim'de düzdür, yüzeydeki dalgacıklar yalnız
-gölgelendirici ayrıntı normalleridir (W5-K61). Dalgalı yüzey geometrisi sahte kaynakla görülür
-(`viz/calistir.sh`).
+`ARAC_ISIK_CARPANI` ile kısılır. Dalga: sim, senaryoda `ortam.dalga.spektrum` `yok` değilse fizik
+çekirdeğinin ürettiği bileşenleri A2 dalga kümesi olarak gönderir (`sim/sunucu/src/a2_baglanti.cpp`,
+`calistirma_basladi`); `scenarios/` altındaki senaryoların hiçbiri bugün dalga tanımlamaz, bu yüzden
+`gorev-acik-su-3b.toml` ile küme boştur ve yüzey sim'de düzdür. Küme doluysa yüzey geometrisi onu izler
+(tam kademe); boşsa yüzeydeki dalgacıklar yalnız gölgelendirici ayrıntı normalleridir (W5-K61). Dalgalı
+yüzey geometrisi bugün sahte kaynakla görülür (`viz/calistir.sh`).
+
+**Deniz ve araç görünümü (W5-viz-deniz).** Yalnız çizimdir; fiziğe, sonara ve A7 değerlerine dokunmaz.
+
+- *Gök:* `gok.gdshader` (ufuk pusu, güneş diski ve halesi, seyrek bulut). Su yüzeyi ve yüzeyin alttan
+  görünüşü aynı gök işlevini (`gok_ortak.gdshaderinc`) kullanır. Renkler ve bulutlar görsel seçimdir;
+  güneşin yönü ve ışınımı A2 `ortam` iletisindendir.
+- *Su yüzeyi:* dört ölçekte kayan eğim katmanı (`su_ayrinti.gdshaderinc`; sade kademede iki katman),
+  Fresnel ile gök yansıması, güneş parıltısı, uzakta ufuk pusu (`su_isik.gdshaderinc`), cisimlerin suya
+  değdiği yerde ince temas çizgisi. Tam kademede arka plan kırılarak okunur ve su içi yolla soğurulur; sade
+  kademede ekran dokusu okunmaz. Yüzeydeki pürüz, kostik ve ışık huzmeleri sim verisi değildir (W5-K61).
+- *Su altı:* tam kademede son işlem (`su_alti_son.gdshader`) senaryonun `β_d`, `β_b`, `B∞` değerleriyle
+  soğurma ve geri saçılımı, ayrıca kostik ağını ve ışık huzmelerini uygular. Sade kademede Godot sisi
+  kullanılır; kostiği yalnız taban malzemesi hesaplar, huzme yoktur. İki kademede askıda parçacıklar
+  (`parcacik.gdshader`; sadede daha az) ve yüzeyin alttan görünüşü (`su_alt.gdshader`: Snell penceresi, dışında
+  tam iç yansıma) vardır.
+- *Su çizgisi:* kamera yüzeye 4 cm'den yakın tutulmaz (`operator_kamerasi.gd` `su_cizgisinden_uzaklastir`):
+  yakın kırpma düzlemi yüzeyi keserse karenin bir kısmında su çizilmez. Geçiş tek karede olur.
+- *Deniz tabanı:* `deniz_tabani` varlığının kum, kaya ve deniz çayırı malzemeleri `taban.gdshader` ve
+  `cayir.gdshader` ile çizilir (`varlik_yukleyici.gd` `KAPLAMALAR`): büyük ölçekli ton değişimi, kum dalgası
+  normali, kostik, yaprak salınımı. A7 taban rengi ve glTF dokusu korunur; A7-K30 geçersiz kılması
+  gölgelendiriciye de yansır. Kayalar ve bitkiler yalnız görseldir: çarpışma ağı (`COL_taban`, sonarın da
+  gördüğü ağ) düz kutudur ve değişmedi; kum yüzeyi çarpışma yüzeyinin altında kalır.
+- *Araç:* İDA-0'ın görsel ağı `viz/arac/model-uret/gorsel.py`'de kurulur (akış biçimli üst gövde, dikey
+  itici kanallarını taşıyan yan bölmeler, HDPE şasi, kanallı iticiler ve burgulu pervaneler, akrilik kubbe ve
+  kamera, sonar başı, GNSS direği, kablolar). İtici, sensör ve tüp konumları `scenarios/ida0.toml`'dandır;
+  görsel ağ çarpışma kutusunun içinde kalır (manifest sınır kutusu değişmez). A2'de itici komutu taşınmadığı
+  için pervaneler dönmez.
+- *Kadraj:* takip kamerası araca önden çapraz, yüzeyde 21° yukarıdan bakar; araç daldıkça eğim
+  kendiliğinden 13° azalır. Kullanıcı fareyle sürükleyince otomatik eğim kapanır.
+- *Ton eşleme:* ACES, pozlama 0,82 (görsel seçim).
 
 Tuşlar: `C` kamera kipi (araç takip ↔ serbest), `G` gövde eksenleri, `I` iz çizgisi, `H`
 göstergeleri gizle, `F12` ekran görüntüsü. Takip kipinde sol fare ile aracın çevresinde dönülür,
@@ -75,7 +110,7 @@ tekerlekle yaklaşılır; serbest kipte sağ fare ile bakılır, W/A/S/D/Q/E ile
 | `eklenti/` | GDExtension: `IdaA2Istemci` düğümü (godot-cpp 10.0.0-stable, API 4.7) |
 | `proje/` | Godot 4.7.2 projesi: sahne ağacı (07 §2.2), su, ışık, operatör kamerası, göstergeler |
 | `arac/sahte-a2/` | sahte A2 kaynağı: kinematik senaryo (yüzeyde bekler, dalar, tur atar, hedefe yaklaşır, 121 s'de sıfırlanır) |
-| `arac/model-uret/` | `uret.py`: `assets/acik_su/` varlıklarını ve manifestini basit geometriden üretir |
+| `arac/model-uret/` | `uret.py`: `assets/acik_su/` varlıklarını ve manifestini kodla üretir (A7 rolleri, yüzerlik, çarpışma, manifest); `gorsel.py`: görsel geometri yardımcıları, İDA-0 ve deniz tabanı görselleri, kodla üretilen dokular; `havuz.py`: `assets/havuz/` |
 | `test/` | birim testleri (`host.viz.*`), Godot ile yeniden bağlanma denemesi |
 
 ## Derleme ve test
@@ -94,15 +129,18 @@ viz/test/yeniden_baglanma_godot.sh          # sahte kaynak öldürülüp yeniden
 
 Varlıklar yeniden üretilirse (`python3 -I viz/arac/model-uret/uret.py`) manifest özeti değişir;
 `--denetle` depodakiyle bayt bayt karşılaştırır. Aynı betik `viz/test/varlik/` altındaki sınama
-kümelerini de üretir.
+kümelerini de üretir. Yalnız ürün dosyalarını işlemek için açık deniz üreticisine
+`--yalniz-urun` verilir, ardından `python3 -IB viz/arac/model-uret/havuz.py` çalıştırılır.
+Her iki komut da `--denetle` ile dosyaları yazmadan karşılaştırır.
 
 ## Otomasyon seçenekleri (Godot'da `--` sonrası)
 
 `--a2-port <n>`, `--a2-operator-gecikme-us <n>` (A2-K93), `--sahte` (etiket),
 `--ekran-goruntusu=<dizin>` (senaryonun 6, 17,5, 45 ve 104. saniyelerinde ekran görüntüsü),
 `--olcum=<dosya.json>` (kare süresi; senaryo sıfırlanmadan önce yazar ve çıkar),
-`--ekran-plani=<t:ad:sapma:egim:uzak;...>` (ekran görüntüsü anları: sim zamanı s, dosya adı, yörünge sapma°, eğim°,
-uzaklık m; t'ye göre sıralanır, bozuk öğe atlanır ve uyarı yazılır; en büyük t'den 1 s sonra çıkar;
+`--ekran-plani=<t:ad:sapma:egim:uzak[:dx:dy:dz];...>` (ekran görüntüsü anları: sim zamanı s, dosya adı, yörünge sapma°, eğim°,
+uzaklık m; isteğe bağlı `dx:dy:dz` bakış noktasının araçtan kayması, Godot dünyası m; uzaklık ≤ 0 ise kamera
+değiştirilmez ve varsayılan takip kadrajı çekilir; t'ye göre sıralanır, bozuk öğe atlanır ve uyarı yazılır; en büyük t'den 1 s sonra çıkar;
 `--ekran-goruntusu` olmadan görüntü alınmaz; verilmezse yukarıdaki sahte senaryo çizelgesi),
 `--max-fps=<n>` (kare sınırı; 0 = sınırsız. Proje 120 fps ile sınırlıdır ve ölçümde bu sınır kare süresini
 maskeler; Godot'ya doğrudan `--max-fps 0` de verilebilir). Örnek:

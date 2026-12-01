@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,14 +49,19 @@ bool kayit_girdisi_kur(const senaryo::DogrulanmisSenaryo& cozumlenmis, const sen
 // `GET /on_denetim` aynı işlevden gelir (W5-K49: iki ayrı üretici yazılmaz).
 struct OnDenetimGirdisi {
     std::string run_id;            // rapor kimliği = SHA-256(run_id)'nin ilk 16 onaltılık karakteri
-    std::string kip;               // sil | hil_1x
+    std::string kip;               // sil | hil_1x | hil_bariyer
+    bool senaryo_dogrulandi = true;  // W5-a3-senaryo sol #4: yerleşik senaryoda A5 doğrulaması yapılmadı → atlandi
     bool kayit_istendi = false;    // true: `kayit_dizini`nde boş alan ölçülür
     std::filesystem::path kayit_dizini;
     std::uint64_t disk_siniri_bayt = std::uint64_t{1} << 30;
+    bool a1_gecti = false;         // HIL: A1 el sıkışması tamamlandı → `surum_uyumu` gecti (SIL'de atlandi kalır)
+    bool a1_kaldi = false;         // A1 el sıkışma / hazırlık başarısız: `surum_uyumu` kaldi
+    std::string a1_hata;
 };
 struct OnDenetimRaporu {
     std::string kimlik;
     std::string json;              // `on_denetim_raporu` (A3 §3.8)
+    std::string olay_ozeti_json;   // `olay_on_denetim_sonucu` (A3-K62, tür 14)
     bool kaldi = false;            // bir madde `kaldi` (boş alan sınırın altında): çalıştırma başlamaz
     std::string kaldi_ileti;
 };
@@ -65,7 +71,7 @@ struct KayitBaglantiAyari {
     std::filesystem::path dizin;
     std::string run_id;       // A3-K63 metin kimliği (dosya adı)
     std::string a1_run_id;    // onluk u32 (k_->run_id())
-    std::string kip;          // sil | hil_1x
+    std::string kip;          // sil | hil_1x | hil_bariyer
     std::string tohum;        // onluk
     std::string sil_n_bg;     // SIL'de zorunlu (onluk)
     std::string depo_koku;    // protocol/komutlar.json ve protocol/ida.xml için
@@ -76,13 +82,18 @@ struct KayitBaglantiAyari {
     std::uint32_t ilk_sira = 1;   // yalnız sınama: ilk `sequence` (A6-K12 sınırı)
     // Ön denetim `kayit_disk_alani` (A3 §3.8): kayıt dizininde en az bu kadar boş alan (bayt) gerekir.
     std::uint64_t disk_siniri_bayt = std::uint64_t{1} << 30;
+    // Doluysa `on_denetim_kur` yeniden çağrılmaz; bu belge `on_denetim_raporu.json` eki olarak yazılır
+    // (HIL'de A1 el sıkışmasından sonra üretilen nihai raporla ek bire bir aynı olsun: A3-K62).
+    std::optional<OnDenetimRaporu> on_denetim_raporu;
     KayitGirdisi girdi;
 };
 
 class KayitBaglanti {
 public:
     // nullptr: açılamadı (`hata` dolu; ör. aynı adlı dosya var: A6-K01, ek okunamadı).
-    static std::unique_ptr<KayitBaglanti> ac(const KayitBaglantiAyari& ayar, std::string& hata);
+    // `basarisiz_rapor`: ön denetim (`kayit_disk_alani`) kaldığında üretilen rapor (A3-K62 olayı için).
+    static std::unique_ptr<KayitBaglanti> ac(const KayitBaglantiAyari& ayar, std::string& hata,
+                                             OnDenetimRaporu* basarisiz_rapor = nullptr);
     ~KayitBaglanti();
     KayitBaglanti(const KayitBaglanti&) = delete;
     KayitBaglanti& operator=(const KayitBaglanti&) = delete;
@@ -104,6 +115,7 @@ public:
     // Dosyanın eki olan ön denetim raporu (W5-a3-senaryo: `GET /on_denetim` aynı belgeyi verir).
     const std::string& on_denetim_json() const noexcept { return on_denetim_json_; }
     const std::string& on_denetim_kimligi() const noexcept { return on_denetim_kimligi_; }
+    const std::string& on_denetim_olay_ozeti() const noexcept { return on_denetim_olay_ozeti_; }
 
     kayit::YaziciDurumu durum() const noexcept { return y_->durum(); }
     kayit::YaziciSayaclari yazici_sayaclari() const noexcept { return y_->sayaclar(); }
@@ -144,7 +156,7 @@ private:
     bool sonar_acik_ = false;
     bool kapandi_ = false;
     kayit::Guvence guvence_siniri_ = kayit::Guvence::yok;
-    std::string on_denetim_json_, on_denetim_kimligi_;
+    std::string on_denetim_json_, on_denetim_kimligi_, on_denetim_olay_ozeti_;
     std::vector<std::string> bilinmeyen_;   // açılış üst verisinde `bilinmiyor` yazılanlar (güvence tavanı)
     kayit::KapanisSonucu sonuc_;
 };

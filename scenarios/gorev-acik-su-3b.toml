@@ -2,8 +2,9 @@
 # noktası → bulunduğu yerde dalış → su altında yol noktası → yüzeye çıkış), aynı araç ve başlangıç; fark: `acik_su`
 # kümesi (viz/arac/model-uret/uret.py; İDA-0, bağlı şamandıra, 6 m derinde kumlu deniz tabanı + kayalar), açık
 # su ortamı (deniz suyu: A5-K98 varsayılanları 1025 kg/m³, tuzluluk 0,035), kıyı suyu optiği, eğik güneş,
-# `kalite.gorunum = "tam"` (dalgalı yüzey için tam kademe; fizikte dalga modeli olmadığından yüzey sim'de düzdür,
-# W5-K61). Görselleştirici ile gösterim:
+# `kalite.gorunum = "tam"`. Senaryo `ortam.dalga` tanımlamaz: yüzey sim'de düzdür. Fizikte dalga modeli var, ama
+# 2026-12-01 denemesinde hafif dalgayla (hs 0,15 m, 3 s) 240 s'lik koşu bu Mac'te yaklaşık 50 dakika sürdü (ölçüm, SIL,
+# makine yüklü): gerçek zamanlı gösterimde kullanılamıyor. Görselleştirici ile gösterim:
 #   viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml
 # Su optiği ve ışık değerleri ölçüm değil, yer tutucudur (A5-K101); görüntü gerçekçiliği için senaryo yazarı verir.
 # Sözleşme: docs/sozlesmeler/A5-senaryo.md (1.0). Birimler SI; açılar radyan; süreler tamsayı ns.
@@ -27,7 +28,7 @@ etkin = false
 [varliklar]
 kume = "acik_su"
 kume_surumu = 1
-manifest_ozeti = "a061d80a5dec1a626835ba5fa1f948beeacc5935513ba786fab964e6815b416f"
+manifest_ozeti = "2a90a8bf540d6f772aac9e3709ad25d1f16c9bb8555707f8382e7cf573095d69"
 
 [calistirma]
 kip = "sil"
@@ -38,6 +39,7 @@ sil_azami_hiz = true
 parametreler = [
   { kimlik = 534, tip = "f32", deger = 9.82 },                  # YER_G = ortam.yercekimi
   { kimlik = 532, tip = "f32", deger = 0.04471300408133902 },   # BARO_KAL_D = başlangıç O_b derinliği
+  { kimlik = 533, tip = "f32", deger = 1025.0 },                # SU_RHO = ortam.su.yogunluk (A5-K98)
 ]
 
 [ortam]

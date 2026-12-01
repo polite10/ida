@@ -273,7 +273,7 @@ struct Gezgin {
 };
 
 CozmeSonucu gez(const a3::YukTanimi& yuk, std::span<const std::uint8_t> veri, std::string* cikti,
-                const AlanZiyaretcisi* z)
+                const AlanZiyaretcisi* z, const SurumBilgisi& surum)
 {
     CozmeSonucu s;
     Gezgin g{Okuyucu(veri.data(), veri.size()), cikti, z};
@@ -289,6 +289,9 @@ CozmeSonucu gez(const a3::YukTanimi& yuk, std::span<const std::uint8_t> veri, st
             g.ad_yaz(yuk.alanlar[i]);
         }
         if (g.r.kalan() == 0) {
+            if (!surum.eksik_alan_kabul()) {
+                return s;  // tamam = false: bu sürümün alanları eksiksiz olmalıdır (A6-K48)
+            }
             // A6-K48: küçük `kanal_surumu`: sondaki alanlar yok.
             ++s.eksik_alan;
             if (cikti != nullptr) {
@@ -311,14 +314,16 @@ CozmeSonucu gez(const a3::YukTanimi& yuk, std::span<const std::uint8_t> veri, st
 
 }  // namespace
 
-CozmeSonucu json_dok(const a3::YukTanimi& yuk, std::span<const std::uint8_t> veri, std::string& cikti)
+CozmeSonucu json_dok(const a3::YukTanimi& yuk, std::span<const std::uint8_t> veri, std::string& cikti,
+                     const SurumBilgisi& surum)
 {
-    return gez(yuk, veri, &cikti, nullptr);
+    return gez(yuk, veri, &cikti, nullptr, surum);
 }
 
-CozmeSonucu alanlari_gez(const a3::YukTanimi& yuk, std::span<const std::uint8_t> veri, const AlanZiyaretcisi& z)
+CozmeSonucu alanlari_gez(const a3::YukTanimi& yuk, std::span<const std::uint8_t> veri, const AlanZiyaretcisi& z,
+                         const SurumBilgisi& surum)
 {
-    return gez(yuk, veri, nullptr, &z);
+    return gez(yuk, veri, nullptr, &z, surum);
 }
 
 }  // namespace ida::kayit

@@ -29,6 +29,7 @@ function degerler(yuk: keyof typeof YUKLER, alan: string, ust?: string): Readonl
 const KUTLE = degerler('yuk_fizik_durum', 'kutle_durumu', 'govdeler');
 const ARIZA_SINIF = degerler('yuk_ariza_etkin', 'sinif', 'arizalar');
 const KUTLE_AD: Record<string, string> = { iki_torpido: 'İki torpido', bir_torpido: 'Bir torpido', bos: 'Boş', uygulanamaz: '—' };
+const YATAY_FARK_UYARI_M = 5; // A3 kart/durum yatay konum belirsizliği taşımaz.
 
 panelBaslat(
   'durum',
@@ -44,11 +45,12 @@ panelBaslat(
     const hiz = okuma('Yatay hız', 'm/s');
     const dikey = okuma('Dikey hız', 'm/s');
     const yatis = okuma('Yatış / yunuslama', '°');
-    const hata = okuma('Konum farkı', 'm');
+    const konumFarki = okuma('Konum farkı', 'm');
     const kutle = okuma('Kütle durumu');
     const kestirim = okuma('Kestirim');
     arac.govde.append(
-      el('div', { class: 'okumalar' }, derinlik.kok, yon.kok, hiz.kok, dikey.kok, yatis.kok, hata.kok, kutle.kok, kestirim.kok),
+      el('style', null, '.durum-izgara .okuma .deger.uyari { color: var(--uyari); }'),
+      el('div', { class: 'okumalar' }, derinlik.kok, yon.kok, hiz.kok, dikey.kok, yatis.kok, konumFarki.kok, kutle.kok, kestirim.kok),
       el(
         'div',
         { class: 'aciklama-satiri' },
@@ -179,10 +181,16 @@ panelBaslat(
         yatis.ayarla(eg ? `${sayi((eg.yatis * 180) / Math.PI, 1)} / ${sayi((eg.yunuslama * 180) / Math.PI, 1)}` : '—', ek ? `kart ${sayi((ek.yatis * 180) / Math.PI, 1)} / ${sayi((ek.yunuslama * 180) / Math.PI, 1)}` : 'kart —');
         const ad = KUTLE[f.kutle_durumu] ?? String(f.kutle_durumu);
         kutle.ayarla(KUTLE_AD[ad] ?? ad, 'yer gerçeği');
-        if (k && k.p_n[0] != null && k.p_n[1] != null && k.p_n[2] != null) {
-          const d = Math.hypot(k.p_n[0] - f.p_n[0]!, k.p_n[1] - f.p_n[1]!, k.p_n[2] - f.p_n[2]!);
-          hata.ayarla(sayi(d, 2), 'kestirim − gerçek, 3B', d > 1 ? 'gecersiz-deger' : null);
-        } else hata.ayarla('—', 'kestirim yok');
+      }
+      if (f && k && k.p_n[0] != null && k.p_n[1] != null && k.p_n[2] != null) {
+        const yatayFark = Math.hypot(k.p_n[0] - f.p_n[0]!, k.p_n[1] - f.p_n[1]!);
+        const duseyFark = Math.abs(k.p_n[2] - f.p_n[2]!);
+        const duseyEsikAsildi = duseyFark > 1;
+        konumFarki.ayarla(sayi(Math.hypot(yatayFark, duseyFark), 2), 'kestirim − gerçek, 3B', duseyEsikAsildi ? 'gecersiz-deger' : null);
+        konumFarki.deger.classList.toggle('uyari', !duseyEsikAsildi && yatayFark > YATAY_FARK_UYARI_M);
+      } else {
+        konumFarki.ayarla('—', f ? 'kestirim yok' : 'yer gerçeği yok');
+        konumFarki.deger.classList.remove('uyari');
       }
       if (k) {
         const kip = OTOPILOT_KIPLERI[k.kip ?? -1];

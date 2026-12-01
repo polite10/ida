@@ -100,15 +100,23 @@ panelBaslat(
       const j = em.jeton();
       const yerJeton = j !== null && j.tur === 'yer_istasyonu';
       if (j === null || j.tur !== 'emniyet') {
+        const aciklama = yerJeton ? 'Bekleyen onay yer istasyonu komutu içindir (aşağıda).' : 'Bekleyen gevşetme yok.';
+        const neden = em.jetonNedeni('emniyet');
         if (gosterilenJeton !== null || onayIc.childElementCount === 0) {
           gosterilenJeton = null;
-          const neden = em.jetonNedeni();
-          onayIc.replaceChildren(el('div', { class: 'aciklama-satiri' }, yerJeton ? 'Bekleyen onay yer istasyonu komutu içindir (aşağıda).' : 'Bekleyen gevşetme yok.'));
+          onayIc.replaceChildren(el('div', { class: 'aciklama-satiri' }, aciklama));
           if (neden !== '') onayIc.append(el('div', { class: 'onay-ileti uyari' }, neden));
         } else {
+          const ilk = onayIc.firstElementChild;
+          if (ilk !== null) yaz(ilk, aciklama);
           const n = onayIc.querySelector('.onay-ileti.uyari');
-          const neden = em.jetonNedeni();
-          if (n !== null) yaz(n, neden);
+          if (neden === '') {
+            if (n !== null) n.remove();
+          } else if (n !== null) {
+            yaz(n, neden);
+          } else {
+            onayIc.append(el('div', { class: 'onay-ileti uyari' }, neden));
+          }
         }
         return;
       }
@@ -170,6 +178,7 @@ panelBaslat(
     let katalog: KomutTanimi[] = [];
     let alanlar: { alan: FormAlani; girdi: HTMLInputElement | HTMLSelectElement }[] = [];
     let desteklenmiyor: string | null = null;
+    let yerIletiNedenden = false;
 
     const seciliKomut = (): KomutTanimi | null => katalog.find((k) => k.ad === secici.value) ?? null;
     const metinler = (): Record<string, string> => {
@@ -183,6 +192,7 @@ panelBaslat(
       desteklenmiyor = null;
       alanKutu.replaceChildren();
       yerIleti.textContent = '';
+      yerIletiNedenden = false;
       const k = seciliKomut();
       if (k === null) return;
       const f = formAlanlari(k.parametreler);
@@ -251,7 +261,16 @@ panelBaslat(
       }
       const kalan = yerOnay.querySelector('.onay-kalan');
       if (kalan !== null && buJeton !== null) yaz(kalan, `Jeton tek kullanımlıktır; ${Math.ceil(em.kalanMs() / 1000)} s içinde gönderilmezse düşer ve iki adım baştan yapılır.`);
-      if (buJeton === null && k !== null && EmniyetIstekleri.ikiAdimli(k) && em.jetonNedeni() !== '' && yerIleti.textContent === '') yerIleti.textContent = em.jetonNedeni();
+      const yerNeden = k !== null && EmniyetIstekleri.ikiAdimli(k) ? em.jetonNedeni('yer_istasyonu', k.ad) : '';
+      if (buJeton === null && yerNeden !== '') {
+        if (yerIleti.textContent === '' || yerIletiNedenden) {
+          yerIleti.textContent = yerNeden;
+          yerIletiNedenden = true;
+        }
+      } else if (yerIletiNedenden) {
+        yerIleti.textContent = '';
+        yerIletiNedenden = false;
+      }
     };
 
     const parametreOku = (): Record<string, unknown> | null => {
@@ -263,9 +282,11 @@ panelBaslat(
           if (h !== null) h.textContent = ileti;
         }
         yerIleti.textContent = 'UYGULANMADI — parametrelerde hata var; komut gönderilmedi.';
+        yerIletiNedenden = false;
         return null;
       }
       yerIleti.textContent = '';
+      yerIletiNedenden = false;
       return r.parametreler;
     };
 
@@ -274,7 +295,10 @@ panelBaslat(
       const p = parametreOku();
       if (k === null || p === null) return;
       const r = await em.yerJetonIste(k.ad, p);
-      if ('hata' in r) yerIleti.textContent = `UYGULANMADI — onay jetonu alınamadı: ${r.hata.ileti}`;
+      if ('hata' in r) {
+        yerIleti.textContent = `UYGULANMADI — onay jetonu alınamadı: ${r.hata.ileti}`;
+        yerIletiNedenden = false;
+      }
     }
 
     function yerGonder(onayVerildi: boolean): void {

@@ -371,6 +371,7 @@ void ida_gud_kon_istegi(const ida_gud_t *g, const ida_core_t *c, ida_kon_istek_t
         ida_gud_oto_istek(g, c, i); /* görev yürütücüsünün hedefi (arıza HOLD'dan hafifken) */
     }
     guided_yaz(g, c, i);
+    ida_kon_manual_istek(c, i);
     ida_gud_irtifa_kisit(c, i); /* en az irtifa (02 §4.3): her kipte en son */
 }
 

@@ -112,7 +112,9 @@ public:
     // başlangıç sınırının durumu; araç tek yaşayan gövdedir (fizik dünyası tek araçlıdır).
     // `dolu` fiziğin kurulumdaki kütle durumudur (baslangic.yuklu_tupler).
     bool calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& ortam, const fizik::DurumAnlik& d,
-                            const std::array<bool, 2>& dolu) noexcept;
+                            const std::array<bool, 2>& dolu,
+                            const std::vector<fizik::DalgaBileseni>* dalga = nullptr,
+                            std::uint64_t dalga_tohum = 0, bool bariyer = false) noexcept;
     // Fizik sınırı `d.adim_no`: yalnız ilerleyen turda, sınır başına bir kez. Aynı ya da eski sınır
     // yeniden verilirse çağrı yapılmaz (tanımdaki başlangıç sınırı dahil).
     void adim_siniri(const fizik::DurumAnlik& d) noexcept;

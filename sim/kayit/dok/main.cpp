@@ -148,7 +148,9 @@ int main(int argc, char** argv)
         std::string json;
         unsigned long long n = 0;
         while (n < ileti_siniri && okuyucu->sonraki(i)) {
-            const CozmeSonucu c = json_dok(*i.kanal->yuk, i.veri, json);
+            // A6-K48: iletinin sürümü katalogdakine eşit ya da büyükse eksik sondaki alan çözme hatasıdır
+            // (ör. `kart/durum` sürüm 2'de 71 bayt zorunlu; sürüm 1'de 68 bayt geçerli, görev alanları null).
+            const CozmeSonucu c = json_dok(*i.kanal->yuk, i.veri, json, SurumBilgisi{i.kanal_surumu, i.kanal->kanal_surumu});
             std::printf("  %lld %u %.*s %s\n", static_cast<long long>(i.log_time), static_cast<unsigned>(i.sequence),
                         static_cast<int>(i.kanal->ad.size()), i.kanal->ad.data(), c.tamam ? json.c_str() : "COZULEMEDI");
             ++n;

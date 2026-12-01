@@ -96,9 +96,23 @@
 #define IDA_FW_OLCUM_ALANLARI_OLCUM(X)
 #endif
 
+/* W5-kart-ekran: yalnız IDA_DISPLAY=ON imajında, bloğun sonuna eklenen ekran sayaçları.
+   Varsayılan (ekransız) imajda blok düzeni ve boyu değişmez. Okuyucu düzeni ELF'teki
+   `ida_ekran_baslat` simgesinin varlığından seçer. */
+#if defined(IDA_DISPLAY)
+/* clang-format off */
+#define IDA_FW_OLCUM_ALANLARI_EKRAN(X) \
+    X(ekran_baslatma) X(ekran_satir_alinan) X(ekran_satir_atlanan) X(ekran_satir_hz) \
+    X(ekran_cizim_sayisi) X(ekran_cizim_en_kotu_cevrim) X(ekran_butce_asimi) \
+    X(ekran_temas_kerteriz) X(ekran_temas_menzil_mm)
+/* clang-format on */
+#else
+#define IDA_FW_OLCUM_ALANLARI_EKRAN(X)
+#endif
+
 #define IDA_FW_OLCUM_X(ad) IDA_OL_##ad,
 #define IDA_FW_OLCUM_XK(ad) IDA_OL_##ad, IDA_OL_##ad##_son = IDA_OL_##ad + 15,
-enum { IDA_FW_OLCUM_ALANLARI(IDA_FW_OLCUM_X, IDA_FW_OLCUM_XK) IDA_FW_OLCUM_ALANLARI_OLCUM(IDA_FW_OLCUM_X) IDA_OL_SAYI };
+enum { IDA_FW_OLCUM_ALANLARI(IDA_FW_OLCUM_X, IDA_FW_OLCUM_XK) IDA_FW_OLCUM_ALANLARI_OLCUM(IDA_FW_OLCUM_X) IDA_FW_OLCUM_ALANLARI_EKRAN(IDA_FW_OLCUM_X) IDA_OL_SAYI };
 #undef IDA_FW_OLCUM_X
 #undef IDA_FW_OLCUM_XK
 

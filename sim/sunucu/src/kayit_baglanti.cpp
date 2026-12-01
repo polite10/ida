@@ -4,6 +4,7 @@
 #include "a3_baglanti.hpp"
 #include "ida/a3/kaynak.hpp"
 #include "ida/a3/kodlayici.hpp"
+#include "ida/a3/sunucu.hpp"
 #include "ida/kayit/coz.hpp"
 #include "ida/kayit/okuyucu.hpp"
 #include "ida/kopru/kopru.hpp"
@@ -24,6 +25,11 @@
 namespace ida::sunucu {
 
 namespace {
+
+// `GET /api/v1/surum`'un bildirdiği `a6_surumu` ile kayıt yazıcısının yazdığı dosya sürümü aynı
+// olmalı (A3 §3.6, A6-K47); `sim/a3` kayıt kitaplığını görmediği için eşitlik burada denetlenir.
+static_assert(a3::kBildirilenA6Surumu == kayit::kA6Surumu,
+              "a3::kBildirilenA6Surumu, a6-kanallar.json `x_ida_sozlesme.surum` ile aynı olmalı");
 
 constexpr std::size_t kVarsayilanHalkaBayt = std::size_t{16} << 20;   // tahmin (ölçülmedi)
 
@@ -123,19 +129,26 @@ std::string json_dizisi(const std::map<std::string, std::string>& m, bool onek)
 
 OnDenetimRaporu on_denetim_kur(const OnDenetimGirdisi& g)
 {
-    // Rapor yalnız gerçekten yapılan denetimleri `gecti` gösterir: senaryonun A5 doğrulaması (rapor onsuz
-    // kurulamaz) ve kayıt isteniyorsa boş alan ölçümü. Yapılmayanlar şemanın `atlandi` durumuyla ve
-    // nedeniyle yazılır; `gecti` uydurulmaz (W5-K50). Bu sim'de A1 el sıkışması bu raporun parçası değildir:
-    // rapor çalıştırma başlarken, el sıkışmasından önce üretilir (A3-K62).
+    // Rapor yalnız gerçekten yapılan denetimleri `gecti` gösterir: senaryonun A5 doğrulaması (yalnız
+    // dosyalı senaryoda; yerleşik senaryoda `atlandi`: W5-a3-senaryo sol #4, W5-K50) ve kayıt
+    // isteniyorsa boş alan ölçümü. Yapılmayanlar şemanın `atlandi` durumuyla ve nedeniyle yazılır;
+    // `gecti` uydurulmaz.
     OnDenetimRaporu r;
     r.kimlik = senaryo::sha256_hex(g.run_id).substr(0, 16);
     nlohmann::json maddeler = nlohmann::json::array();
-    maddeler.push_back({{"kod", "senaryo_gecerli"},
-                        {"durum", "gecti"},
-                        {"ileti", g.kayit_istendi
-                                      ? "senaryo A5 doğrulamasından geçti; doğrulama raporu dosyada (dogrulama_raporu.json)"
-                                      : "senaryo A5 doğrulamasından geçti; doğrulama raporu GET /senaryo/dogrula ile alınır"},
-                        {"dayanak", "A5"}});
+    if (g.senaryo_dogrulandi) {
+        maddeler.push_back({{"kod", "senaryo_gecerli"},
+                            {"durum", "gecti"},
+                            {"ileti", g.kayit_istendi
+                                          ? "senaryo A5 doğrulamasından geçti; doğrulama raporu dosyada (dogrulama_raporu.json)"
+                                          : "senaryo A5 doğrulamasından geçti; doğrulama raporu POST /senaryo/dogrula ile alınır"},
+                            {"dayanak", "A5"}});
+    } else {
+        maddeler.push_back({{"kod", "senaryo_gecerli"},
+                            {"durum", "atlandi"},
+                            {"ileti", "yapılmadı: yerleşik senaryoda A5 dosya doğrulaması yapılmaz (W5-K50)"},
+                            {"dayanak", "A5"}});
+    }
     if (g.kayit_istendi) {
         std::error_code ec_alan;
         const std::filesystem::space_info alan = std::filesystem::space(g.kayit_dizini, ec_alan);
@@ -174,17 +187,48 @@ OnDenetimRaporu on_denetim_kur(const OnDenetimGirdisi& g)
                             {"ileti", "yapılmadı: kayıt kapalı (--kayit-dizini verilmedi); boş alan ölçülmedi"},
                             {"dayanak", "A3 §3.8"}});
     }
-    for (const char* kod : {"surum_uyumu", "kontrol_hizi", "a1_bant_payi", "a7_manifest", "ping360_zamanlama", "gorsellestirici",
+    if (g.a1_kaldi) {
+        r.kaldi = true;
+        r.kaldi_ileti = g.a1_hata.empty() ? "ön denetim kaldı: A1 oturumu kurulamadı" : g.a1_hata;
+        maddeler.push_back({{"kod", "surum_uyumu"},
+                            {"durum", "kaldi"},
+                            {"ileti", r.kaldi_ileti},
+                            {"dayanak", "A1; A3-K62"}});
+    } else if (g.a1_gecti) {
+        maddeler.push_back({{"kod", "surum_uyumu"},
+                            {"durum", "gecti"},
+                            {"ileti", "A1 el sıkışması, protokol/dialect ve parametre uyumu geçti"},
+                            {"dayanak", "A1; A3-K62"}});
+    } else {
+        maddeler.push_back({{"kod", "surum_uyumu"},
+                            {"durum", "atlandi"},
+                            {"ileti", "yapılmadı: bu sim bu maddeyi ölçmüyor; rapor çalıştırma başlarken, A1 el sıkışmasından önce üretilir (A3-K62)"},
+                            {"dayanak", "A3 §3.8"}});
+    }
+    for (const char* kod : {"kontrol_hizi", "a1_bant_payi", "a7_manifest", "ping360_zamanlama", "gorsellestirici",
                             "algilama_bileseni"}) {
         maddeler.push_back({{"kod", kod},
                             {"durum", "atlandi"},
                             {"ileti", "yapılmadı: bu sim bu maddeyi ölçmüyor; rapor çalıştırma başlarken, A1 el sıkışmasından önce üretilir (A3-K62)"},
                             {"dayanak", "A3 §3.8"}});
     }
-    bool kaldi = false;
+    int n_gecti = 0, n_kaldi = 0, n_uyari = 0, n_atlandi = 0;
+    nlohmann::json olay_maddeler = nlohmann::json::array();
     for (const nlohmann::json& m : maddeler) {
-        kaldi = kaldi || m.at("durum") == "kaldi";
+        const std::string& dr = m.at("durum").get_ref<const std::string&>();
+        if (dr == "gecti") {
+            ++n_gecti;
+        } else if (dr == "kaldi") {
+            ++n_kaldi;
+        } else if (dr == "uyari") {
+            ++n_uyari;
+        } else {
+            ++n_atlandi;
+        }
+        olay_maddeler.push_back({{"kod", m.at("kod")}, {"durum", dr}});
     }
+    const bool kaldi = n_kaldi > 0;
+    r.kaldi = kaldi;
     const nlohmann::json rapor = {{"rapor_surumu", "1.0"},
                                   {"rapor_kimligi", r.kimlik},
                                   {"sonuc", kaldi ? "kaldi" : "gecti"},
@@ -192,6 +236,13 @@ OnDenetimRaporu on_denetim_kur(const OnDenetimGirdisi& g)
                                   {"olusturma_utc", utc_simdi()},
                                   {"maddeler", maddeler}};
     r.json = rapor.dump();
+    // A3-K62 ($defs/olay_on_denetim_sonucu): rapor kimliği, sonuç, kip, durum sayıları ve madde özetleri.
+    const nlohmann::json olay = {{"rapor_kimligi", r.kimlik},
+                                 {"sonuc", kaldi ? "kaldi" : "gecti"},
+                                 {"kip", g.kip},
+                                 {"sayilar", {{"gecti", n_gecti}, {"kaldi", n_kaldi}, {"uyari", n_uyari}, {"atlandi", n_atlandi}}},
+                                 {"maddeler", olay_maddeler}};
+    r.olay_ozeti_json = olay.dump();
     return r;
 }
 
@@ -254,7 +305,8 @@ bool kayit_girdisi_kur(const senaryo::DogrulanmisSenaryo& cozumlenmis, const sen
     return true;
 }
 
-std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar, std::string& hata)
+std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar, std::string& hata,
+                                                 OnDenetimRaporu* basarisiz_rapor)
 {
     kayit::Kademe kademe{};
     if (!kayit::kademe_coz(ayar.girdi.kademe, kademe)) {
@@ -281,17 +333,26 @@ std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar,
         return nullptr;
     }
     // Ön denetim raporu (A3 §3.8): tek üretici `on_denetim_kur`dur (W5-a3-senaryo, W5-K49): kayıt eki ile
-    // `GET /on_denetim` aynı işlevden gelir.
-    OnDenetimGirdisi odg;
-    odg.run_id = ayar.run_id;
-    odg.kip = ayar.kip;
-    odg.kayit_istendi = true;
-    odg.kayit_dizini = ayar.dizin;
-    odg.disk_siniri_bayt = ayar.disk_siniri_bayt;
-    OnDenetimRaporu od = on_denetim_kur(odg);
-    if (od.kaldi) {
-        hata = od.kaldi_ileti;
-        return nullptr;
+    // `GET /on_denetim` aynı işlevden gelir. HIL'de A1 el sıkışmasından sonra üretilen nihai rapor verildiyse
+    // yeniden üretilmez, aynen ek olarak yazılır (A3-K62).
+    OnDenetimRaporu od;
+    if (ayar.on_denetim_raporu.has_value()) {
+        od = *ayar.on_denetim_raporu;
+    } else {
+        OnDenetimGirdisi odg;
+        odg.run_id = ayar.run_id;
+        odg.kip = ayar.kip;
+        odg.kayit_istendi = true;
+        odg.kayit_dizini = ayar.dizin;
+        odg.disk_siniri_bayt = ayar.disk_siniri_bayt;
+        od = on_denetim_kur(odg);
+        if (od.kaldi) {
+            hata = od.kaldi_ileti;
+            if (basarisiz_rapor != nullptr) {
+                *basarisiz_rapor = std::move(od);
+            }
+            return nullptr;
+        }
     }
     const std::string on_denetim_json = od.json;
     const auto ek = [](const char* ad, const std::string& s) {
@@ -304,7 +365,7 @@ std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar,
 
     // ---- açılış üst verisi (A6 §3.5): elde olanlar; olmayanlar "bilinmiyor" (zorunlu anahtar boş olamaz) ----
     kayit::AcilisUstVerisi uv;
-    uv.a3_surumu = "1.0";
+    uv.a3_surumu = a3::kA3Surumu;
     // Köprünün SIM_HELLO'da bildirdiği (kopru.cpp: proto_major 1, proto_minor 0); köprüde adlandırılmış sabit yok.
     uv.a1_proto_surumu = "1.0";
     uv.a1_dialect_hash = std::to_string(static_cast<std::uint64_t>(IDA_LINK_DIALECT_HASH));
@@ -354,6 +415,7 @@ std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar,
     b->bilinmeyen_ = bilinmeyen_anahtarlar(uv);
     b->on_denetim_json_ = on_denetim_json;
     b->on_denetim_kimligi_ = od.kimlik;
+    b->on_denetim_olay_ozeti_ = od.olay_ozeti_json;
     b->guvence_siniri_ = b->guvence_hesapla_();   // kanal bağlantıları ve üst veri çalıştırma boyunca değişmez
     // W5-K41: tavanlı ilk kapanış taslağı, ilk üretici çağrısından ÖNCE. Dosya erken kapanırsa (disk dolu,
     // yazma hatası, sınır, yıkıcı) kapanış kaydı bu taslağı kullanır; taslak yazılmadan kapanan dosya

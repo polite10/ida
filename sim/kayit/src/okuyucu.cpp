@@ -682,6 +682,8 @@ struct OkuyucuIc {
     {
         EksikKaydi e;
         std::string kanal_adi;
+        // A6-K48: iletinin sürümü bilinenden eşit ya da büyükse sondaki eksik alan bozuk yüktür.
+        const SurumBilgisi surum{d.kanal_surumu, d.tanim->kanal_surumu};
         const CozmeSonucu s = alanlari_gez(*d.tanim->yuk, veri, [&](const a3::AlanTanimi& a, const AlanDegeri& v) {
             if (a.ad == "kanal") {
                 kanal_adi = std::string(v.metin);
@@ -698,7 +700,7 @@ struct OkuyucuIc {
             } else if (a.ad == "neden") {
                 e.neden = static_cast<std::uint8_t>(v.isaretsiz);
             }
-        });
+        }, surum);
         if (!s.tamam || s.eksik_alan != 0) {
             uyar("çözülemeyen `kayit/eksik` kaydı");
             // Hangi kanalın eksik olduğu bilinmiyor: her düzey için en kısıtlayan kabul (adım 0).

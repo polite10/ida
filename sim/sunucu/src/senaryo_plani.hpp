@@ -4,10 +4,11 @@
 //
 // Bu dilimde yürütülen olay sınıfları (A5 Tablo 3.10-A): `emniyet_girdisi` (kalıcı atama),
 // `gcs_komutu` (ARM, DISARM, SET_MODE), `sensor` (sensör kümesinin gövdeli türleri; durumlu
-// üçü sensör kümesinde reddedilir), `aktuator/itki_carpani`. Tetik: `zaman_ns` ya da
-// `kosul.buyukluk = derinlik`. Diğer sınıflar, `esc_sinyal_kaybi`, `kosul.buyukluk =
-// gorev_ogesi`, bağlantı emülatörü profilleri (L1, L2) ve `hil_bariyer` başlamadan açık hatayla
-// reddedilir.
+// üçü sensör kümesinde reddedilir), `aktuator/itki_carpani`, `aktuator/esc_sinyal_kaybi`,
+// `guc/ic_direnc_artisi`, `guc/bara_kopmasi`. Tetik: `zaman_ns` ya da `kosul.buyukluk`
+// (`derinlik`, `gorev_ogesi`). Diğer sınıflar başlamadan açık hatayla reddedilir. L0 dışı bağlantı
+// profili yalnız `datagram` ve senaryonun kendi yer istasyonu komutu/görevi yokken yürütülür
+// (W5-hil-emulator).
 #pragma once
 
 #include "ida/kopru/kopru.hpp"
@@ -16,6 +17,7 @@
 #include "ida/sensor/ariza.hpp"
 #include "ida/sensor/ayarlar.hpp"
 #include "ida/sunucu/sunucu.hpp"
+#include "baglanti_emulatoru.hpp"
 
 #include <array>
 #include <cstdint>
@@ -28,15 +30,18 @@
 namespace ida::sunucu {
 
 enum class Karsilastirma : std::uint8_t { buyuk, buyuk_esit, kucuk, kucuk_esit, esit };
+enum class KosulBuyuklugu : std::uint8_t { derinlik, gorev_ogesi };
 
-// A5-K63: `derinlik` yer gerçeği O_b derinliği (m); her fizik adımı sonunda değerlendirilir.
+// A5-K63: `derinlik` yer gerçeği O_b derinliği (m), `gorev_ogesi` kartın telemetrideki etkin
+// görev öğesi indisi; her fizik adımı sonunda değerlendirilir.
 struct Kosul {
+    KosulBuyuklugu buyukluk = KosulBuyuklugu::derinlik;
     Karsilastirma k = Karsilastirma::buyuk;
     double deger = 0.0;
-    bool sagliyor(double derinlik) const;
+    bool sagliyor(double olcum) const;
 };
 
-enum class PlanOlayTuru : std::uint8_t { emniyet, gcs, guided, sensor, itici };
+enum class PlanOlayTuru : std::uint8_t { emniyet, gcs, guided, sensor, itici, esc_kayip, guc_direnc, guc_bara };
 enum class EmniyetGirdisi : std::uint8_t { acil_durdurma, fis, pim };
 
 struct PlanOlayi {
@@ -70,8 +75,13 @@ std::string emniyet_alani(const PlanOlayi& o);
 struct Plan {
     bool dosyadan = false;
     Kip kip = Kip::sil;
+    bool bariyer = false;                  // calistirma.kip = hil_bariyer (kip == hil; A1-K75)
+    BaglantiAyari baglanti;                // etkin profil L0 dışıysa `etkin` (W5-hil-emulator)
     std::int64_t sure_ns = 0;
     std::uint64_t tohum = 1;
+    // SIL hız ayarları (A5 §3.8): yerleşikte olabildiğince hızlı; dosyada senaryodan (CLI `--sil-hiz` öncelikli, W5-K38).
+    double sil_hiz_carpani = 1.0;
+    bool sil_azami_hiz = true;
     // Yalnız dosyada (yerleşikte koddaki İDA-0 kurulumu).
     std::optional<senaryo::FizikKurulumu> fizik;
     std::optional<sensor::SensorKumesiAyari> sensor;
@@ -93,10 +103,11 @@ struct Plan {
 };
 
 // Dosyadan plan. false: bu dilimde yürütülemeyen bir öğe var (hata: olay kimliği ve neden).
-// `komut_sil_hizi`: komut satırındaki `--sil-hiz` çarpanı (> 0 ise verilmiştir; 0: verilmedi). Verilmişse
-// senaryonun SIL hız alanlarının uygulanmama uyarısı gerçek durumu söyler (W5-K38).
+// `komut_sil_hizi` / `komut_sil_hizi_verildi`: komut satırındaki `--sil-hiz` geçersiz kılması
+// (0 dahil; `komut_sil_hizi > 0` da verilmiş sayılır). Verilmişse senaryonun SIL hız alanlarının
+// uygulanmama uyarısı gerçek durumu söyler (W5-K38).
 bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRaporu& rapor, Plan& p,
-              std::string& hata, double komut_sil_hizi = 0.0);
+              std::string& hata, double komut_sil_hizi = 0.0, bool komut_sil_hizi_verildi = false);
 
 // Yerleşik senaryo (z1, bos) ve komut satırı atamaları (--acil, --acil-kalk).
 Plan yerlesik_plan(const Ayar& a);

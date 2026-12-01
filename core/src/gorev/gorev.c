@@ -503,6 +503,11 @@ uint32_t ida_gor_fs_nedenleri(const ida_gor_t *g)
     return g->fs_nedenleri;
 }
 
+bool ida_gor_gcs_kayip(const ida_gor_t *g)
+{
+    return (g->etkin & IDA_GOR_K_BIT(IDA_GOR_K_GCS_1)) != 0u;
+}
+
 uint8_t ida_gor_itici_disi(const ida_gor_t *g)
 {
     return g->itici_disi;

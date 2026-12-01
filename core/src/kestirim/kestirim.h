@@ -266,11 +266,15 @@ typedef struct {
     int64_t hiz_fuz_ns;
     bool ok_aday_var;   /* OK koşullarının kesintisiz sağlandığı sürenin başı (duvar zamanı) */
     int64_t ok_aday_ns;
-    /* İrtifa kaynakları (son örnek; ham, sensörün kendi noktasından) ve O_b'nin dibe mesafesi.
+    /* İrtifa kaynakları (beklerken ham; sonra ölçüm anında O_b'ye taşınmış) ve O_b'nin dibe mesafesi.
        Tazelik akış izlerinden (akis_dvl, akis_ping) okunur. */
     bool irt_dvl_var;
+    bool irt_dvl_bekliyor;
+    int64_t irt_dvl_t_ns;
     float irt_dvl;      /* m, DVL'den dibe dik mesafe (A4 §3.3, W4-K8)                       */
     bool irt_ping_var;
+    bool irt_ping_bekliyor;
+    int64_t irt_ping_t_ns;
     float irt_ping;     /* m, Ping1D ışını boyunca mesafe                                    */
     float irtifa;       /* m; bilinmiyorsa −1 (nav.altitude)                                 */
     int32_t orj_lat_e7; /* nav için orijin (ORIJIN_LAT / ORIJIN_LON'un son okunan değeri);

@@ -18,12 +18,18 @@ Kipler:
            PARAM_GET ile değer.
   yeniden  oturum sürerken port kapatılır (kablo çekilmeden program kapanışı), 1 s sonra açılır:
            yeni el sıkışma kurulur.
+  ekran    W5-kart-ekran: yapay dikdörtgen havuz duvarları ve havuzda yavaşça gezen dar tek
+           cisim; Ping1D 8 Hz ve Ping360 satırları (600 örnek, 5 gradyan/satır, 10 satır/s)
+           A1 sonar kredisiyle parçalanarak gönderilir. --sure sonunda gönderilen satırlar ve
+           --olcum verilmişse kartın sayaçları yazılır. --genis: cihaz menzili 49,9 m
+           (1 200 örnek), 25 m havuz, 2 gradyan/satır, ≈ 14 satır/s (otomatik görüntü ölçeği).
 
 Yalnız Python standart kitaplığı; seri port duman.py'nin Seri sınıfıyla. Çıktı: özet ve --json.
 """
 import argparse
 import gc
 import json
+import math
 import os
 import random
 import select
@@ -136,8 +142,10 @@ class Sim:
         bas = bytes([0xFD, len(yuk), 0, 0, self.seq & 0xFF, 250, 25,
                      m.kimlik & 0xFF, (m.kimlik >> 8) & 0xFF, (m.kimlik >> 16) & 0xFF])
         crc = duman.x25(bytes([m.extra]), duman.x25(yuk, duman.x25(bas[1:])))
-        self.cikis += bas + yuk + bytes([crc & 0xFF, crc >> 8])
+        cerceve = bas + yuk + bytes([crc & 0xFF, crc >> 8])
+        self.cikis += cerceve
         self.seq = (self.seq + 1) & 0xFF
+        return len(cerceve)
 
     def yaz(self):
         while self.cikis:
@@ -247,6 +255,174 @@ class Parti:
             ara = simdi - self.tf_zaman.get(self.n - 1, simdi)
             if ara > self.ara_en_buyuk:
                 self.ara_en_buyuk = ara
+            if ara > 2.0 * P_NS / 1e9:
+                self.takilma.append(self.n)
+        self.n += 1
+
+
+class EkranParti(Parti):
+    """W5-kart-ekran: ekran kipinin yapay havuzu.
+
+    Normal 200 Hz parti akışına ek olarak Ping1D (8 Hz) ve Ping360 satırları üretir. Satırlar
+    A1-K49 ile 240 örneklik DATA parçalarına bölünür, HEAD satırın son çerçevesidir; gönderim
+    A1-K36/K112 sonar kredisine (R_s = 260 B/pencere, C_s,max = 600 B) ve B_pencere = 1 200 B
+    sınırına uyar. Havuz dikdörtgendir (2,0 m × 1,4 m yarı yarıçap) ve içinde yavaşça yer
+    değiştiren küçük, dar tek bir cisim vardır; cisim ekranda TEMAS olarak görünmelidir.
+    """
+
+    N_SAMPLES = 600
+    SAMPLE_PERIOD = 200
+    ORNEK_ARALIK_M = SAMPLE_PERIOD * 25e-9 * 1500.0 / 2.0  # 3,75 mm
+    HAVUZ_SAG = 2.0
+    HAVUZ_ILERI = 1.4
+    B_PENCERE = 1200
+    S_AYR = 258
+    R_S = 260
+    C_S_MAX = 600
+    ACI_ADIM = 5  # gradyan/satır
+
+    SATIR_PERIYOT = 20  # parti/satır (10 satır/s)
+    CISIM_OLCEK = 1.0
+
+    def __init__(self, sim, sess, genis=False):
+        super().__init__(sim, sess)
+        if genis:
+            # W5-kart-ekran-duzeltme: gerçek sim akışına yakın satırlar. Cihaz menzili 49,9 m
+            # (1 200 örnek), havuz 25 m × 25 m, 2 gradyan adım, ≈ 14 satır/s. Kart ekranının
+            # otomatik görüntü ölçeğini (ilk turdan sonra 20 m) ve satır başına işi sınar.
+            self.N_SAMPLES = 1200
+            self.SAMPLE_PERIOD = 2218
+            self.ORNEK_ARALIK_M = self.SAMPLE_PERIOD * 25e-9 * 1500.0 / 2.0  # 41,6 mm
+            self.HAVUZ_SAG = 12.5
+            self.HAVUZ_ILERI = 12.5
+            self.ACI_ADIM = 2
+            self.SATIR_PERIYOT = 14
+            self.CISIM_OLCEK = 8.0
+        self.sonar_kuyruk = []  # (ad, alanlar); DATA'lar sonra HEAD
+        self.kredi = 0
+        self.pencere_bayt = 0
+        self.pencere_en_buyuk = 0
+        self.satir_uretilen = 0
+        self.data_gonderilen = 0
+        self.head_gonderilen = 0
+        self.ping_seq = 0
+        self.satir_seq = 0
+
+    def _g(self, ad, **alan):
+        n = self.sim.gonder(ad, **alan)
+        self.pencere_bayt += n
+        return n
+
+    def _ornekler(self, aci, t_s):
+        n = self.N_SAMPLES
+        data = [8 + ((aci * 7 + i * 13) % 17) for i in range(n)]
+        t = aci * 2.0 * math.pi / 400.0
+        sx, cz = math.sin(t), math.cos(t)
+        menzil = 1e9
+        if abs(sx) > 1e-9:
+            menzil = min(menzil, self.HAVUZ_SAG / abs(sx))
+        if abs(cz) > 1e-9:
+            menzil = min(menzil, self.HAVUZ_ILERI / abs(cz))
+        di = int(menzil / self.ORNEK_ARALIK_M)
+        if 1 <= di < n - 2:
+            for k in (-1, 0, 1):
+                data[di + k] = max(data[di + k], 105 + abs(k) * 5)
+        # Havuzun içinde yavaşça gezen dar cisim (0,6–0,9 m).
+        osag = self.CISIM_OLCEK * 0.55 * math.sin(t_s / 17.0)
+        oileri = self.CISIM_OLCEK * (-0.15 + 0.35 * math.cos(t_s / 23.0))
+        orange = math.hypot(osag, oileri)
+        oaci = math.degrees(math.atan2(osag, oileri)) * 400.0 / 360.0 % 400.0
+        fark = (aci - oaci + 200.0) % 400.0 - 200.0
+        if abs(fark) <= 5.0:
+            oi = int(orange / self.ORNEK_ARALIK_M)
+            if 1 <= oi < n - 2:
+                for k in (-1, 0, 1):
+                    data[oi + k] = max(data[oi + k], 230 - abs(k) * 10)
+        return bytes(min(255, max(0, v)) for v in data)
+
+    def _satir_uret(self, t_s):
+        aci = (self.satir_seq * self.ACI_ADIM) % 400
+        t_meas = self.t0 + self.n * P_NS
+        data = self._ornekler(aci, t_s)
+        seq = self.satir_seq & 0xFFFFFFFF
+        n_frag = (self.N_SAMPLES + 239) // 240
+        for k in range(n_frag):
+            parca = data[k * 240:(k + 1) * 240]
+            self.sonar_kuyruk.append(("IDA_PING360_DATA", {
+                "seq": seq, "inst": 0, "frag_idx": k, "data": list(parca)}))
+        self.sonar_kuyruk.append(("IDA_PING360_HEAD", {
+            "t_meas_ns": t_meas, "seq": seq, "angle_grad": aci,
+            "n_samples": self.N_SAMPLES, "sample_period": self.SAMPLE_PERIOD,
+            "tx_duration_us": 50, "tx_freq_khz": 500, "flags": 1, "inst": 0, "gain": 0,
+            "n_frag": n_frag}))
+        self.satir_uretilen += 1
+        self.satir_seq += 1
+
+    def gonder(self):
+        s = self.sim
+        t = self.t0 + self.n * P_NS
+        self.pencere_bayt = 0
+        uye = 0
+        self._g("IDA_IMU", t_meas_ns=t, seq=self.seq["imu"], window_ns=P_NS, gyro=[0, 0, 0],
+                accel=[0.0, 0.0, -9.81], temp_c=20.0, flags=1, inst=0)
+        self.seq["imu"] += 1
+        uye += 1
+        self._g("IDA_BARO", t_meas_ns=t, seq=self.seq["baro"], window_ns=P_NS, p_abs=101325.0,
+                temp_c=15.0, flags=1, inst=0)
+        self.seq["baro"] += 1
+        uye += 1
+        self._g("IDA_MAG", t_meas_ns=t, seq=self.seq["mag"], field=[2.0e-5, 0.0, 4.0e-5],
+                flags=1, inst=0)
+        self.seq["mag"] += 1
+        uye += 1
+        if self.n % 20 == 0:
+            self._g("IDA_BATT", t_meas_ns=t, seq=self.seq["batt"], window_ns=P_NS * 20,
+                    voltage=16.4, current=1.0, temp_c=25.0, flags=1, inst=0)
+            self.seq["batt"] += 1
+            self._g("IDA_SAFETY", t_meas_ns=t, seq=self.seq["emn"], flags=1, inst=0, estop=0,
+                    tube=[1 | 2 | 4, 1 | 2 | 4], safety_rev=1)
+            self.seq["emn"] += 1
+            uye += 2
+        if self.n % 200 == 0:
+            self._g("IDA_LEAK", t_meas_ns=t, seq=self.seq["leak"], flags=1, inst=0, mask=0)
+            self.seq["leak"] += 1
+            uye += 1
+        if self.n % 25 == 0:
+            mesafe = 1.2 + 0.5 * math.sin(self.n * P_NS / 1e9 / 10.0)
+            self._g("IDA_PING1D", t_meas_ns=t, seq=self.ping_seq, distance=mesafe,
+                    scan_start=0.2, scan_length=3.0, ping_number=self.ping_seq,
+                    tx_offset_ns=1000, flags=1, inst=0, confidence=90)
+            self.ping_seq += 1
+            uye += 1
+
+        if self.n % self.SATIR_PERIYOT == 0:
+            self._satir_uret(self.n * P_NS / 1e9)
+        self.kredi = min(self.kredi + self.R_S, self.C_S_MAX)
+        tf_boy = len(M["IDA_TIME_FRAME"].kodla(t_sim_ns=t, batch_seq=self.n, sess=self.sess,
+                                               n_members=0, tf_flags=1, run_mode=2)) + 14
+        while self.sonar_kuyruk:
+            ad, alan = self.sonar_kuyruk[0]
+            boy = len(M[ad].kodla(**alan)) + 14
+            if boy > self.kredi or self.pencere_bayt + boy + tf_boy > self.B_PENCERE:
+                break
+            self._g(ad, **alan)
+            self.kredi -= boy
+            self.sonar_kuyruk.pop(0)
+            uye += 1
+            if ad == "IDA_PING360_HEAD":
+                self.head_gonderilen += 1
+            else:
+                self.data_gonderilen += 1
+
+        self._g("IDA_TIME_FRAME", t_sim_ns=t, batch_seq=self.n, sess=self.sess,
+                n_members=uye, tf_flags=1, run_mode=2)
+        s.yaz()  # her parti hemen gönderilir (Parti.gonder gibi); yoksa kartta oturum düşer
+        self.pencere_en_buyuk = max(self.pencere_en_buyuk, self.pencere_bayt)
+        simdi = time.monotonic()
+        self.tf_zaman[self.n] = simdi
+        if self.n > 0:
+            ara = simdi - self.tf_zaman.get(self.n - 1, simdi)
+            self.ara_en_buyuk = max(self.ara_en_buyuk, ara)
             if ara > 2.0 * P_NS / 1e9:
                 self.takilma.append(self.n)
         self.n += 1
@@ -575,19 +751,55 @@ def yeniden_kipi(arg, sim, ozet, port):
     return ok
 
 
+def ekran_kipi(arg, sim, ozet):
+    """W5-kart-ekran: yapay havuz + Ping1D/Ping360; --sure sonunda sayaçlar yazılır."""
+    sess, hello = el_sikis(sim)
+    if sess is None:
+        ozet["sonuc"] = "EL_SIKISMA_YOK"
+        return False
+    ozet["board_hello"] = hello
+    t_bas = time.monotonic()
+    parti = EkranParti(sim, sess, genis=arg.genis)
+    kos_parti(sim, parti, arg.sure)
+    # Kalan kart çerçeveleri (LINK_STATS 1 Hz) için kısa bir kuyruk koşusu; oturum açık kalır.
+    kos_parti(sim, parti, 1.2)
+    ozet["gonderilen"] = {
+        "satir": parti.satir_uretilen, "data": parti.data_gonderilen,
+        "head": parti.head_gonderilen, "parti": parti.n,
+        "pencere_en_buyuk_bayt": parti.pencere_en_buyuk,
+        "kuyrukta_kalan": len(parti.sonar_kuyruk),
+        "sonar_kredi": parti.kredi,
+    }
+    ozet["link_stats"] = link_stats(sim, t_bas)
+    sim.gonder("IDA_SESSION_CLOSE", sess=sess, reason=5)
+    sim.yaz()
+    sim.bekle_mesaj(lambda g: g[1] == "IDA_BOARD_HELLO" and g[2]["peer_nonce"] == 0, 2.0)
+    if arg.olcum:
+        # Ölçüm bloğu oturum kapandıktan sonra okunur (SWD okuması partileri durdurur).
+        time.sleep(1.2)
+        o = olcum_oku.ozet(olcum_oku.ozet_oku(arg.olcum))
+        ozet["olcum"] = {"sayac": o.get("sayac"), "ekran": o.get("ekran")}
+    gecti = parti.satir_uretilen > 0 and parti.head_gonderilen == parti.satir_uretilen
+    ozet["sonuc"] = "GECTI" if gecti else "GECMEDI"
+    return gecti
+
+
 def main(argv):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("kip", choices=["oturum", "tbag", "param", "yeniden"])
+    p.add_argument("kip", choices=["oturum", "tbag", "param", "yeniden", "ekran"])
     p.add_argument("--sure", type=float, default=10.0)
     p.add_argument("--komut", action="store_true")
     p.add_argument("--deger", type=int, default=25)
     p.add_argument("--kayit-iwdg", action="store_true", dest="kayit_iwdg",
                    help="param: kayıttan sonra yeniden başlatma isteme (IWDG sınaması dışarıdan)")
+    p.add_argument("--genis", action="store_true",
+                   help="ekran: cihaz menzili 49,9 m, 1 200 örnek, 25 m havuz, 2 gradyan adım, "
+                        "≈ 14 satır/s (otomatik görüntü ölçeği ve gerçek sime yakın satır yükü)")
     p.add_argument("--port", default=None)
     p.add_argument("--json", default=None)
     p.add_argument("--olcum", default=None, metavar="ONAYAR",
-                   help="oturum: önce/sonra ölçüm bloğunu SWD ile oku; param: kayıttan sonra, "
-                        "REBOOT'tan önce oku (ör. fw-release)")
+                   help="oturum/ekran: önce/sonra ölçüm bloğunu SWD ile oku; param: kayıttan "
+                        "sonra, REBOOT'tan önce oku (ör. fw-release, fw-ekran)")
     arg = p.parse_args(argv)
     port = arg.port or os.environ.get("IDA_SERI_UC") or ""
     if not port:
@@ -606,6 +818,8 @@ def main(argv):
         tbag_kipi(arg, sim, ozet)
     elif arg.kip == "param":
         param_kipi(arg, sim, ozet)
+    elif arg.kip == "ekran":
+        ekran_kipi(arg, sim, ozet)
     else:
         yeniden_kipi(arg, sim, ozet, port)
         sim = None

@@ -275,6 +275,11 @@ export class SahteDunya {
   private ping360Aci = 0;
   private kestirimSapmasi = { n: 0, e: 0, yon: 0 };
   private arizalar: Ariza[] = [];
+  private bekleyenArizalar: {
+    fault_id: string; sinif: number; hedef: string; tur: string; sure_ns: number; zaman_ns: number;
+    sonuc: (kod: string | null) => void;
+  }[] = [];
+  private elleArizaNo = 0;
   private yetkili = { acil: 0, fis: [0, 0], pim: [1, 1], sonAdim: null as number | null, sonKaynak: 0 };
   private kartGoru = { acil: 0, fis: [0, 0], pim: [1, 1] };
   private kartGoruGecmisi: { t: number; acil: number; fis: number[]; pim: number[] }[] = [];
@@ -429,6 +434,55 @@ export class SahteDunya {
     return this.arizalar;
   }
 
+  yeniElleArizaId(): string {
+    this.elleArizaNo++;
+    return `E${this.elleArizaNo}`;
+  }
+
+  arizaElleEkle(
+    faultId: string, sinif: number, hedef: string, tur: string, sureNs: number, baslangicNs: number | null,
+    sonuc: (kod: string | null) => void,
+  ): void {
+    if (baslangicNs !== null && baslangicNs > this.t_ns && this.bekleyenArizalar.length < 64) {
+      this.bekleyenArizalar.push({ fault_id: faultId, sinif, hedef, tur, sure_ns: sureNs, zaman_ns: baslangicNs, sonuc });
+      return;
+    }
+    if (this.arizalar.length >= 256 || (baslangicNs !== null && baslangicNs > this.t_ns)) {
+      this.olay(6, 1, 1, { fault_id: faultId, islem: 'reddedildi', kaynak: 'elle', neden: 'arıza kapasitesi dolu' }, this.adim_no);
+      sonuc('mesgul');
+      return;
+    }
+    const bitisAdimi = sureNs > 0 ? this.adim_no + Math.ceil(sureNs / 1_250_000) : null;
+    this.arizalar.push({
+      fault_id: faultId,
+      sinif,
+      hedef,
+      tur,
+      kaynak: 1,
+      baslangic_adimi: this.adim_no,
+      bitis_adimi: bitisAdimi,
+    });
+    this.olay(6, 0, 1, { fault_id: faultId, islem: 'uygulandi', kaynak: 'elle', uygulama_adimi: this.adim_no }, this.adim_no);
+    this.arizaUret();
+    sonuc(null);
+  }
+
+  arizaKaldir(faultId: string): boolean {
+    const idx = this.arizalar.findIndex((f) => f.fault_id === faultId);
+    if (idx < 0) return false;
+    const [f] = this.arizalar.splice(idx, 1);
+    if (f === undefined) return false;
+    this.olay(
+      6,
+      0,
+      1,
+      { fault_id: f.fault_id, islem: 'kaldirildi', kaynak: f.kaynak === 0 ? 'senaryo' : 'elle', uygulama_adimi: this.adim_no },
+      this.adim_no,
+    );
+    this.arizaUret();
+    return true;
+  }
+
   // ---- Durum makinesi ----
 
   private olay(tur: number, onem: number, kaynak: number, ayrinti: Record<string, unknown>, adim: number | null): void {
@@ -441,6 +495,14 @@ export class SahteDunya {
     this.durum_rev++;
     this.olay(1, 0, 0, { onceki, sonraki, neden }, this.durum === 'kosuyor' || onceki === 'kosuyor' ? this.adim_no : null);
     this.calistirmaDurumuUret();
+    if (sonraki === 'bitti' || sonraki === 'durduruldu') this.bekleyenArizalariReddet();
+  }
+
+  private bekleyenArizalariReddet(): void {
+    for (const ariza of this.bekleyenArizalar.splice(0)) {
+      this.olay(6, 1, 1, { fault_id: ariza.fault_id, islem: 'reddedildi', kaynak: 'elle', neden: 'çalıştırma sona erdi' }, this.adim_no);
+      ariza.sonuc('canli_calistirma_yok');
+    }
   }
 
   /** `baslat`: yeni çalıştırma kimliği, sıfırlanmış sahte araç; durum `hazirlaniyor` (A3-K62, K63). */
@@ -452,6 +514,8 @@ export class SahteDunya {
     this.a = yeniArac();
     this.onceki = yeniArac();
     this.arizalar = [];
+    this.bekleyenArizalar = [];
+    this.elleArizaNo = 0;
     this.zamanCizelgesi.clear();
     this.kestirimSapmasi = { n: 0, e: 0, yon: 0.01 };
     this.sayac = { adim_son_tarih_ihlali: 0, azami_adim_gecikmesi_ns: 0, parti_gonderilen: 0 };
@@ -497,10 +561,14 @@ export class SahteDunya {
         } else this.gecis('durduruldu', 'durdur');
         return;
       case 'sifirla':
+        this.bekleyenArizalariReddet();
         this.run_id = '';
         this.t_ns = 0;
         this.adim_no = 0;
         this.adimBekleyen = 0;
+        this.arizalar = [];
+        this.bekleyenArizalar = [];
+        this.elleArizaNo = 0;
         this.gecis('yuklendi', 'sifirla');
         return;
     }
@@ -508,10 +576,14 @@ export class SahteDunya {
 
   /** `senaryo/yukle` (A3-K77): senaryo değişir, durum `yuklendi` olur. */
   senaryoYukle(ad: string): void {
+    this.bekleyenArizalariReddet();
     this.senaryoAdi = ad;
     this.run_id = '';
     this.t_ns = 0;
     this.adim_no = 0;
+    this.arizalar = [];
+    this.bekleyenArizalar = [];
+    this.elleArizaNo = 0;
     this.gecis('yuklendi', 'senaryo_yukle');
   }
 
@@ -746,8 +818,21 @@ export class SahteDunya {
     const biten = this.arizalar.filter((f) => f.bitis_adimi !== null && this.adim_no >= f.bitis_adimi);
     for (const f of biten) {
       this.arizalar = this.arizalar.filter((x) => x !== f);
-      this.olay(6, 0, 0, { fault_id: f.fault_id, islem: 'bitti', kaynak: 'senaryo', uygulama_adimi: this.adim_no }, this.adim_no);
+      this.olay(
+        6,
+        0,
+        f.kaynak === 0 ? 3 : 0,
+        { fault_id: f.fault_id, islem: 'bitti', kaynak: f.kaynak === 0 ? 'senaryo' : 'elle', uygulama_adimi: this.adim_no },
+        this.adim_no,
+      );
       this.arizaUret();
+    }
+    const baslayan = this.bekleyenArizalar.filter((b) => this.t_ns >= b.zaman_ns);
+    if (baslayan.length > 0) {
+      this.bekleyenArizalar = this.bekleyenArizalar.filter((b) => this.t_ns < b.zaman_ns);
+      for (const b of baslayan) {
+        this.arizaElleEkle(b.fault_id, b.sinif, b.hedef, b.tur, b.sure_ns, null, b.sonuc);
+      }
     }
   }
 
@@ -981,6 +1066,7 @@ export class SahteDunya {
     const q = eulerdenKuaterniyon(o.yatis + 0.003, o.yunuslama - 0.002, yon);
     const c = Math.cos(o.yon);
     const s = Math.sin(o.yon);
+    const sonGorevOgesi = YOL_NOKTALARI.length + 1;
     return {
       kart_t_ns: olcumT,
       acilis_sayaci: this.kartAcilis,
@@ -994,6 +1080,11 @@ export class SahteDunya {
       derinlik_m: o.d + g.d,
       batarya_soc: Math.max(0, o.soc - 0.015),
       adim_suresi_us: Math.round(190 + 25 * this.rnd.duz()),
+      // A3 1.0.4: plan sırası `cozumlenmisSenaryo().gorev.ogeler` ile aynıdır (0 dalış, 1…N yol
+      // noktaları, N+1 yüzeye çıkış). Silahlanmadan önce LOADED (1), sonra RUNNING (2), yüzeye
+      // çıkış bitince COMPLETE (4); COMPLETE'te sıra son öğede kalır (çekirdekteki gibi).
+      gorev_durumu: o.yolNoktasi > YOL_NOKTALARI.length ? 4 : o.silahli ? 2 : 1,
+      gorev_ogesi: Math.min(o.yolNoktasi + 1, sonGorevOgesi),
     };
   }
 
