@@ -875,6 +875,9 @@ private:
     std::optional<senaryo::SonarKurulumu> sonar_kurulum_;
     std::unique_ptr<sonar::SonarKumesi> sonar_;
     std::vector<sonar::SonarOlcumu> sonar_olcumler_;
+    // Ölçüm (yalnız `--gunluk 2` satırında yazılır): dünya sonar adımının bariyer beklemesi hariç süreleri.
+    std::vector<std::int64_t> sonar_adim_kendi_ping_ns_;
+    std::int64_t sonar_adim_kendi_en_uzun_ns_ = 0;
     bool sonar_hedefi(const std::string& ad) const;
     bool sonar_kur_(const sensor::SensorKumesiAyari& sa);
     void sonar_adimi(std::int64_t t);
@@ -2411,6 +2414,7 @@ bool Calistirici::sonar_kur_(const sensor::SensorKumesiAyari& sa)
     sonar_olcumler_.reserve(sonar_->teslim_kapasitesi());
     const auto n_sinir = static_cast<std::size_t>(plan_.sure_ns / kH);
     s_.sonar_adim_ping_ns.reserve(std::min<std::size_t>(n_sinir + 1u, std::size_t{1} << 20U));
+    sonar_adim_kendi_ping_ns_.reserve(std::min<std::size_t>(n_sinir + 1u, std::size_t{1} << 20U));
     if (!a_.sonar_csv_yolu.empty()) {
         s_.sonar_csv =
             "tur,sensor_id,inst,seq,t_meas_ns,t_tx_ns,t_hazir_ns,t_teslim_ns,flags,ariza_maskesi,mesafe_m,guven,"
@@ -2420,8 +2424,8 @@ bool Calistirici::sonar_kur_(const sensor::SensorKumesiAyari& sa)
     return true;
 }
 
-// Sonar kümesinin sınır b adımı (Ping1D dünya iş parçacığında; Ping360 iş paketi tek işçi iş
-// parçacığına bırakılır ve t_hazir sınırında toplanır, W5-sonar-isci). Sınır b'nin fizik durumu,
+// Sonar kümesinin sınır b adımı (Ping1D ve Ping360 işleri aynı işçi iş parçacığına bırakılır
+// ve t_hazir sınırında toplanır, W5-sonar-isci-2). Sınır b'nin fizik durumu,
 // fizik adımı b − 1 bitince hazırdır; adım o anda (HIL'de sınır b'nin bekleyişinden önce) yapılır
 // ki sonar adımı sınır b'nin işlemini ve TF(n) yazımını geciktirmesin (A1-K39: TF W(t_n)'de;
 // C_sim = 0,4 ms bütçesi). Sonar yalnız fizik durumuna ve kendi arızalarına bağlıdır (köprü,
@@ -2460,10 +2464,17 @@ bool Calistirici::sonar_onceden(std::uint64_t b)
     const std::int64_t ns = gercek() - s0;
     s_.sonar_adim_toplam_ns += ns;
     s_.sonar_adim_en_uzun_ns = std::max(s_.sonar_adim_en_uzun_ns, ns);
-    if (sonar_->sayaclar().ping != ping_once) {
+    const sonar::SonarSayaclari sc = sonar_->sayaclar();
+    // Bariyerde işçiyi beklemek dünyanın kendi işi değildir (ölçüm: kendi iş = adım − bekleme).
+    const std::int64_t kendi = std::max<std::int64_t>(0, ns - sc.adim_bekleme_ns);
+    sonar_adim_kendi_en_uzun_ns_ = std::max(sonar_adim_kendi_en_uzun_ns_, kendi);
+    if (sc.ping != ping_once) {
         ++s_.sonar_adim_ping_sinir;
         if (s_.sonar_adim_ping_ns.size() < s_.sonar_adim_ping_ns.capacity()) {
             s_.sonar_adim_ping_ns.push_back(ns);   // yer önceden ayrıldı: döngüde ayırma yok
+        }
+        if (sonar_adim_kendi_ping_ns_.size() < sonar_adim_kendi_ping_ns_.capacity()) {
+            sonar_adim_kendi_ping_ns_.push_back(kendi);
         }
     }
     return true;
@@ -7098,6 +7109,20 @@ Sonuc Calistirici::kos_ic()
                                            : 0.0,
                           1e-3 * static_cast<double>(sc.isci_en_uzun_ns));
             gunluk(2, m);
+            // W5-sonar-isci-2: dünyanın kendi işi (bariyer beklemesi hariç) ile bekleme ayrı yazılır.
+            std::vector<std::int64_t> kp = sonar_adim_kendi_ping_ns_;
+            std::sort(kp.begin(), kp.end());
+            const double p50 = kp.empty() ? 0.0 : 1e-3 * static_cast<double>(kp[kp.size() / 2]);
+            const double p99 = kp.empty() ? 0.0 : 1e-3 * static_cast<double>(kp[std::min(kp.size() - 1, (kp.size() * 99) / 100)]);
+            char m2[320];
+            std::snprintf(m2, sizeof m2,
+                          "sonar dünya adımı (kendi iş, bekleme hariç; ölçüm): ping sınırlarında p50/p99 %.1f/%.1f µs, en uzun %.1f µs; "
+                          "bariyer beklemesi %llu sınır, toplam %.1f ms, en uzun %.1f µs",
+                          p50, p99, 1e-3 * static_cast<double>(sonar_adim_kendi_en_uzun_ns_),
+                          static_cast<unsigned long long>(sc.bariyer_bekleme),
+                          1e-6 * static_cast<double>(sc.bariyer_bekleme_ns),
+                          1e-3 * static_cast<double>(sc.bariyer_bekleme_en_uzun_ns));
+            gunluk(2, m2);
         }
         if (!a_.sonar_csv_yolu.empty()) {
             std::ofstream f(a_.sonar_csv_yolu, std::ios::binary);

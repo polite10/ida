@@ -1,8 +1,8 @@
-// İDA sonar kümesi (W4-sonar, W5-sonar-isci): fizik durumundan ve sahneden zaman damgalı Ping1D ve
+// İDA sonar kümesi (W4-sonar, W5-sonar-isci-2): fizik durumundan ve sahneden zaman damgalı Ping1D ve
 // Ping360 profilleri üretir; sade kademe (iskelet §6, §8; 05 §2.4).
 //
-// Başsız ve belirlenimcidir: Ping1D dünya iş parçacığında, Ping360 ışın izlemesi tek bir işçi iş
-// parçacığında çalışır (05 §2.2, §2.4.1). Aynı ayar, aynı tohum, aynı sahne ve aynı fizik dizisiyle
+// Başsız ve belirlenimcidir. Ping1D ve Ping360 ışın izleme ve alıcı hesabı ortak işçi iş
+// parçacığında çalışır. Aynı ayar, aynı tohum, aynı sahne ve aynı fizik dizisiyle
 // (`isci_bekle = true`: SIL ve HIL bariyer) aynı ikili ve platformda bit düzeyinde aynı kayıtları
 // üretir; sonuç değeri ve teslim adımı işçinin süresinden bağımsızdır. Rastgele çekilişler sensör
 // kümesinin A5 Ek D akışlarıyla yapılır; her sonarın akışları kendi adıyla anahtarlıdır, bir
@@ -14,9 +14,9 @@
 //
 // Zaman (05 §2.2): ping gönderim anı `t_tx` bir adım sınırıdır; geometri `t_tx` anının
 // durumuyla ve sahne pozlarıyla hesaplanır (dur-ve-atla; 05 §2.4.5 md.1). Kayıt, fiziksel
-// bitişe (`t_tx + T_dinleme + T_işlem + T_iletim`) eşit ya da sonraki ilk adım sınırında üretilir
-// (Ping360'ta işçi sonucu bu sınırda toplanır); `t_hazir` = o sınır, `t_teslim` = max(fiziksel
-// bitiş, t_hazir) (W4-K9).
+// bitişe (`t_tx + T_dinleme + T_işlem + T_iletim`) eşit ya da sonraki ilk adım sınırında toplanır.
+// İlk olası sınır `t_tx + adim_ns`, toplama anı `t_hazir`, teslim anı `max(fiziksel bitiş, t_hazir)`
+// (W4-K9).
 #pragma once
 
 #include "ida/fizik/dunya.hpp"
@@ -49,15 +49,24 @@ struct SonarSayaclari {
     std::uint64_t ping = 0;                // atılan ping (bütün sonarlar)
     std::uint64_t isin = 0;                // izlenen ışın
     std::uint64_t havada = 0;              // dönüştürücü havadayken atılan ping (05 §4; eko yok)
-    // Yük tamponu havuzu boşken koşu sırasında ayrılan tampon (W4-K27 (5); 0 beklenir: havuz
-    // kurulumda sonar başına en çok bulunabilecek kayıt sayısı kadar doldurulur).
+    // Yük tamponu havuzu boşken ayrılan tampon (SIL ve HIL bariyer: kayıt düşmez) ya da düşürülen kayıt
+    // (HIL 1x: dünya iş parçacığı ayırma yapmaz) (W4-K27 (5)); `geri_al` çağıran kullanıcıda 0 beklenir.
     std::uint64_t tampon_yetersiz = 0;
-    // Ping360 işçi sayaçları (W5-sonar-isci; 05 §2.4.1, §4):
+    // Ortak işçinin düşürme sayaçları (W5-sonar-isci-2):
     std::uint64_t sonar_gec = 0;           // HIL 1x: t_hazir'da hazır olmadığı için düşürülen satır
     std::uint64_t isci_kuyruk_dolu = 0;    // sonar başına 4 bekleyen iş sınırı dolu olduğu için düşürülen ping
+    // Mevcut Ping360 süre ölçümü (W5-sonar-isci):
     std::uint64_t isci_ping = 0;           // işçide tamamlanan Ping360 pingi (toplanan + geç geri kazanılan)
     std::int64_t isci_toplam_ns = 0;       // işçide Ping360 hesabının toplam duvar süresi (ns; ölçüm)
     std::int64_t isci_en_uzun_ns = 0;      // işçide tek Ping360 hesabının en uzun duvar süresi (ns; ölçüm)
+    // Bariyer beklemesi (SIL ve HIL bariyer; ölçüm, W5-sonar-isci-2): dünya iş parçacığının `t_hazir`
+    // sınırında işçiyi gerçekten beklediği (sonuç hazır değildi) sınır sayısı ve süreleri. Hazır sonuçta
+    // saat okunmaz. `adim_bekleme_ns` yalnız en son `adim` çağrısınınkidir (dünyanın kendi işi =
+    // adım süresi − bu değer).
+    std::uint64_t bariyer_bekleme = 0;
+    std::int64_t bariyer_bekleme_ns = 0;
+    std::int64_t bariyer_bekleme_en_uzun_ns = 0;
+    std::int64_t adim_bekleme_ns = 0;
 };
 
 // Ping360'ın gerçekleşen darbe süresi, µs: açık değer (1–1000) aynen; 0 (otomatik) ise
@@ -74,20 +83,22 @@ public:
     SonarKumesi(const SonarKumesi&) = delete;
     SonarKumesi& operator=(const SonarKumesi&) = delete;
 
-    // Ayarları doğrular (A5 §3.6, K41, K48, K65, K78; bu kümenin koşulları). Sahne paylaşılır ve
-    // değiştirilmez (05 §2.4.1); `adim` çağrıları arasında dışarıdan güncellenebilir.
+    // Ayarları doğrular (A5 §3.6, K41, K48, K65, K78; bu kümenin koşulları). İşçi, sahneyi
+    // adımlar arasında da okuyabilir. Sahne kurulumdan işçi durana kadar değişmez (05 §2.4.1).
     KurulumSonucu kur(const SonarKumesiAyari& ayar, std::shared_ptr<const Sahne> sahne);
 
     // `adim_no` numaralı fizik adım sınırındaki durum (`d.t_ns = adim_no · adim_ns`).
     AdimSonucu adim(const fizik::DurumAnlik& d, std::uint64_t adim_no);
 
     std::size_t bekleyen() const;
+    // Çağırana bağımsız kayıt kopyaları verir. Bu iki arayüz bellek ayırabilir.
     bool siradaki(std::int64_t t_kadar_ns, SonarOlcumu& cikti);
     void bosalt(std::int64_t t_kadar_ns, std::vector<SonarOlcumu>& cikti);
 
     // Sabit bellekli kullanım (W4-K27 (5); W4-bagla-sonar sol #5). Çalışma tamponları ve kayıt
     // yük tamponlarının havuzu `kur`da ayrılır; aşağıdaki düzenle `adim` ve boşaltma bellek
-    // ayırmaz (havuz boşalırsa `tampon_yetersiz` sayılır):
+    // ayırmaz (havuz boşalırsa `tampon_yetersiz` artar; HIL 1x'te o kayıt düşürülür, SIL ve bariyerde
+    // tampon ayrılır ve kayıt korunur):
     //   cikti.reserve(kume.teslim_kapasitesi());   // kurulumda bir kez
     //   kume.geri_al(cikti);                        // her sınırda: önceki kayıtların tamponları havuza
     //   kume.adim(...);  kume.bosalt(t_n, cikti, kume.teslim_kapasitesi());

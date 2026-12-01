@@ -1,5 +1,5 @@
-// SonarKumesi: kurulum doğrulaması, Ping1D (dünya iş parçacığı) ve Ping360 (tek işçi iş parçacığı)
-// modelleri, zamanlama, arıza zinciri, teslim kuyruğu.
+// SonarKumesi: kurulum doğrulaması, Ping1D ve Ping360 için ortak işçi, zamanlama,
+// arıza zinciri ve teslim kuyruğu.
 #include "ida/sonar/sonar_kumesi.hpp"
 
 #include "demet.hpp"
@@ -11,14 +11,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <limits>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <version>
 
 namespace ida::sonar {
@@ -140,7 +139,6 @@ const fizik::Mat3 kP1dKafa{{{0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}, {1.0, 0.0, 0.0}}}
 
 // Benek (05 §2.4.3 sade: kutu başına ortalaması 1 olan üstel çarpan; anahtar (ping, kutu)) ve
 // gürültü tabanı (05 §2.4.4 md. 1–2). Çekiliş yerleri: n = ping sayacı, c2 = (0, bileşen, kutu).
-// Ping1D (dünya) ve Ping360 (işçi) aynı saf işlevi kullanır; RNG akışları durumsuz anahtarlardır.
 void benek_ve_gurultu_hesapla(const Akis& benek_akisi, const Akis& olcum_akisi, double ses_hizi,
                               std::uint64_t n, const std::vector<double>& ham, double gurultu,
                               double yakin, double tau0, double t_s, std::vector<double>& cikti)
@@ -160,81 +158,100 @@ void benek_ve_gurultu_hesapla(const Akis& benek_akisi, const Akis& olcum_akisi, 
     }
 }
 
-// ---------------------------------------------------------------- Ping360 tek işçi (W5-sonar-isci)
-// 05 §2.4.1: inst 0–3 tekil (en çok 4 Ping360), sonar başına en çok 4 bekleyen iş → en çok 16 yuva.
-// Dünya ↔ işçi iletişimi tek üretici–tek tüketici kilitsiz halka ve atomik yuva durumlarıyla yürür;
-// dünya iş parçacığı HIL 1x'te ve hazır sonuçta hiç kilit almaz, bellek ayırmaz (W4-K27 (5)).
-constexpr std::size_t kAzamiPing360 = 4;
+// ---------------------------------------------------------------- Ping1D ve Ping360 ortak işçisi
+// Her türde inst 0–3 tekil; sonar başına 4 bekleyen iş için en çok 32 yuva.
+// Sabit yuvalar ve tek üretici–tek tüketici halka; dünya iş parçacığında mutex yok.
+constexpr std::uint8_t kTurBasinaInst = 4;
+constexpr std::size_t kAzamiSonar = 2u * kTurBasinaInst;
 constexpr std::size_t kSonarBasinaIsSiniri = 4;
-constexpr std::size_t kAzamiYuva = kAzamiPing360 * kSonarBasinaIsSiniri;
-constexpr std::size_t kSpscKap = 32;   // 2'nin kuvveti; kullanılabilir 31 ≥ kAzamiYuva
-constexpr std::uint8_t kYuvaBos = 0;
-constexpr std::uint8_t kYuvaKuyrukta = 1;
-constexpr std::uint8_t kYuvaTamam = 2;
+constexpr std::size_t kAzamiYuva = kAzamiSonar * kSonarBasinaIsSiniri;
+constexpr std::size_t kSpscKap = 32;   // 2'nin kuvveti, bütün girişler kullanılabilir
+static_assert(kSpscKap >= kAzamiYuva);
+constexpr std::uint32_t kYuvaBos = 0;
+constexpr std::uint32_t kYuvaKuyrukta = 1;
+constexpr std::uint32_t kYuvaTamam = 2;
 
-// Değişmez Ping360 iş paketi: dünya t_tx anında kurar (poz, sahne zamanı, ayar, RNG anahtarları ve
-// sayaç); işçi yalnız okur, paylaşılan değişken duruma dokunmaz.
-struct Ping360IsPaketi {
-    const Sahne* sahne = nullptr;      // Ic::sahne tarafından sahiplenilir; işçi join olmadan yok olmaz
-    std::int64_t t_tx_ns = 0;
-    fizik::Vek3 konum{};               // dönüştürücü, NED (t_tx pozu)
-    fizik::Mat3 r_nh{};                // kafa → NED (t_tx pozu ve açı)
-    ic::Desen desen{};
-    int isin_sayisi = 5000;
-    std::uint64_t ping_no = 0;         // RNG sayacı n
-    Akis isin_akisi{};                 // 8 B Philox anahtarı (kopya; durumsuz)
-    Akis benek_akisi{};                // 8 B Philox anahtarı (kopya; durumsuz)
-    Akis olcum_akisi{};                // 8 B Philox anahtarı (kopya; durumsuz)
-    double ses_hizi = 1500.0;
-    double alfa_db_m = 0.0;
-    double hucre_kenari = kHucreKenari;
-    double t_s = 0.0;
-    double darbe_s = 0.0;
-    std::uint16_t angle_grad = 0;
-    std::uint16_t n_samples = 0;
-    std::uint16_t sample_period = 0;
-    std::uint16_t tx_duration_us = 0;
-    std::uint16_t tx_freq_khz = 0;
-    std::uint8_t gain = 0;
-    double gurultu_tabani = 0.0;
-    double yakin_alan_genligi = 0.0;
-    double tvg_a = 20.0;
-    bool tani = false;
-    bool havada = false;               // dönüştürücü yüzeyin üstünde (dünya t_tx'te karar verir): ışın izlenmez
+struct Ping1dIsAyari {
+    double scan_start;
+    double scan_length;
+    double dr;
 };
 
-struct Ping360IsSonucu {
-    std::vector<std::uint8_t> data;    // kurulumda kTamponBoyu ayrılır; dünya ile takas edilir
-    ProfilTanisi tani{};               // yalnız paket.tani == true iken doldurulur
+struct Ping360IsAyari {
+    std::uint16_t angle_grad;
+    std::uint16_t sample_period;
+    std::uint16_t tx_duration_us;
+    std::uint16_t tx_freq_khz;
+    std::uint8_t gain;
+    double gurultu_tabani;
+    double yakin_alan_genligi;
+    double tvg_a;
+};
+
+// Dünya t_tx anında doldurur, işçi yalnız okur. Sahne değişmez ve dönüşümleri demet.t_ns
+// anında değerlendirir. demet.isin_akisi yalnız işçinin yerel DemetGirdisi kopyasında kurulur.
+struct SonarIsPaketi {
+    ic::DemetGirdisi demet;
+    Akis isin_akisi;
+    Akis benek_akisi;
+    Akis olcum_akisi;
+    std::variant<Ping1dIsAyari, Ping360IsAyari> ayar;
+    bool tani;
+    bool havada;
+};
+
+struct ProfilTamponu {
+    std::vector<std::uint8_t> data;
+    ProfilTanisi tani;
+
+    void ayir(bool tanili)
+    {
+        data.reserve(kTamponBoyu);
+        if (tanili) {
+            tani.ham.reserve(kTamponBoyu);
+            tani.yogunluk.reserve(kTamponBoyu);
+        }
+    }
+};
+
+struct Ping1dIsSonucu {
+    std::optional<double> mesafe;
+    std::uint32_t tx_offset_ns = 0;
+    std::uint8_t confidence = 0;
+};
+
+struct SonarIsSonucu {
+    ProfilTamponu profil;
+    Ping1dIsSonucu ping1d;
     bool doymus = false;
     std::int64_t isci_sure_ns = 0;
 };
 
-struct Ping360Yuva {
-    std::atomic<std::uint8_t> durum{kYuvaBos};
+struct SonarIsYuvasi {
+    std::atomic<std::uint32_t> durum{kYuvaBos};
     bool gec_dusuruldu = false;        // yalnız dünya iş parçacığı okur ve yazar
-    Ping360IsPaketi paket{};
-    Ping360IsSonucu sonuc{};
+    SonarIsPaketi paket{};
+    SonarIsSonucu sonuc{};
 };
 
-class Ping360Isci {
+class SonarIsci {
 public:
-    Ping360Isci() = default;
-    ~Ping360Isci() { durdur(); }
-    Ping360Isci(const Ping360Isci&) = delete;
-    Ping360Isci& operator=(const Ping360Isci&) = delete;
+    SonarIsci() = default;
+    ~SonarIsci() { durdur(); }
+    SonarIsci(const SonarIsci&) = delete;
+    SonarIsci& operator=(const SonarIsci&) = delete;
 
     // Kurulumda (işçi başlamadan önce) çağrılır.
-    void hazirla(std::size_t p360_sayisi, int yapay_gecikme_us)
+    void hazirla(std::size_t sonar_sayisi, bool tani, int yapay_gecikme_us)
     {
         yapay_gecikme_us_ = yapay_gecikme_us;
-        yuva_sayisi_ = p360_sayisi * kSonarBasinaIsSiniri;
+        yuva_sayisi_ = sonar_sayisi * kSonarBasinaIsSiniri;
         for (std::size_t i = 0; i < yuva_sayisi_; ++i) {
-            yuvalar_[i].durum.store(kYuvaBos, std::memory_order_relaxed);
-            yuvalar_[i].gec_dusuruldu = false;
-            yuvalar_[i].sonuc.data.reserve(kTamponBoyu);
+            yuvalar_[i].sonuc.profil.ayir(tani);
         }
         isci_yog_.reserve(kTamponBoyu);
+        isci_tvg_.reserve(kTamponBoyu);
+        isci_yum_.reserve(kTamponBoyu);
     }
 
     void hazirla_demet(const ic::DemetGirdisi& g) { isci_demet_.hazirla(g, isci_ds_); }
@@ -267,7 +284,7 @@ public:
         is_parcacigi_.join();
     }
 
-    Ping360Yuva& yuva(std::size_t indis) { return yuvalar_[indis]; }
+    SonarIsYuvasi& yuva(std::size_t indis) { return yuvalar_[indis]; }
 
     // Dünya iş parçacığı: `indis` yuvasının `paket`i yazıldıktan sonra çağrılır. Kilit ve ayırma yok.
     bool gonder(std::size_t indis) noexcept
@@ -287,78 +304,126 @@ public:
         return true;
     }
 
-    // Dünya iş parçacığı (yalnız SIL ve HIL bariyer, t_hazir sınırında sonuç hazır değilse):
+    // Yalnız SIL/HIL bariyerde, t_hazir sınırında. Dünya mutex almadan bekler.
     void bekle(std::size_t indis)
     {
-        Ping360Yuva& y = yuvalar_[indis];
-        if (y.durum.load(std::memory_order_acquire) == kYuvaTamam) {
-            return;   // hızlı yol: kilit yok
+        auto& durum = yuvalar_[indis].durum;
+        while (durum.load(std::memory_order_acquire) != kYuvaTamam) {
+#if defined(__cpp_lib_atomic_wait) && __cpp_lib_atomic_wait >= 201907L
+            durum.wait(kYuvaKuyrukta, std::memory_order_acquire);
+#else
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+#endif
         }
-        std::unique_lock<std::mutex> lk(bitis_m_);
-        bitis_cv_.wait(lk, [&y] { return y.durum.load(std::memory_order_acquire) == kYuvaTamam; });
     }
 
 private:
-    void calistir(const Ping360IsPaketi& pk, Ping360IsSonucu& son)
+    void ping360_hesapla(const ic::DemetGirdisi& g, const Ping360IsAyari& a, SonarIsSonucu& son)
+    {
+        auto& data = son.profil.data;
+        data.assign(static_cast<std::size_t>(g.n_kutu), 0);
+        bool doymus = false;
+        const double gk = kP360Kazanc[std::min<std::size_t>(a.gain, 2u)];
+        for (std::size_t i = 0; i < isci_yog_.size(); ++i) {
+            // 05 §2.4.4 md. 4–6: L = 10 log Ĩ; TVG(r) = a log r + 2 α r; kazanç; eşleme.
+            const double r = 0.5 * g.c * (static_cast<double>(i) + 0.5) * g.t_s;
+            const double L = isci_yog_[i] < 1e-15
+                                 ? -std::numeric_limits<double>::infinity()
+                                 : 10.0 * std::log10(isci_yog_[i]) + a.tvg_a * std::log10(r) +
+                                       2.0 * g.alfa_db_m * r + gk;
+            const double q = std::round((L - kP360Lmin) * 255.0 / (kP360Lmaks - kP360Lmin));
+            doymus = doymus || q > 255.0;
+            data[i] = static_cast<std::uint8_t>(std::clamp(q, 0.0, 255.0));
+        }
+        son.doymus = doymus;
+    }
+
+    void ping1d_hesapla(const ic::DemetGirdisi& g, const Ping1dIsAyari& a, bool havada, SonarIsSonucu& son)
+    {
+        const auto& yog = isci_yog_;
+        auto& tvg = isci_tvg_;
+        auto& yum = isci_yum_;
+        auto& profil = son.profil.data;
+        son.ping1d = {};
+        // Algılama [S] (cihaz algoritması belgelenmemiş; 05 §2.4.6): TVG'li (20 log r + 2αr)
+        // profil 5 kutuluk ortalamayla yumuşatılır (benek); yumuşatılmış ham profilin tepe SNR'si
+        // ≥ 10 dB ise yumuşatılmış TVG'li tepenin −3 dB'sini aşan ilk kutunun merkezi mesafedir.
+        // Basamak biçimli bir dönüşte 5 kutuluk ortalama tam basamak kutusunda yarıyı aşar.
+        tvg.resize(yog.size());
+        for (std::size_t i = 0; i < yog.size(); ++i) {
+            const double r = a.scan_start + (static_cast<double>(i) + 0.5) * a.dr;
+            tvg[i] = yog[i] * r * r * std::pow(10.0, 2.0 * g.alfa_db_m * r / 10.0);
+        }
+        yum.resize(yog.size());
+        double tepe = 0.0, snr_tepe = 0.0;
+        for (std::size_t i = 0; i < yog.size(); ++i) {
+            const std::size_t lo = i >= kP1dYumusatma ? i - kP1dYumusatma : 0u;
+            const std::size_t hi = std::min(yog.size() - 1, i + kP1dYumusatma);
+            double st = 0.0, sy = 0.0;
+            for (std::size_t k = lo; k <= hi; ++k) {
+                st += tvg[k];
+                sy += yog[k];
+            }
+            const double nkat = static_cast<double>(2 * kP1dYumusatma + 1);
+            yum[i] = st / nkat;
+            tepe = std::max(tepe, yum[i]);
+            snr_tepe = std::max(snr_tepe, sy / nkat / kP1dGurultu);
+        }
+        profil.resize(static_cast<std::size_t>(g.n_kutu));
+        for (std::size_t i = 0; i < yog.size(); ++i) {
+            const double L = tvg[i] < 1e-15 ? -std::numeric_limits<double>::infinity()
+                                            : 10.0 * std::log10(tvg[i]);
+            const double q = std::round((L - kP1dLmin) * 255.0 / (kP1dLmaks - kP1dLmin));
+            profil[i] = static_cast<std::uint8_t>(std::clamp(q, 0.0, 255.0));
+        }
+        const double snr_db = snr_tepe > 0.0 ? 10.0 * std::log10(snr_tepe) : -1e9;
+        if (!havada && snr_db >= kP1dSnrAsgariDb && tepe > 0.0) {
+            const double esik = tepe * std::pow(10.0, kP1dEsikDb / 10.0);
+            for (std::size_t i = 0; i < yum.size(); ++i) {
+                if (yum[i] >= esik) {
+                    const double mesafe = a.scan_start + (static_cast<double>(i) + 0.5) * a.dr;
+                    son.ping1d.mesafe = mesafe;
+                    // Yansıma anı t_tx + t_eko/2, t_eko = 2d/c.
+                    son.ping1d.tx_offset_ns = static_cast<std::uint32_t>(ns(mesafe / g.c));
+                    const double g01 = (snr_db - kP1dGuvenAltDb) / (kP1dGuvenUstDb - kP1dGuvenAltDb);
+                    son.ping1d.confidence = static_cast<std::uint8_t>(std::lround(100.0 * std::clamp(g01, 0.0, 1.0)));
+                    break;
+                }
+            }
+        }
+    }
+
+    void calistir(const SonarIsPaketi& pk, SonarIsSonucu& son)
     {
         const auto t0 = std::chrono::steady_clock::now();
         if (yapay_gecikme_us_ > 0) {
-            // Yalnız testler (SonarKumesiAyari::isci_yapay_gecikme_us): işçi yavaş olsa da sonuç değişmez.
             std::this_thread::sleep_for(std::chrono::microseconds(yapay_gecikme_us_));
         }
-        ic::DemetGirdisi g;
-        g.sahne = pk.sahne;
-        g.t_ns = pk.t_tx_ns;
-        g.konum = pk.konum;
-        g.r_nh = pk.r_nh;
-        g.desen = pk.desen;
-        g.isin_sayisi = pk.isin_sayisi;
-        g.ping_no = pk.ping_no;
+        ic::DemetGirdisi g = pk.demet;
         g.isin_akisi = &pk.isin_akisi;
-        g.c = pk.ses_hizi;
-        g.alfa_db_m = pk.alfa_db_m;
-        g.hucre_kenari = pk.hucre_kenari;
-        g.tau0 = 0.0;
-        g.t_s = pk.t_s;
-        g.n_kutu = static_cast<int>(pk.n_samples);
-        g.darbe_s = pk.darbe_s;
-
         if (!pk.havada) {
             isci_demet_.izle(g, isci_ds_);
         } else {
-            isci_ds_.ham.assign(static_cast<std::size_t>(std::max(1, g.n_kutu)), 0.0);
+            isci_ds_.ham.assign(static_cast<std::size_t>(g.n_kutu), 0.0);
             isci_ds_.isin = 0;
             isci_ds_.isabet = 0;
         }
 
-        benek_ve_gurultu_hesapla(pk.benek_akisi, pk.olcum_akisi, pk.ses_hizi, pk.ping_no, isci_ds_.ham,
-                                 pk.gurultu_tabani, pk.yakin_alan_genligi, 0.0, pk.t_s, isci_yog_);
-
-        son.data.assign(pk.n_samples, 0);
-        bool doymus = false;
-        const double gk = kP360Kazanc[std::min<std::size_t>(pk.gain, 2u)];
-        for (std::size_t i = 0; i < isci_yog_.size(); ++i) {
-            // 05 §2.4.4 md. 4–6: L = 10 log Ĩ; TVG(r) = a log r + 2 α r; kazanç; eşleme.
-            const double r = 0.5 * pk.ses_hizi * (static_cast<double>(i) + 0.5) * pk.t_s;
-            const double L = isci_yog_[i] < 1e-15
-                                 ? -std::numeric_limits<double>::infinity()
-                                 : 10.0 * std::log10(isci_yog_[i]) + pk.tvg_a * std::log10(r) +
-                                       2.0 * pk.alfa_db_m * r + gk;
-            const double q = std::round((L - kP360Lmin) * 255.0 / (kP360Lmaks - kP360Lmin));
-            doymus = doymus || q > 255.0;
-            son.data[i] = static_cast<std::uint8_t>(std::clamp(q, 0.0, 255.0));
-        }
-        son.doymus = doymus;
-        if (pk.tani) {
-            son.tani.ham = isci_ds_.ham;
-            son.tani.yogunluk = isci_yog_;
-            son.tani.isin = isci_ds_.isin;
-            son.tani.isabet = isci_ds_.isabet;
+        if (const auto* a = std::get_if<Ping360IsAyari>(&pk.ayar)) {
+            benek_ve_gurultu_hesapla(pk.benek_akisi, pk.olcum_akisi, g.c, g.ping_no, isci_ds_.ham,
+                                     a->gurultu_tabani, a->yakin_alan_genligi, g.tau0, g.t_s, isci_yog_);
+            ping360_hesapla(g, *a, son);
         } else {
-            son.tani.ham.clear();
-            son.tani.yogunluk.clear();
-            son.tani.isin = 0;
-            son.tani.isabet = 0;
+            benek_ve_gurultu_hesapla(pk.benek_akisi, pk.olcum_akisi, g.c, g.ping_no, isci_ds_.ham,
+                                     kP1dGurultu, 0.0, g.tau0, g.t_s, isci_yog_);
+            ping1d_hesapla(g, std::get<Ping1dIsAyari>(pk.ayar), pk.havada, son);
+        }
+        if (pk.tani) {
+            auto& tani = son.profil.tani;
+            tani.ham = isci_ds_.ham;
+            tani.yogunluk = isci_yog_;
+            tani.isin = isci_ds_.isin;
+            tani.isabet = isci_ds_.isabet;
         }
         son.isci_sure_ns = static_cast<std::int64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -377,13 +442,12 @@ private:
                 const std::size_t indis = halka_[oku_yerel & (kSpscKap - 1u)];
                 ++oku_yerel;
                 halka_oku_.store(oku_yerel, std::memory_order_release);
-                Ping360Yuva& y = yuvalar_[indis];
+                SonarIsYuvasi& y = yuvalar_[indis];
                 calistir(y.paket, y.sonuc);
                 y.durum.store(kYuvaTamam, std::memory_order_release);
-                {
-                    std::lock_guard<std::mutex> lk(bitis_m_);
-                }
-                bitis_cv_.notify_one();
+#if defined(__cpp_lib_atomic_wait) && __cpp_lib_atomic_wait >= 201907L
+                y.durum.notify_one();
+#endif
                 continue;
             }
 #if defined(__cpp_lib_atomic_wait) && __cpp_lib_atomic_wait >= 201907L
@@ -397,19 +461,17 @@ private:
 
     std::size_t yuva_sayisi_ = 0;
     int yapay_gecikme_us_ = 0;                 // yalnız testler; işçi başlamadan önce sabitlenir
-    std::array<Ping360Yuva, kAzamiYuva> yuvalar_{};
+    std::array<SonarIsYuvasi, kAzamiYuva> yuvalar_{};
     std::array<std::size_t, kSpscKap> halka_{};
     std::uint64_t halka_yaz_yerel_ = 0;        // yalnız dünya
     std::atomic<std::uint64_t> halka_yaz_{0};  // dünya yazar, işçi okur
     std::atomic<std::uint64_t> halka_oku_{0};  // işçi yazar, dünya okur
     std::atomic<std::uint32_t> uyan_sayac_{0}; // dünya artırır, işçi bekler
     std::atomic<bool> dur_{false};             // dünya kurar (kapanış), işçi okur
-    std::mutex bitis_m_;                       // yalnız işçi bildiriminde ve dünya SIL/bariyer beklemesinde
-    std::condition_variable bitis_cv_;
     // Yalnız işçi iş parçacığına ait çalışma tamponları (kurulumda ayrılır; dünya dokunmaz).
     ic::Demet isci_demet_{};
     ic::DemetSonucu isci_ds_{};
-    std::vector<double> isci_yog_{};
+    std::vector<double> isci_yog_, isci_tvg_, isci_yum_;
     std::thread is_parcacigi_;                 // son üye: yıkıcıda öteki üyelerden önce join olur
 };
 
@@ -418,16 +480,14 @@ private:
 // ================================================================ iç yapı
 struct SonarKumesi::Ic {
     struct Bekleyen {
-        std::int64_t t_hazir = 0;
-        std::optional<SonarOlcumu> kayit;          // Ping1D: dünya iş parçacığında üretilen kayıt
-        OlcumBasligi hdr{};                        // Ping360: t_tx anında kurulan başlık
-        std::size_t isci_yuva = 0;                 // Ping360: işçi yuvası indisi
-        bool kuyruk_dolu_dusuruldu = false;        // Ping360: 4 bekleyen iş sınırı dolu → düşürüldü
+        std::int64_t t_hazir;
+        OlcumBasligi hdr;
+        std::optional<std::size_t> isci_yuva;      // boşsa: iş kuyruğu dolu, ping düşürüldü
     };
     struct SonarDurumu {
         SonarAyari a;
         bool ping1d = false;
-        std::size_t p360_indis = 0;                // etkin Ping360 sırası (0..3)
+        std::size_t isci_ilk_yuva = 0;            // bu sonara ayrılan ilk iş yuvası
         Akis isin_akisi;
         Akis benek_akisi;     // sonar_hucre: sade kademede kutu başına benek (05 §2.4.3)
         Akis olcum_akisi;     // gürültü tabanı ve yakın alan bandı
@@ -466,7 +526,8 @@ struct SonarKumesi::Ic {
         std::int64_t t_bitis = kSonsuz;
         Akis akis;
         Akis gecis;
-        std::vector<std::int64_t> ge_anlar;
+        std::int64_t ge_sonraki_ns = 0;
+        std::uint64_t ge_gecis = 0;
         bool donma_bakildi = false;
         bool donma_var = false;
         SonarOlcumu donma{};
@@ -484,50 +545,47 @@ struct SonarKumesi::Ic {
     bool ilk = true;
     std::uint64_t son_adim = 0;
     std::int64_t t_son = -1;
-    ic::Demet demet;
-    ic::DemetSonucu ds;
-    // Sabit bellek (W4-K27 (5); W4-bagla-sonar sol #5): ping hesabının çalışma tamponları ve kayıt
-    // yük tamponlarının havuzu `kur`da ayrılır.
-    std::vector<double> yog, tvg, yum;
-    std::vector<std::vector<std::uint8_t>> havuz;
+    std::vector<ProfilTamponu> havuz;
     // Son üye: ~Ic() içinde sahne ve öteki üyelerden ÖNCE yıkılır ve işçi iş parçacığını join eder.
-    Ping360Isci isci;
+    SonarIsci isci;
 
-    std::vector<std::uint8_t> tampon_al()
-    {
-        if (!havuz.empty()) {
-            std::vector<std::uint8_t> v = std::move(havuz.back());
-            havuz.pop_back();
-            return v;
-        }
-        ++say.tampon_yetersiz;
-        std::vector<std::uint8_t> v;
-        v.reserve(kTamponBoyu);
-        return v;
-    }
-    // Kaydın yük tamponunu havuza geri koyar (kayıt yüksüz kalır).
+    // Sabit bellekli teslim yolunda kayıttaki yük ve tanı tamponlarını tekrar kullan.
     void tampon_ver(SonarOlcumu& r)
     {
-        std::vector<std::uint8_t>& v = std::holds_alternative<Ping360Olcumu>(r.yuk)
-                                           ? std::get<Ping360Olcumu>(r.yuk).data
-                                           : std::get<Ping1dOlcumu>(r.yuk).profil;
-        if (v.capacity() >= kTamponBoyu && havuz.size() < havuz.capacity()) {
-            v.clear();
-            havuz.push_back(std::move(v));
+        if (havuz.size() == havuz.capacity()) return;
+        auto geri_ver = [&](std::vector<std::uint8_t>& data, ProfilTanisi& tani) {
+            if (data.capacity() < kTamponBoyu ||
+                (ayar.tani && (tani.ham.capacity() < kTamponBoyu || tani.yogunluk.capacity() < kTamponBoyu))) return;
+            data.clear();
+            tani.ham.clear();
+            tani.yogunluk.clear();
+            tani.isin = 0;
+            tani.isabet = 0;
+            havuz.push_back(ProfilTamponu{std::move(data), std::move(tani)});
+        };
+        if (auto* p = std::get_if<Ping1dOlcumu>(&r.yuk)) {
+            geri_ver(p->profil, p->tani);
+        } else {
+            auto& p360 = std::get<Ping360Olcumu>(r.yuk);
+            geri_ver(p360.data, p360.tani);
         }
     }
-    // Ayrılmış yük tamponlu boş kayıt (kurulumda ve arm'da; döngüde değil).
-    static SonarOlcumu bos_kayit(bool ping1d)
+
+    // Arıza zincirinin kopya tamponları kurulumda ve arm'da ayrılır.
+    static SonarOlcumu bos_kayit(bool ping1d, bool tani)
     {
-        SonarOlcumu r;
+        ProfilTamponu tampon;
+        tampon.ayir(tani);
         if (ping1d) {
-            r.yuk = Ping1dOlcumu{};
-            std::get<Ping1dOlcumu>(r.yuk).profil.reserve(kTamponBoyu);
-        } else {
-            r.yuk = Ping360Olcumu{};
-            std::get<Ping360Olcumu>(r.yuk).data.reserve(kTamponBoyu);
+            Ping1dOlcumu p;
+            p.profil = std::move(tampon.data);
+            p.tani = std::move(tampon.tani);
+            return SonarOlcumu{{}, std::move(p)};
         }
-        return r;
+        Ping360Olcumu p;
+        p.data = std::move(tampon.data);
+        p.tani = std::move(tampon.tani);
+        return SonarOlcumu{{}, std::move(p)};
     }
 
     static bool once(const OlcumBasligi& a, const OlcumBasligi& b)
@@ -553,20 +611,6 @@ struct SonarKumesi::Ic {
     bool suda(const ic::DemetGirdisi& g) const
     {
         return g.konum[2] > sahne->su_yuzeyi_z(g.konum[0], g.konum[1], g.t_ns);
-    }
-    // Su içindeyse ışın izler; havadaysa geometrik eko yok (ham enerji 0).
-    bool izle(const ic::DemetGirdisi& g)
-    {
-        if (suda(g)) {
-            demet.izle(g, ds);
-            say.isin += ds.isin;
-            return true;
-        }
-        ds.ham.assign(static_cast<std::size_t>(std::max(1, g.n_kutu)), 0.0);
-        ds.isin = 0;
-        ds.isabet = 0;
-        ++say.havada;
-        return false;
     }
     double frekans_sogurmasi(double f_hz) const
     {
@@ -610,14 +654,6 @@ struct SonarKumesi::Ic {
         return (static_cast<int>(y.baslangic_grad) + p) % 400;
     }
 
-    // ------------------------------------------------------------ alıcı zinciri yardımcıları
-    void benek_ve_gurultu(const SonarDurumu& s, std::uint64_t n, const std::vector<double>& ham,
-                          double gurultu, double yakin, double tau0, double t_s,
-                          std::vector<double>& cikti) const
-    {
-        benek_ve_gurultu_hesapla(s.benek_akisi, s.olcum_akisi, c, n, ham, gurultu, yakin, tau0, t_s, cikti);
-    }
-
     // ------------------------------------------------------------ ping
     void dontur(const fizik::DurumAnlik& d, const SonarDurumu& s, const fizik::Mat3& kafa,
                 ic::DemetGirdisi& g) const
@@ -628,23 +664,66 @@ struct SonarKumesi::Ic {
         g.r_nh = carp(carp(r_nb, r_bs), kafa);
     }
 
-    // Dünya iş parçacığı: HIL 1x'te geç düşürülmüş ama işçide tamamlanmış yuvaları geri kazanır.
-    void gec_yuvalari_topla(std::size_t p360_indis)
+    // Mevcut Ping360 ölçüm sayacının kapsamını koru.
+    void ping360_isci_sure_say(const SonarIsSonucu& son)
     {
-        const std::size_t bas = p360_indis * kSonarBasinaIsSiniri;
+        ++say.isci_ping;
+        say.isci_toplam_ns += son.isci_sure_ns;
+        say.isci_en_uzun_ns = std::max(say.isci_en_uzun_ns, son.isci_sure_ns);
+    }
+
+    // Dünya iş parçacığı: HIL 1x'te geç düşürülmüş ama işçide tamamlanmış yuvaları geri kazanır.
+    void gec_yuvalari_topla(const SonarDurumu& s)
+    {
         for (std::size_t k = 0; k < kSonarBasinaIsSiniri; ++k) {
-            Ping360Yuva& yv = isci.yuva(bas + k);
+            SonarIsYuvasi& yv = isci.yuva(s.isci_ilk_yuva + k);
             if (yv.gec_dusuruldu && yv.durum.load(std::memory_order_acquire) == kYuvaTamam) {
-                ++say.isci_ping;
-                say.isci_toplam_ns += yv.sonuc.isci_sure_ns;
-                say.isci_en_uzun_ns = std::max(say.isci_en_uzun_ns, yv.sonuc.isci_sure_ns);
-                yv.sonuc.data.clear();
-                yv.sonuc.tani.ham.clear();
-                yv.sonuc.tani.yogunluk.clear();
+                if (!s.ping1d) ping360_isci_sure_say(yv.sonuc);
                 yv.gec_dusuruldu = false;
                 yv.durum.store(kYuvaBos, std::memory_order_relaxed);
             }
         }
+    }
+
+    // İki türün de fiziksel bitişi gönderimde bellidir. Eko sonucuna bağlı başlık alanları
+    // teslim sınırında doldurulur.
+    void isi_gonder(SonarDurumu& s, SonarIsPaketi paket, std::int64_t bitis)
+    {
+        const auto t = paket.demet.t_ns;
+        const auto t_hazir = std::max(ust_sinir(bitis, ayar.adim_ns), t + ayar.adim_ns);
+        s.bekleyen = Bekleyen{t_hazir, baslik(s, t, t, bitis), std::nullopt};
+        if (!ayar.isci_bekle) gec_yuvalari_topla(s);
+        for (std::size_t k = 0; k < kSonarBasinaIsSiniri; ++k) {
+            const std::size_t indis = s.isci_ilk_yuva + k;
+            SonarIsYuvasi& yv = isci.yuva(indis);
+            if (yv.durum.load(std::memory_order_relaxed) != kYuvaBos) continue;
+            const bool havada = paket.havada;
+            const auto isin = havada ? 0u : ic::isin_adedi(paket.demet);
+            yv.paket = std::move(paket);
+            if (isci.gonder(indis)) {
+                s.bekleyen->isci_yuva = indis;
+                // Koşu sonunda toplanmamış pingler de gönderim anında sayılır.
+                say.isin += isin;
+                if (havada) ++say.havada;
+                return;
+            }
+            break;
+        }
+        ++say.isci_kuyruk_dolu;
+    }
+
+    ic::DemetGirdisi demet_girdisi(const SonarDurumu& s, const fizik::DurumAnlik& d, const fizik::Mat3& kafa) const
+    {
+        ic::DemetGirdisi g;
+        g.sahne = sahne.get();
+        g.t_ns = d.t_ns;
+        dontur(d, s, kafa, g);
+        g.isin_sayisi = ayar.sade_isin_sayisi;
+        g.ping_no = s.ornek;
+        g.c = c;
+        g.alfa_db_m = s.alfa;
+        g.hucre_kenari = kHucreKenari;
+        return g;
     }
 
     void ping360_at(SonarDurumu& s, const fizik::DurumAnlik& d, std::int64_t t)
@@ -666,147 +745,121 @@ struct SonarKumesi::Ic {
         const double t_s = static_cast<double>(y.sample_period) * 25e-9;
         const std::uint16_t tx_us = ping360_darbe_us(y);
         const std::int64_t sure = olcekle(s, ping360_dinleme(y) + p.islem_suresi_ns + ping360_iletim(s, y));
-        const std::int64_t bitis = t + sure;
-        const std::int64_t t_hazir = std::max(ust_sinir(bitis, ayar.adim_ns), t + ayar.adim_ns);
-        const OlcumBasligi hdr = baslik(s, t, t, bitis);
-
-        gec_yuvalari_topla(s.p360_indis);
-        const std::size_t bas = s.p360_indis * kSonarBasinaIsSiniri;
-        std::size_t secilen = kAzamiYuva;
-        for (std::size_t k = 0; k < kSonarBasinaIsSiniri; ++k) {
-            if (isci.yuva(bas + k).durum.load(std::memory_order_relaxed) == kYuvaBos) {
-                secilen = bas + k;
-                break;
-            }
-        }
-
-        Bekleyen bek;
-        bek.t_hazir = t_hazir;
-        bek.hdr = hdr;
-        if (secilen < kAzamiYuva) {
-            ic::DemetGirdisi g;
-            dontur(d, s, rz(2.0 * kPi * static_cast<double>(s.aci) / 400.0), g);
-            g.t_ns = t;
-            g.desen = ic::Desen::tam_genislikten(kP360Yatay, kP360Dusey);
-            g.isin_sayisi = ayar.sade_isin_sayisi;
-            const bool sudaki = suda(g);
-            Ping360Yuva& yv = isci.yuva(secilen);
-            yv.gec_dusuruldu = false;
-            Ping360IsPaketi& pk = yv.paket;
-            pk.sahne = sahne.get();
-            pk.t_tx_ns = t;
-            pk.konum = g.konum;
-            pk.r_nh = g.r_nh;
-            pk.desen = g.desen;
-            pk.isin_sayisi = g.isin_sayisi;
-            pk.ping_no = s.ornek;
-            pk.isin_akisi = s.isin_akisi;
-            pk.benek_akisi = s.benek_akisi;
-            pk.olcum_akisi = s.olcum_akisi;
-            pk.ses_hizi = c;
-            pk.alfa_db_m = s.alfa;
-            pk.hucre_kenari = kHucreKenari;
-            pk.t_s = t_s;
-            pk.darbe_s = static_cast<double>(tx_us) * 1e-6;
-            pk.angle_grad = static_cast<std::uint16_t>(s.aci);
-            pk.n_samples = y.n_samples;
-            pk.sample_period = y.sample_period;
-            pk.tx_duration_us = tx_us;
-            pk.tx_freq_khz = y.transmit_frequency_khz;
-            pk.gain = y.gain;
-            pk.gurultu_tabani = p.gurultu_tabani;
-            pk.yakin_alan_genligi = p.yakin_alan_genligi;
-            pk.tvg_a = p.tvg_a;
-            pk.tani = ayar.tani;
-            pk.havada = !sudaki;
-            if (isci.gonder(secilen)) {
-                bek.isci_yuva = secilen;
-                bek.kuyruk_dolu_dusuruldu = false;
-                // Işın/havada sayaçları ping anında dünyada sayılır (eski tek iş parçacıklı akışla aynı;
-                // koşu bittiğinde toplanmamış ping de sayılır): sonuç işçi hızından bağımsızdır.
-                if (sudaki) {
-                    say.isin += ic::isin_adedi(g);
-                } else {
-                    ++say.havada;
-                }
-            } else {
-                bek.kuyruk_dolu_dusuruldu = true;
-                ++say.isci_kuyruk_dolu;
-            }
-        } else {
-            bek.kuyruk_dolu_dusuruldu = true;
-            ++say.isci_kuyruk_dolu;
-        }
-        // Sonraki ping zamanlaması işçi süresinden bağımsızdır (05 §4).
-        s.bekleyen = std::move(bek);
+        auto g = demet_girdisi(s, d, rz(2.0 * kPi * static_cast<double>(s.aci) / 400.0));
+        g.desen = ic::Desen::tam_genislikten(kP360Yatay, kP360Dusey);
+        g.t_s = t_s;
+        g.n_kutu = y.n_samples;
+        g.darbe_s = static_cast<double>(tx_us) * 1e-6;
+        const Ping360IsAyari alici{static_cast<std::uint16_t>(s.aci), y.sample_period, tx_us, y.transmit_frequency_khz,
+                                  y.gain, p.gurultu_tabani, p.yakin_alan_genligi, p.tvg_a};
+        isi_gonder(s, SonarIsPaketi{g, s.isin_akisi, s.benek_akisi, s.olcum_akisi, alici, ayar.tani, !suda(g)}, t + sure);
         s.son_sure = sure;
         s.aci = sonraki_aci(s);
         s.t_ideal_sonraki = s.t_ideal + sure + olcekle(s, y.bekleme_ns + motor(s, grad_farki(s.aci_tx, s.aci)));
         s.sonraki_tx = en_yakin_sinir(s.t_ideal_sonraki);
     }
 
+    void ping1d_menzil_guncelle(SonarDurumu& s, const Ping1dIsSonucu& sonuc)
+    {
+        if (!s.p1d.otomatik) return;
+        const auto& p = std::get<Ping1dAyar>(s.a.ayar);
+        const double l = sonuc.mesafe ? p.oto_menzil_carpani * *sonuc.mesafe : 2.0 * s.p1d.scan_length;
+        const double hi = kP1dAzamiMenzil - s.p1d.scan_start;
+        s.p1d.scan_length = std::clamp(l, std::min(kP1dAsgariMenzil, hi), hi);
+    }
+
     void bekleyeni_topla(std::size_t si, std::int64_t t)
     {
         SonarDurumu& s = sonarlar[si];
-        if (!s.bekleyen || s.bekleyen->t_hazir > t) {
-            return;
-        }
-        if (s.ping1d) {
-            SonarOlcumu k = std::move(*s.bekleyen->kayit);
-            s.bekleyen.reset();
-            k.hdr.t_hazir_ns = t;
-            k.hdr.t_teslim_ns = std::max(k.hdr.t_teslim_ns, t);   // W4-K9
-            if (ariza_zinciri(si, k)) {
-                kuyruga(std::move(k));
-            } else {
-                tampon_ver(k);   // teslim edilmeyen kaydın tamponu havuza (W4-K27 (5))
-            }
-            return;
-        }
-        const Bekleyen bek = std::move(*s.bekleyen);
+        if (!s.bekleyen || s.bekleyen->t_hazir > t) return;
+        const Bekleyen bek = *s.bekleyen;
         s.bekleyen.reset();
-        if (bek.kuyruk_dolu_dusuruldu) {
-            return;
-        }
-        Ping360Yuva& yv = isci.yuva(bek.isci_yuva);
+        if (!bek.isci_yuva) return;
+
+        SonarIsYuvasi& yv = isci.yuva(*bek.isci_yuva);
         if (ayar.isci_bekle) {
-            isci.bekle(bek.isci_yuva);
+            if (yv.durum.load(std::memory_order_acquire) != kYuvaTamam) {
+                // Ölçüm: dünya iş parçacığının bariyerde gerçekten beklediği süre (hazır sonuçta saat okunmaz).
+                const auto b0 = std::chrono::steady_clock::now();
+                isci.bekle(*bek.isci_yuva);
+                const auto dt = static_cast<std::int64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - b0).count());
+                ++say.bariyer_bekleme;
+                say.bariyer_bekleme_ns += dt;
+                say.adim_bekleme_ns += dt;
+                say.bariyer_bekleme_en_uzun_ns = std::max(say.bariyer_bekleme_en_uzun_ns, dt);
+            }
         } else if (yv.durum.load(std::memory_order_acquire) != kYuvaTamam) {
-            // HIL 1x: dünya iş parçacığı beklemez; satır düşürülür, yuva işçi bitirince geri kazanılır.
+            // HIL 1x: satır düşer; geciken Ping1D sonucu pencereyi de sonradan değiştirmez.
             yv.gec_dusuruldu = true;
             ++say.sonar_gec;
             return;
         }
+
+        if (s.ping1d) ping1d_menzil_guncelle(s, yv.sonuc.ping1d);
+        else ping360_isci_sure_say(yv.sonuc);
+
+        // Havuz (sonar başına 34 kayıt) kurala uyan çağıranda hiç tükenmez: en çok 16 kayıt kuyrukta,
+        // en çok 16'sı çağıranın elinde. Tükenirse (çağıran `geri_al` çağırmıyor) SIL ve bariyerde
+        // kayıt DÜŞMEZ: tampon ayrılır ve `tampon_yetersiz` sayılır (belirlenimcilik; işçisiz eski
+        // akışla aynı). Yalnız HIL 1x'te dünya iş parçacığı ayırma yapmasın diye kayıt düşürülür.
+        ProfilTamponu tampon;
+        if (!havuz.empty()) {
+            tampon = std::move(havuz.back());
+            havuz.pop_back();
+        } else if (ayar.isci_bekle) {
+            ++say.tampon_yetersiz;
+            tampon.ayir(ayar.tani);
+        } else {
+            ++say.tampon_yetersiz;
+            yv.durum.store(kYuvaBos, std::memory_order_relaxed);
+            return;
+        }
+        std::swap(tampon, yv.sonuc.profil);
+        const SonarIsPaketi& pk = yv.paket;
         SonarOlcumu k;
         k.hdr = bek.hdr;
-        if (yv.sonuc.doymus) {
-            k.hdr.flags = static_cast<std::uint16_t>(k.hdr.flags | sensor::kBayrakDoymus);
-        }
         k.hdr.t_hazir_ns = t;
         k.hdr.t_teslim_ns = std::max(k.hdr.t_teslim_ns, t);   // W4-K9
-        Ping360Olcumu o;
-        o.angle_grad = yv.paket.angle_grad;
-        o.n_samples = yv.paket.n_samples;
-        o.sample_period = yv.paket.sample_period;
-        o.tx_duration_us = yv.paket.tx_duration_us;
-        o.tx_freq_khz = yv.paket.tx_freq_khz;
-        o.gain = yv.paket.gain;
-        o.ses_hizi_mps = static_cast<float>(yv.paket.ses_hizi);
-        o.data = tampon_al();
-        o.data.swap(yv.sonuc.data);
-        if (yv.paket.tani) {
-            o.tani = std::move(yv.sonuc.tani);
+        if (const auto* a = std::get_if<Ping1dIsAyari>(&pk.ayar)) {
+            const auto& sonuc = yv.sonuc.ping1d;
+            Ping1dOlcumu o;
+            o.scan_start = static_cast<float>(a->scan_start);
+            o.scan_length = static_cast<float>(a->scan_length);
+            o.ping_number = k.hdr.seq;
+            o.profil = std::move(tampon.data);
+            o.tani = std::move(tampon.tani);
+            if (sonuc.mesafe) {
+                o.distance = static_cast<float>(*sonuc.mesafe);
+                o.tx_offset_ns = sonuc.tx_offset_ns;
+                o.confidence = sonuc.confidence;
+                k.hdr.t_meas_ns += sonuc.tx_offset_ns;
+            } else {
+                k.hdr.flags = 0;
+            }
+            k.yuk = std::move(o);
+        } else {
+            const auto& p360 = std::get<Ping360IsAyari>(pk.ayar);
+            Ping360Olcumu o;
+            o.angle_grad = p360.angle_grad;
+            o.n_samples = static_cast<std::uint16_t>(pk.demet.n_kutu);
+            o.sample_period = p360.sample_period;
+            o.tx_duration_us = p360.tx_duration_us;
+            o.tx_freq_khz = p360.tx_freq_khz;
+            o.gain = p360.gain;
+            o.ses_hizi_mps = static_cast<float>(pk.demet.c);
+            o.data = std::move(tampon.data);
+            o.tani = std::move(tampon.tani);
+            if (yv.sonuc.doymus) {
+                k.hdr.flags = static_cast<std::uint16_t>(k.hdr.flags | sensor::kBayrakDoymus);
+            }
+            k.yuk = std::move(o);
         }
-        ++say.isci_ping;
-        say.isci_toplam_ns += yv.sonuc.isci_sure_ns;
-        say.isci_en_uzun_ns = std::max(say.isci_en_uzun_ns, yv.sonuc.isci_sure_ns);
-        yv.gec_dusuruldu = false;
         yv.durum.store(kYuvaBos, std::memory_order_relaxed);
-        k.yuk = std::move(o);
         if (ariza_zinciri(si, k)) {
             kuyruga(std::move(k));
         } else {
-            tampon_ver(k);   // teslim edilmeyen kaydın tamponu havuza (W4-K27 (5))
+            tampon_ver(k);
         }
     }
 
@@ -817,117 +870,22 @@ struct SonarKumesi::Ic {
             s.p1d_yeni.reset();
         }
         const auto& p = std::get<Ping1dAyar>(s.a.ayar);
-        const Ping1dYapilandirmasi w = s.p1d;
-        const int nk = p.kutu_sayisi;
-        const double dr = w.scan_length / static_cast<double>(nk);
-        const double tau0 = 2.0 * w.scan_start / c;
-        const double t_s = 2.0 * dr / c;
-        ic::DemetGirdisi g;
-        g.sahne = sahne.get();
-        g.t_ns = t;
-        dontur(d, s, kP1dKafa, g);
+        const auto& w = s.p1d;
+        const double dr = w.scan_length / static_cast<double>(p.kutu_sayisi);
+        auto g = demet_girdisi(s, d, kP1dKafa);
         g.desen = ic::Desen::tam_genislikten(kP1dGenislik, kP1dGenislik);
-        g.isin_sayisi = ayar.sade_isin_sayisi;
-        g.ping_no = s.ornek;
-        g.isin_akisi = &s.isin_akisi;
-        g.c = c;
-        g.alfa_db_m = s.alfa;
-        g.hucre_kenari = kHucreKenari;
-        g.tau0 = tau0;
-        g.t_s = t_s;
-        g.n_kutu = nk;
-        g.darbe_s = t_s;   // darbe ≈ bir kutu [T]
-        const bool sudaki = izle(g);
+        g.tau0 = 2.0 * w.scan_start / c;
+        g.t_s = 2.0 * dr / c;
+        g.n_kutu = p.kutu_sayisi;
+        g.darbe_s = g.t_s;   // darbe ≈ bir kutu [T]
 
-        benek_ve_gurultu(s, s.ornek, ds.ham, kP1dGurultu, 0.0, tau0, t_s, yog);
-        // Algılama [S] (cihaz algoritması belgelenmemiş; 05 §2.4.6): TVG'li (20 log r + 2αr)
-        // profil 5 kutuluk ortalamayla yumuşatılır (benek); yumuşatılmış ham profilin tepe SNR'si
-        // ≥ 10 dB ise yumuşatılmış TVG'li tepenin −3 dB'sini aşan ilk kutunun merkezi mesafedir.
-        // Basamak biçimli bir dönüşte 5 kutuluk ortalama tam basamak kutusunda yarıyı aşar.
-        tvg.resize(yog.size());
-        for (std::size_t i = 0; i < yog.size(); ++i) {
-            const double r = w.scan_start + (static_cast<double>(i) + 0.5) * dr;
-            tvg[i] = yog[i] * r * r * std::pow(10.0, 2.0 * s.alfa * r / 10.0);
-        }
-        yum.resize(yog.size());
-        double tepe = 0.0, snr_tepe = 0.0;
-        for (std::size_t i = 0; i < yog.size(); ++i) {
-            const std::size_t lo = i >= kP1dYumusatma ? i - kP1dYumusatma : 0u;
-            const std::size_t hi = std::min(yog.size() - 1, i + kP1dYumusatma);
-            double st = 0.0, sy = 0.0;
-            for (std::size_t k = lo; k <= hi; ++k) {
-                st += tvg[k];
-                sy += yog[k];
-            }
-            const double nkat = static_cast<double>(2 * kP1dYumusatma + 1);
-            yum[i] = st / nkat;
-            tepe = std::max(tepe, yum[i]);
-            snr_tepe = std::max(snr_tepe, sy / nkat / kP1dGurultu);
-        }
-        Ping1dOlcumu o;
-        o.scan_start = static_cast<float>(w.scan_start);
-        o.scan_length = static_cast<float>(w.scan_length);
-        o.ping_number = static_cast<std::uint32_t>(s.ornek & 0xFFFFFFFFu);
-        o.profil = tampon_al();
-        o.profil.assign(static_cast<std::size_t>(nk), 0);
-        for (std::size_t i = 0; i < yog.size(); ++i) {
-            const double L = tvg[i] < 1e-15 ? -std::numeric_limits<double>::infinity()
-                                            : 10.0 * std::log10(tvg[i]);
-            const double q = std::round((L - kP1dLmin) * 255.0 / (kP1dLmaks - kP1dLmin));
-            o.profil[i] = static_cast<std::uint8_t>(std::clamp(q, 0.0, 255.0));
-        }
-        const double snr_db = snr_tepe > 0.0 ? 10.0 * std::log10(snr_tepe) : -1e9;
-        bool var = false;
-        double mesafe = 0.0;
-        if (sudaki && snr_db >= kP1dSnrAsgariDb && tepe > 0.0) {
-            const double esik = tepe * std::pow(10.0, kP1dEsikDb / 10.0);
-            for (std::size_t i = 0; i < yum.size(); ++i) {
-                if (yum[i] >= esik) {
-                    mesafe = w.scan_start + (static_cast<double>(i) + 0.5) * dr;
-                    var = true;
-                    break;
-                }
-            }
-        }
-        std::int64_t t_meas = t;
-        if (var) {
-            o.distance = static_cast<float>(mesafe);
-            const std::int64_t ofs = ns(mesafe / c);   // yansıma anı t_tx + t_eko/2, t_eko = 2d/c
-            o.tx_offset_ns = static_cast<std::uint32_t>(ofs);
-            t_meas = t + ofs;
-            const double g01 = (snr_db - kP1dGuvenAltDb) / (kP1dGuvenUstDb - kP1dGuvenAltDb);
-            o.confidence = static_cast<std::uint8_t>(std::lround(100.0 * std::clamp(g01, 0.0, 1.0)));
-        }
-        if (ayar.tani) {
-            o.tani.ham = ds.ham;
-            o.tani.yogunluk = yog;
-            o.tani.isin = ds.isin;
-            o.tani.isabet = ds.isabet;
-        }
         const std::int64_t dinleme = ns(2.0 * (w.scan_start + w.scan_length) / c);
         const std::int64_t sure = olcekle(s, dinleme + p.islem_suresi_ns);
-        const std::int64_t bitis = t + sure;
-        SonarOlcumu k;
-        k.hdr = baslik(s, t_meas, t, bitis);
-        if (!var) k.hdr.flags = 0;
-        k.yuk = std::move(o);
-        Bekleyen bek;
-        bek.t_hazir = std::max(ust_sinir(bitis, ayar.adim_ns), t + ayar.adim_ns);
-        bek.kayit = std::move(k);
-        s.bekleyen = std::move(bek);
+        const Ping1dIsAyari alici{w.scan_start, w.scan_length, dr};
+        isi_gonder(s, SonarIsPaketi{g, s.isin_akisi, s.benek_akisi, s.olcum_akisi, alici, ayar.tani, !suda(g)}, t + sure);
         s.son_sure = sure;
         s.t_ideal_sonraki = s.t_ideal + olcekle(s, std::max(p.ping_araligi_ns, dinleme + p.islem_suresi_ns));
         s.sonraki_tx = en_yakin_sinir(s.t_ideal_sonraki);
-        // Otomatik menzil (05 §2.4.6 [T]): pencere son mesafenin `oto_menzil_carpani` katı;
-        // eko yoksa pencere iki katına çıkar.
-        if (s.p1d.otomatik && !s.p1d_yeni) {
-            double l = var ? p.oto_menzil_carpani * mesafe : 2.0 * s.p1d.scan_length;
-            // Kalan menzil (> 0: pencere doğrulanmıştır) asgari uzunluktan kısaysa asgari de
-            // ona iner; her durumda lo ≤ hi (sol #2).
-            const double hi = kP1dAzamiMenzil - s.p1d.scan_start;
-            l = std::clamp(l, std::min(kP1dAsgariMenzil, hi), hi);
-            s.p1d.scan_length = l;
-        }
     }
 
     OlcumBasligi baslik(const SonarDurumu& s, std::int64_t t_meas, std::int64_t t_tx,
@@ -950,18 +908,17 @@ struct SonarKumesi::Ic {
     // ------------------------------------------------------------ arıza zinciri
     bool ge_kotu(ArizaKaydi& f, std::int64_t t)
     {
-        if (f.ge_anlar.empty()) f.ge_anlar.push_back(f.t_b);
-        while (f.ge_anlar.back() <= t) {
-            const std::size_t i = f.ge_anlar.size() - 1;
+        // Arıza tek bir sonara ait. t_temel, donma uygulanmadan önceki t_meas'tir ve
+        // her pingde artar: yansıma bir sonraki gönderimden önce gerçekleşir.
+        while (f.ge_sonraki_ns <= t) {
+            const std::uint64_t i = f.ge_gecis++;
             const double m = static_cast<double>((i % 2 == 0) ? f.t.zaman_deseni.t_iyi_ns
                                                               : f.t.zaman_deseni.t_kotu_ns);
             const double u = duzgun_donusum(f.gecis.sozcukler(i, 0)[0]);
             const double sure = std::ceil(-std::log(u) * m);
-            f.ge_anlar.push_back(f.ge_anlar.back() + std::max<std::int64_t>(1, static_cast<std::int64_t>(sure)));
+            f.ge_sonraki_ns += std::max<std::int64_t>(1, static_cast<std::int64_t>(sure));
         }
-        const auto it = std::upper_bound(f.ge_anlar.begin(), f.ge_anlar.end(), t);
-        const std::size_t i = static_cast<std::size_t>(it - f.ge_anlar.begin()) - 1;
-        return (i % 2) == 1;
+        return (f.ge_gecis % 2) == 0;
     }
 
     bool desen_etkin(ArizaKaydi& f, const SonarOlcumu& r, std::int64_t t_temel)
@@ -1156,7 +1113,7 @@ KurulumSonucu SonarKumesi::kur(const SonarKumesiAyari& ayar, std::shared_ptr<con
             s.hata = on + "saat_kaymasi_ppm geçersiz";
             return s;
         }
-        if (a.inst > 3) {
+        if (a.inst >= kTurBasinaInst) {
             s.hata = on + "inst 0–3 olmalı (A4-K30, A1 §3.4)";
             return s;
         }
@@ -1201,11 +1158,11 @@ KurulumSonucu SonarKumesi::kur(const SonarKumesiAyari& ayar, std::shared_ptr<con
     c.ayar = ayar;
     c.sahne = std::move(sahne);
     c.c = sh.c;
-    std::size_t p360_sayisi = 0;
     for (const SonarAyari& a : ayar.sonarlar) {
         if (!a.etkin) continue;
         Ic::SonarDurumu d;
         d.a = a;
+        d.isci_ilk_yuva = c.sonarlar.size() * kSonarBasinaIsSiniri;
         d.a.montaj.yonelim = ic::normalle(a.montaj.yonelim);
         d.ping1d = a.tur == SensorTuru::ping1d;
         d.kayma = 1.0 + a.saat_kaymasi_ppm * 1e-6;
@@ -1217,11 +1174,6 @@ KurulumSonucu SonarKumesi::kur(const SonarKumesiAyari& ayar, std::shared_ptr<con
             d.p1d = std::get<Ping1dYapilandirmasi>(a.yapilandirma);
             d.alfa = p.sogurma ? *p.sogurma : sogurma_db_m(kP1dFrekans, su.sicaklik_c, su.tuzluluk, 0.0, su.ph);
         } else {
-            if (p360_sayisi >= kAzamiPing360) {
-                s.hata = "arac.sensorler: en çok 4 etkin ping360 desteklenir (A4-K30)";
-                return s;
-            }
-            d.p360_indis = p360_sayisi++;
             const auto& p = std::get<Ping360Ayar>(a.ayar);
             d.p360 = std::get<Ping360Yapilandirmasi>(a.yapilandirma);
             d.aci = d.p360.baslangic_grad;
@@ -1230,7 +1182,7 @@ KurulumSonucu SonarKumesi::kur(const SonarKumesiAyari& ayar, std::shared_ptr<con
                                : sogurma_db_m(1e3 * d.p360.transmit_frequency_khz, su.sicaklik_c, su.tuzluluk,
                                               0.0, su.ph);
         }
-        d.son_cikti = Ic::bos_kayit(d.ping1d);   // arıza zinciri kopyası ayırmasız (W4-K27 (5))
+        d.son_cikti = Ic::bos_kayit(d.ping1d, ayar.tani);   // arıza zinciri kopyası ayırmasız (W4-K27 (5))
         c.sonarlar.push_back(std::move(d));
     }
     // Sabit bellek (W4-K27 (5); W4-bagla-sonar sol #5): kuyruk, yük tamponu havuzu, ping hesabının
@@ -1239,14 +1191,9 @@ KurulumSonucu SonarKumesi::kur(const SonarKumesiAyari& ayar, std::shared_ptr<con
     c.kuyruk.reserve(n_sonar * kKuyrukSiniri);
     c.havuz.reserve(n_sonar * kSonarBasinaTampon);
     for (std::size_t i = 0; i < n_sonar * kSonarBasinaTampon; ++i) {
-        std::vector<std::uint8_t> v;
-        v.reserve(kTamponBoyu);
-        c.havuz.push_back(std::move(v));
+        c.havuz.emplace_back().ayir(ayar.tani);
     }
-    c.yog.reserve(kTamponBoyu);
-    c.tvg.reserve(kTamponBoyu);
-    c.yum.reserve(kTamponBoyu);
-    c.isci.hazirla(p360_sayisi, ayar.isci_yapay_gecikme_us);
+    c.isci.hazirla(n_sonar, ayar.tani, ayar.isci_yapay_gecikme_us);
     for (const Ic::SonarDurumu& d : c.sonarlar) {
         ic::DemetGirdisi g;
         g.isin_sayisi = ayar.sade_isin_sayisi;
@@ -1256,18 +1203,17 @@ KurulumSonucu SonarKumesi::kur(const SonarKumesiAyari& ayar, std::shared_ptr<con
             g.n_kutu = std::get<Ping1dAyar>(d.a.ayar).kutu_sayisi;
             g.t_s = 1e-5;
             g.darbe_s = g.t_s;
-            c.demet.hazirla(g, c.ds);
         } else {
             const Ping360Yapilandirmasi& y = d.p360;
             g.desen = ic::Desen::tam_genislikten(kP360Yatay, kP360Dusey);
             g.n_kutu = y.n_samples;
             g.t_s = static_cast<double>(y.sample_period) * 25e-9;
             g.darbe_s = static_cast<double>(ping360_darbe_us(y)) * 1e-6;
-            c.isci.hazirla_demet(g);
         }
+        c.isci.hazirla_demet(g);
     }
     if (!c.isci.baslat()) {
-        s.hata = "Ping360 işçi iş parçacığı başlatılamadı (sistem kaynağı yetersiz)";
+        s.hata = "Sonar işçi iş parçacığı başlatılamadı (sistem kaynağı yetersiz)";
         return s;
     }
     c.kuruldu = true;
@@ -1287,12 +1233,11 @@ AdimSonucu SonarKumesi::adim(const fizik::DurumAnlik& d, std::uint64_t adim_no)
     c.ilk = false;
     c.son_adim = adim_no;
     c.t_son = d.t_ns;
+    c.say.adim_bekleme_ns = 0;
     const std::int64_t t = d.t_ns;
     for (std::size_t si = 0; si < c.sonarlar.size(); ++si) {
         Ic::SonarDurumu& s = c.sonarlar[si];
-        if (!s.ping1d) {
-            c.gec_yuvalari_topla(s.p360_indis);
-        }
+        if (!c.ayar.isci_bekle) c.gec_yuvalari_topla(s);
         c.bekleyeni_topla(si, t);
         if (s.sonraki_tx < 0) s.sonraki_tx = t;
         if (!s.bekleyen && t >= s.sonraki_tx) {
@@ -1313,9 +1258,12 @@ std::size_t SonarKumesi::bekleyen() const { return ic_->kuyruk.size(); }
 
 bool SonarKumesi::siradaki(std::int64_t t_kadar_ns, SonarOlcumu& cikti)
 {
-    auto& q = ic_->kuyruk;
+    Ic& c = *ic_;
+    auto& q = c.kuyruk;
     if (q.empty() || q.front().hdr.t_teslim_ns > t_kadar_ns) return false;
-    cikti = std::move(q.front());
+    // Sınırsız API, havuz tamponunu alıkoymadan çağırana bağımsız bir kayıt verir.
+    cikti = q.front();
+    c.tampon_ver(q.front());
     q.erase(q.begin());
     return true;
 }
@@ -1479,7 +1427,8 @@ ArmSonucu SonarKumesi::arm(const SensorArizasi& f)
     k.t_bitis = f.sure_ns > 0 ? ust_sinir(k.t_b + f.sure_ns, h) : kSonsuz;
     k.akis = Akis(c.ayar.ana_tohum, "ariza/" + f.kimlik);
     k.gecis = Akis(c.ayar.ana_tohum, "ariza/" + f.kimlik + "/gecis");
-    k.donma = Ic::bos_kayit(c.sonarlar[si].ping1d);   // donma kopyası adımda ayırmasız (W4-K27 (5))
+    k.ge_sonraki_ns = k.t_b;
+    k.donma = Ic::bos_kayit(c.sonarlar[si].ping1d, c.ayar.tani);   // donma kopyası adımda ayırmasız (W4-K27 (5))
     c.arizalar.push_back(std::move(k));
     s.tamam = true;
     s.tutamac = c.arizalar.back().tutamac;

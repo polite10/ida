@@ -88,10 +88,16 @@ set(_ida_sonar_testleri
   isci_gecikme_bagimsiz
   isci_bariyer_hil
   isci_yasam_dongusu
-  isci_ariza_tutarli)
+  isci_ariza_tutarli
+  # W5-sonar-isci-2: Ping1D de ortak işçide
+  isci_p1d_gecikme_bagimsiz
+  isci_p1d_bariyer_hil
+  isci_havuz_siniri
+  isci_p1d_yasam_ariza)
 foreach(_ad IN LISTS _ida_sonar_testleri)
   add_test(NAME sim.sonar.${_ad} COMMAND ida_sonar_test ${_ad})
 endforeach()
 # İşçi testleri iş parçacığı kullanır: asılı kalmaya karşı CTest süre sınırı (testin kendi bekçisi 20–60 sn).
 set_tests_properties(sim.sonar.isci_gecikme_bagimsiz sim.sonar.isci_bariyer_hil sim.sonar.isci_yasam_dongusu
-                     sim.sonar.isci_ariza_tutarli PROPERTIES TIMEOUT 180)
+                     sim.sonar.isci_ariza_tutarli sim.sonar.isci_p1d_gecikme_bagimsiz sim.sonar.isci_p1d_bariyer_hil
+                     sim.sonar.isci_havuz_siniri sim.sonar.isci_p1d_yasam_ariza PROPERTIES TIMEOUT 180)
