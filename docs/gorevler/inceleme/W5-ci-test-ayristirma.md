@@ -2,22 +2,24 @@
 
 Tarih: 2026-12-01. Yazan: `ida-hafif-uygulayici` (Sonnet). Testler iki haftadır durduğu için (K35) bayatlayan beklentiler ayrıştırıldı. Windows CI'da iki işte de aynı 16 test düşüyordu (derleme ve MSVC `/analyze` geçti; ASan hatası yok). Yerelde (macOS, `host-release`, ana dalın bugünkü ucu) aynı 16 test düştü; tam `ctest` bir kez koşuldu (aşağıda).
 
+**İş bölümü (mimar, 2026-12-01 15:20 sonrası):** düşen testler üç agent'a bölündü. Bu belgedeki "Yapılan" sütunu şunu söyler: **bende kalan** gruptaki testlerin düzeltmesi bu daldadır; **başka agent'a bırakılan** (`cekirdek.birim.*`, `butunleme.*`) testlerin düzeltmelerini ilk commit'te (`4ad793b`) yapmıştım ve sonraki geri alma commit'iyle (`16e3f69`) döndürdüm; satırlardaki neden ve önerilen düzeltme o agent'lar için bulgudur (yama referansı: `git show 4ad793b`). Başka agent'ların testlerini bu daldan düzeltmedim.
+
 Sınıflar: (a) bayat beklenti, emniyet dışı: beklenen değer güncel ve belgelenmiş davranışa göre güncellendi; (b) ürün kodu gerilemesi olabilir: test değişmedi; (c) emniyet zinciri: test de kod da değişmedi, yalnız raporlandı.
 
 ## Özet tablo
 
 | Test | Sınıf | Neden (dosya:satır) | Yapılan |
 |---|---|---|---|
-| `cekirdek.birim.param_hiz` | a | `core/test/test_param_hiz.c:402` altın şema özeti. 8c03769 (MANUAL) 10 parametre ekledi (`0x0560–0x0569`, `MAN_*`); şema 209'dan 219 parametreye çıktı | `ALTIN_OZET/METIN/BLOK` = `0xF24875938272D9BB` / 3 436 / 1 776 (önceki `0xB8BE4410EC316B66` / 3 260 / 1 696) |
-| `cekirdek.birim.komut` | a | `core/test/test_komut.c:74` (`desteksiz_bekle(4u)`): MANUAL artık kontrol modülünce işleniyor (`core/src/cerceve/komut.c:169` → `ida_kon_komut`); başlangıç kipinde A4-K49'a göre `BAD_MODE` | beklenen `UNSUPPORTED` → `REJECTED/BAD_MODE`. Eksen saklama/bırakma ile ilgisi yok |
-| `cekirdek.birim.gorev_yurut` | a | 4 doğrulama: `test_gorev_yurut.c:169` (SURFACE hedefi artık `HD_DERINLIK`, 0 m; bitiş derinliği KES_YUZEY_D − min(0,05 m; KES_YUZEY_D/2) = 0,15 m, a06fb0e, `core/TASARIM.md`), `:349` (WAIT_GNSS aynı hedef), `:534` (ölü hesap bekleme aynı hedef), `:43` (SCAN_* artık yürütülüyor, 8c03769; eskiden başlangıçta iptal) | `HD_YUZEY` → `HD_DERINLIK` + `hedef_d == 0`; SURFACE bitişi 0,25 m'de bitmiyor, 0,14 m'de bitiyor; tarama öğesi başlayınca görev RUNNING, öğe 0, arıza eylemi ve iptal mandalı yok |
+| `cekirdek.birim.param_hiz` | a | `core/test/test_param_hiz.c:402` altın şema özeti. 8c03769 (MANUAL) 10 parametre ekledi (`0x0560–0x0569`, `MAN_*`); şema 209'dan 219 parametreye çıktı | önerilen: `ALTIN_OZET/METIN/BLOK` = `0xF24875938272D9BB` / 3 436 / 1 776 (önceki `0xB8BE4410EC316B66` / 3 260 / 1 696). **Başka agent'a bırakıldı, geri alındı** |
+| `cekirdek.birim.komut` | a | `core/test/test_komut.c:74` (`desteksiz_bekle(4u)`): MANUAL artık kontrol modülünce işleniyor (`core/src/cerceve/komut.c:169` → `ida_kon_komut`); başlangıç kipinde A4-K49'a göre `BAD_MODE` | önerilen: beklenen `UNSUPPORTED` → `REJECTED/BAD_MODE`. Eksen saklama/bırakma ile ilgisi yok. **Başka agent'a bırakıldı, geri alındı** |
+| `cekirdek.birim.gorev_yurut` | a | 4 doğrulama: `test_gorev_yurut.c:169` (SURFACE hedefi artık `HD_DERINLIK`, 0 m; bitiş derinliği KES_YUZEY_D − min(0,05 m; KES_YUZEY_D/2) = 0,15 m, a06fb0e, `core/TASARIM.md`), `:349` (WAIT_GNSS aynı hedef), `:534` (ölü hesap bekleme aynı hedef), `:43` (SCAN_* artık yürütülüyor, 8c03769; eskiden başlangıçta iptal) | önerilen: `HD_YUZEY` → `HD_DERINLIK` + `hedef_d == 0`; SURFACE bitişi 0,25 m'de bitmiyor, 0,14 m'de bitiyor; tarama öğesi başlayınca görev RUNNING, öğe 0, arıza eylemi ve iptal mandalı yok. **Başka agent'a bırakıldı, geri alındı** |
 | `firmware.birim.sonar_resim` | a | `firmware/test/test_sonar_resim.c:91, :286`: kart ekranı yeniden yazıldı (f87af87, 1e704ee): merkez (240, 240) (testte 225), kama iki satır arasında açısal ara değerlenir, bu yüzden tek bir `0xFFF9` rengi artık yalnız kamanın kenarında ve yakın yankıda çıkmıyor | uzak yankı (örnek 450), güçlü yankı = palet indisi ≥ 16, merkez y 240; yön ve "VERI YOK temizler" denetimleri aynen; kullanılmayan `renk_say` silindi |
-| `butunleme.senaryo_gecersiz` | a | `tests/butunleme/test_senaryo.cpp:202`: `kosul.buyukluk = gorev_ogesi` artık yürütülebilir (A5 §3.10; W5-sim-gemini madde 7; `sim/sunucu/src/senaryo_plani.cpp:~150`) | "yürütülemez" yerine "senaryo tamam ve yürütülemez değil" |
-| `butunleme.a3_emniyet_yolu` | **c** | aşağıda | **değişmedi** |
-| `butunleme.a3_durdur_dolu_depo` | **c** | aşağıda | **değişmedi** |
-| `butunleme.a3_uctan_uca_web` | a | `tests/butunleme/a3_uctan_uca.mjs:191`: `GET /surum` artık `a3_surumu = 1.1` (A3 1.0.4, W5-K73) | `'1.0'` → `'1.1'` |
-| `butunleme.a2_3b_senaryo` | a | `tests/butunleme/test_a2.cpp:566`: SIL hız alanları artık uygulanıyor (W5-K38, `sim/sunucu/src/senaryo_plani.cpp:~345`); "uygulanmaz" uyarısı yalnız `--sil-hiz` alanları ezince çıkıyor, bayraksız koşuda uyarı yok | bayraksız koşuda uyarı yok (boş) beklenir; `--sil-hiz 40` metni denetimi aynen |
-| `butunleme.senaryo_geri_kurma` | **b (belirsiz)** | aşağıda | **değişmedi; düşmeye devam ediyor** |
+| `butunleme.senaryo_gecersiz` | a | `tests/butunleme/test_senaryo.cpp:202`: `kosul.buyukluk = gorev_ogesi` artık yürütülebilir (A5 §3.10; W5-sim-gemini madde 7; `sim/sunucu/src/senaryo_plani.cpp:~150`) | önerilen: "yürütülemez" yerine "senaryo tamam ve yürütülemez değil". **Başka agent'a bırakıldı, geri alındı** |
+| `butunleme.a3_emniyet_yolu` | **c** | aşağıda | **değişmedi** (başka agent'ın grubu) |
+| `butunleme.a3_durdur_dolu_depo` | **c** | aşağıda | **değişmedi** (başka agent'ın grubu) |
+| `butunleme.a3_uctan_uca_web` | a | `tests/butunleme/a3_uctan_uca.mjs:191`: `GET /surum` artık `a3_surumu = 1.1` (A3 1.0.4, W5-K73) | önerilen: `'1.0'` → `'1.1'`. **Başka agent'a bırakıldı, geri alındı** |
+| `butunleme.a2_3b_senaryo` | a | `tests/butunleme/test_a2.cpp:566`: SIL hız alanları artık uygulanıyor (W5-K38, `sim/sunucu/src/senaryo_plani.cpp:~345`); "uygulanmaz" uyarısı yalnız `--sil-hiz` alanları ezince çıkıyor, bayraksız koşuda uyarı yok | önerilen: bayraksız koşuda uyarı yok (boş) beklenir; `--sil-hiz 40` metni denetimi aynen. **Başka agent'a bırakıldı, geri alındı** |
+| `butunleme.senaryo_geri_kurma` | **b (belirsiz)** | aşağıda | **değişmedi; düşmeye devam ediyor** (başka agent'ın grubu) |
 | `sim.fizik.kurulum_hatalari` | a | `sim/fizik/test/test_dunya.cpp:145`: JONSWAP artık uygulanıyor (`sim/fizik/src/dalga.cpp:244`); `hs`/`tepe_periyodu_ns` verilmeden `A5-K37` ile reddediliyor, eskiden "dilim 1" idi | beklenen ret `A5-K37` |
 | `sim.sunucu.a3_duraklatma_tablo` | a | `sim/sunucu/test/test_a3_alici.cpp:213` (192/216): durum 8 (izleme) artık var; canlı çalıştırma komutları `izleme_etkin` ile reddedilir (A3-K69; bayat revizyondan da önce) | `d == 8` için beklenen `izleme_etkin`; öteki 192 kombinasyon aynen |
 | `sim.a3.merhaba_ve_zorunlu` | a | `sim/a3/test/test_akis.cpp:81`: merhabada `a3_surumu = 1.1` (A3 1.0.4) | `"1.0"` → `"1.1"` |
@@ -25,7 +27,7 @@ Sınıflar: (a) bayat beklenti, emniyet dışı: beklenen değer güncel ve belg
 | `sim.a3.uctan_uca_web` | a | `sim/a3/test/uctan_uca.mjs:59`: `GET /surum` `a3_surumu = 1.1` | `'1.0'` → `'1.1'` |
 | `sim.kayit.bicim` | a | `sim/kayit/test/test_bicim.cpp:129`: şema adı `ida.<yük>.v<kanal_surumu>` (A6 §3), `yuk_kart_durum` artık `.v2`; `:196` dosya sürümü `a6_surumu = 1.1` (A6 1.0.2, A6-K47) | şema adı sonekini `.v<sayı>` kabul eder; `1.0` → `1.1` |
 
-Bütün (a) düzeltmeleri yalnız beklenen değerin ya da ona bağlı ölçüm biçiminin (sonar_resim) güncellenmesidir; test silinmedi, atlanmadı, denetim gevşetilmedi. `param_hiz` altın değerleri bağımsız hesapla bulundu: `.def` dosyaları `param_listesi.inc` sırasıyla ayrıştırıldı, kanonik metin `kimlik\tad\ttip\n` SHA-256'sının ilk 8 baytı küçük uçlu; aynı betik 209 parametreli eski şemada eski altın değerleri (`0xB8BE4410EC316B66`, 3 260, 1 696) birebir veriyor ve yeni değerler `docs/gorevler/inceleme/W5-cekirdek-yuzey-rapor.md` içindeki Sol'un bağımsız hesabıyla (219 / 3 436 / `0xF24875938272D9BB` / 1 776) aynı.
+Bende kalan grubun (a) düzeltmeleri (`sonar_resim`, `kurulum_hatalari`, `a3_duraklatma_tablo`, `merhaba_ve_zorunlu`, `senaryo_uclari`, `sim.a3.uctan_uca_web`, `kayit.bicim`) yalnız beklenen değerin ya da ona bağlı ölçüm biçiminin (sonar_resim) güncellenmesidir; test silinmedi, atlanmadı, denetim gevşetilmedi. `param_hiz` altın değerleri bağımsız hesapla bulundu: `.def` dosyaları `param_listesi.inc` sırasıyla ayrıştırıldı, kanonik metin `kimlik\tad\ttip\n` SHA-256'sının ilk 8 baytı küçük uçlu; aynı betik 209 parametreli eski şemada eski altın değerleri (`0xB8BE4410EC316B66`, 3 260, 1 696) birebir veriyor ve yeni değerler `docs/gorevler/inceleme/W5-cekirdek-yuzey-rapor.md` içindeki Sol'un bağımsız hesabıyla (219 / 3 436 / `0xF24875938272D9BB` / 1 776) aynı.
 
 ## (c) sınıfı: emniyet zinciri testleri (değişmedi)
 
@@ -53,14 +55,15 @@ Düşen: `(b) halka doluyken durdur aynı sınırda (5 s) uygulandı`. Koşul `d
 
 Düşen: `durum_rev yalnız arttı (1)` (`tests/butunleme/test_a3_senaryo.cpp:930`). `z1-hil.toml` SIL süreçte yüklenince yeni dünya kurulamıyor, önceki senaryo geri kuruluyor, 422 `gecersiz_deger` dönüyor ve özet ile durum `yuklendi` eskisi gibi; ama `durum_rev` yükleme öncesine eşit (1). A3-K122'ye göre `senaryo/yukle` `durum_rev`'i artırır ve revizyon dünyalar arasında yalnız artar. Denendi: bekleme koşuluna "`durum_rev` arttı" eklemek 120 s'lik zaman aşımına düşüyor; yani geri kurulan dünya hiçbir zaman daha yüksek bir revizyon yayımlamıyor (zamanlama yarışı değil). Okumaya göre `++durum_rev` yükleme komutunda (`sim/sunucu/src/sunucu.cpp:3375`) yapılıyor ama başarısız yeni dünya + geri kurma yolunda kalıcı değere (`kalici_->durum_rev`, `:5657` ve `:3223`) taşınmıyor olabilir (doğrulanmadı). Reddedilen bir yüklemenin `durum_rev`'i artırması gerekip gerekmediği sözleşmede açık değil; bu yüzden test değiştirilmedi ve kod tek satırlık, açık bir düzeltme değil. Emniyet zincirine dokunmuyor. Karar: sözleşme (A3-K122) ya da kod, mimar.
 
-## Tam `ctest` özeti (yerel, `build/host-release`, ana dalın bugünkü ucu + bu değişiklikler)
+## Tam `ctest` özeti (yerel, `build/host-release`, ana dalın bugünkü ucu `aed3212` + düzeltmeler; macOS, `-j 8 --timeout 120`)
 
-- Toplam test: 855 (CI'da 814; 41 fazla test bugünkü 12 commit'ten geliyor).
-- İlk koşu (düzeltmelerden önce; `-j 8 --timeout 120`): 829 test bitti, 17 düştü: yukarıdaki 16 + `host.cmake_moduller.iki_dizin`. `iki_dizin` yalnız yerel ortamdan: iç içe `cmake` yapılandırmasında `ld: tapi error` (komut satırı araçlarının SDK'sı); CI'da düşmedi, ürünle ilgisi yok, dokunulmadı. #168 `butunleme.duraklat_hil_tel` ve 26 test başlamadan bırakıldı (uzun HIL testleri aynı kaynak kilidini paylaşıyor); düzeltmeleri derlemek için koşu durduruldu.
-- Düzeltmelerden sonra: 16 düşenin 13'ü (sınıf a) geçiyor; 3'ü düşmeye devam ediyor: `butunleme.a3_emniyet_yolu` (c), `butunleme.a3_durdur_dolu_depo` (c), `butunleme.senaryo_geri_kurma` (b, belirsiz).
-- Koşulmayan 27 test (168, 181, 182, 195–198, 206, 224, 242, 292–295, 679, 703, 704, 707, 719, 743, 744, 762, 763, 768, 798, 822): düzeltmelerden sonra ayrı koşuldu; sonucu rapora son satırda işlendi (aşağıda).
-
-Sonuç: koşu sürüyordu, rapor yazılırken tamamlanmamıştı (bekleyen sonuç doğrulanmadı).
+- Toplam: 855 test (CI'da 814; 41 fazla test bugünkü 12 commit'ten geliyor; POSIX'e özgü HIL/pty testleri Windows'ta kayıtlı değil).
+- Birinci koşu (hiçbir düzeltme yokken): 829 test bitti, 17 düştü: CI'daki 16 (`cekirdek.birim.param_hiz`, `cekirdek.birim.komut`, `cekirdek.birim.gorev_yurut`, `firmware.birim.sonar_resim`, `butunleme.senaryo_gecersiz`, `butunleme.a3_emniyet_yolu`, `butunleme.a3_durdur_dolu_depo`, `butunleme.a3_uctan_uca_web`, `butunleme.a2_3b_senaryo`, `butunleme.senaryo_geri_kurma`, `sim.fizik.kurulum_hatalari`, `sim.sunucu.a3_duraklatma_tablo`, `sim.a3.merhaba_ve_zorunlu`, `sim.a3.senaryo_uclari`, `sim.a3.uctan_uca_web`, `sim.kayit.bicim`) + `host.cmake_moduller.iki_dizin`. Yerelde düşen küme CI'dakiyle aynı 16'dır; bugünkü 12 commit yeni bir düşen test eklemedi (bu 829 içinde).
+- `host.cmake_moduller.iki_dizin` yalnız yerel ortamdan: iç içe `cmake` yapılandırmasında `ld: tapi error` (komut satırı araçlarının SDK'sı, `SDKROOT` yok); CI'da düşmedi, ürünle ilgisi yok, dokunulmadı.
+- İkinci koşu (başlamamış 26 test + zaman aşımına uğrayan #168; derlemeyi yenilemek için birinci koşu #168 sürerken durduruldu): 25 geçti, 1 düştü: **`butunleme.duraklat_hil_tel`: 120 s zaman aşımı** (HIL sözde uçbirim testi, `tests/butunleme/CMakeLists.txt` yalnız `NOT WIN32`; yani Windows CI'da yok). Birinci koşuda da 60 s'den fazla sürüyordu; zaman aşımının nedeni araştırılmadı (başka agent'ın grubu: `butunleme.*`; ilgisi MANUAL/duraklatma değişiklikleriyle olabilir, doğrulanmadı).
+- Yerel uçta düşenlerin toplam listesi: CI'daki 16 + `host.cmake_moduller.iki_dizin` (yerel ortam) + `butunleme.duraklat_hil_tel` (zaman aşımı; CI'da kayıtlı değil) = 18. CI'da da düşecek ek test: yok (ikisi de Windows CI'da çalışmıyor).
+- Düzeltmeler uygulanmış hâlde (yalnız geçici olarak; başka agent'ların grubu sonradan geri alındı) 16 düşenin 13'ü geçti: bu daldaki bende kalan 7 test (`sonar_resim`, `kurulum_hatalari`, `a3_duraklatma_tablo`, `merhaba_ve_zorunlu`, `senaryo_uclari`, `sim.a3.uctan_uca_web`, `kayit.bicim`) bu dalda düzeltilmiş ve tek tek geçtiği görülmüştür; başka agent'a bırakılan 6 test (`param_hiz`, `komut`, `gorev_yurut`, `senaryo_gecersiz`, `butunleme.a3_uctan_uca_web`, `a2_3b_senaryo`) için aynı düzeltmeler de geçti ama bu dalda artık yok. Kalan üç (`a3_emniyet_yolu`, `a3_durdur_dolu_depo`, `senaryo_geri_kurma`) hiçbir zaman düzeltilmedi.
+- Bu daldaki son durumun (`16e3f69` sonrası) tam `ctest` koşusu yapılmadı; yalnız bende kalan 7 test tek tek koşuldu.
 
 ## Ek: CPM indirme yeniden denemesi
 
@@ -69,5 +72,6 @@ Sonuç: koşu sürüyordu, rapor yazılırken tamamlanmamıştı (bekleyen sonu�
 ## Doğrulanmayanlar
 
 - Windows CI: bu değişikliklerle koşmadı; MSVC `/analyze` altında yeni test kodu denenmedi.
+- Bu dalın son hâliyle tam `ctest` koşulmadı (yukarıya bak).
 - Kart/firmware derlemesi yapılmadı (yalnız `firmware/test/test_sonar_resim.c` yerel host derlemesinde).
 - (c) sınıfındaki iki testin düzeltmesi, `senaryo_geri_kurma` nedeni ve CI'daki tam test sonucu bekliyor.
