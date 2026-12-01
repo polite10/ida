@@ -325,6 +325,31 @@ Komut yi(ida::a3::AnlikDurum a, const std::string& ad, ida::a3::KomutSinifi sini
     return k;
 }
 
+// ---- Genel halkayı dolduran nötr dolgu (W5-ci-test-butunleme) ----
+//
+// `manual` artık dolgu olamaz: ağ geçidi `manual`'ı tek yuvalı üçlü tampona ezerek alır (853c2e1; A3-K59 Ö-1),
+// genel 256'lık halkaya girmez ve çekirdekte uygulanır (8c03769, e9e1952). Dolgu iki biçimdedir:
+//  * `dolgu_ariza_kaldir`: kosuyor/duraklatildi durumunda etkin olmayan bir `fault_id`'yi kaldırma isteği (A3-K87);
+//    genel halkaya girer, hiçbir sürece dokunmaz ve A1 akışına tek bayt eklemez (dünya `bulunamadi` ile reddeder).
+//    A1 akışı eşitliği sınanan koşularda kullanılır.
+//  * `dolgu_param_get`: yalnız okuyan `param_get` (katalogda `notr`); hazırlıkta da kabul edilir. Köprüye PARAM_GET
+//    çıkar; bu yüzden yalnız A1 akışı karşılaştırılmayan, koşunun başlamadığı ya da durdurulduğu sınamalarda.
+Komut dolgu_ariza_kaldir(const ida::a3::AnlikDurum& a)
+{
+    Komut k;
+    k.komut_no = ++g_komut_no;
+    k.istemci_id = 7;
+    k.tur = KomutTuru::ariza_kaldir;
+    k.beklenen_run_id = a.run_id;
+    k.ariza_id = "E999999";   // etkin değil
+    return k;
+}
+
+Komut dolgu_param_get(const ida::a3::AnlikDurum& a)
+{
+    return yi(a, "param_get", ida::a3::KomutSinifi::notr, "{\"param_id\":65535}");
+}
+
 Komut calistirma(ida::a3::AnlikDurum a, KomutTuru t)
 {
     Komut k;
@@ -425,14 +450,14 @@ int test_a3_emniyet_yolu()
             if (b == kBas) {
                 const ida::a3::AnlikDurum a = al.anlik();
                 if (dolu_kuyruk) {
-                    // Komut kuyruğu doluyken (A3-K59): köprüye dokunmayan 256 komut (karşılığı olmayan
-                    // `manual`), 257.si dolu; kısıtlayan ayrı yuvadan girer.
+                    // Komut kuyruğu doluyken (A3-K59): köprüye dokunmayan 256 komut, 257.si dolu; kısıtlayan ayrı
+                    // yuvadan girer. Dolgu etkin olmayan arızayı kaldırma isteğidir (`manual` artık tek yuvaya
+                    // ezilir, genel halkayı doldurmaz: 853c2e1; dolgu açıklaması için `dolgu_ariza_kaldir`).
                     int kuyrukta = 0;
                     for (int i = 0; i < 256; ++i) {
-                        kuyrukta += al.al(yi(a, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}")).tur ==
-                                            ida::a3::AlimSonucu::Tur::kuyrukta ? 1 : 0;
+                        kuyrukta += al.al(dolgu_ariza_kaldir(a)).tur == ida::a3::AlimSonucu::Tur::kuyrukta ? 1 : 0;
                     }
-                    const auto d = al.al(yi(a, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}"));
+                    const auto d = al.al(dolgu_ariza_kaldir(a));
                     dogrula_a3(kuyrukta == 256 && d.tur == ida::a3::AlimSonucu::Tur::dolu, "genel kuyruk 256'da doldu");
                 }
                 Komut k = emniyet(a, ida::a3::EmniyetGirdisi::acil_durdurma, -1, ida::a3::GirdiDurumu::basili, true);
@@ -1012,10 +1037,13 @@ int test_a3_kapanis_sel()
 //     iç geçişi onu bayatlatamaz, çalıştırma `durduruldu` biter.
 int test_a3_durdur_dolu_depo()
 {
-    auto manual = [](ida::a3::KomutAlicisi& al, const ida::a3::AnlikDurum& d, int n) {
+    // Genel halkayı dolduran nötr dolgu (`manual` artık ezildiği için dolgu olamaz: 853c2e1; bkz. `dolgu_ariza_kaldir`).
+    // Hazırlıkta arıza isteği kabul edilmez (A3-K82), bu yüzden (a)'da yalnız okuyan `param_get` (koşu zaten
+    // başlamıyor); koşarken (b)'de A1 akışına dokunmayan `ariza_kaldir`.
+    auto dolgu = [](ida::a3::KomutAlicisi& al, const ida::a3::AnlikDurum& d, int n, bool hazirlik) {
         int kuyrukta = 0;
         for (int i = 0; i < n; ++i) {
-            kuyrukta += al.al(yi(d, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}")).tur ==
+            kuyrukta += al.al(hazirlik ? dolgu_param_get(d) : dolgu_ariza_kaldir(d)).tur ==
                                 ida::a3::AlimSonucu::Tur::kuyrukta
                             ? 1
                             : 0;
@@ -1032,7 +1060,7 @@ int test_a3_durdur_dolu_depo()
                 return;
             }
             if (dolum < 2) {
-                kuyrukta += manual(al, d, 256);   // her yoklamada halka dünyaya (depoya) aktarılır
+                kuyrukta += dolgu(al, d, 256, true);   // her yoklamada halka dünyaya (depoya) aktarılır
                 ++dolum;
                 return;
             }
@@ -1055,11 +1083,8 @@ int test_a3_durdur_dolu_depo()
         const Kosu k = kos(z1_yerlesik(8.0), true, nullptr, [&](std::uint64_t b, ida::a3::KomutAlicisi& al) {
             const ida::a3::AnlikDurum d = al.anlik();
             if (b == 4000 && no == 0u && d.durum == ida::a3::CalistirmaDurumu::kosuyor) {
-                (void)manual(al, d, 256);
-                dolu = al.al(yi(d, "manual", ida::a3::KomutSinifi::notr, "{\"axes\":[0,0,0,0,0,0]}")).tur ==
-                               ida::a3::AlimSonucu::Tur::dolu
-                           ? 1
-                           : 0;
+                (void)dolgu(al, d, 256, false);
+                dolu = al.al(dolgu_ariza_kaldir(d)).tur == ida::a3::AlimSonucu::Tur::dolu ? 1 : 0;
                 const Komut kd = calistirma(d, KomutTuru::calistirma_durdur);
                 no = kd.komut_no;
                 (void)al.al(kd);
