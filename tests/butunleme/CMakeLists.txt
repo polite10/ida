@@ -139,6 +139,10 @@ if(NOT WIN32)
   add_test(NAME butunleme.a3_hazirlik_son_durdur COMMAND ida_butunleme_test a3_hazirlik_son_durdur)
   set_tests_properties(butunleme.a3_hazirlik_son_durdur PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 endif()
+# EMNİYET (K21; Sol akşam-1201 #1): HTTP kapasitesi kayıt indirme istekleriyle doluyken acil durdurma isteği kabul
+# edilir ve kabul edildiği sınırda uygulanır; başlamış indirmeler kesilmez.
+add_test(NAME butunleme.a3_kayit_dolu_acil COMMAND ida_butunleme_test a3_kayit_dolu_acil)
+set_tests_properties(butunleme.a3_kayit_dolu_acil PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
 # W4-duraklat (docs/gorevler/W4-duraklat.md kabul 2–5; sim/sunucu/BENIOKU.md "Duraklatma").
 foreach(_ad duraklat_sil_esitlik duraklat_senaryo_operator duraklat_ayni_tur_cikis duraklat_bas_birak duraklat_ayirma
            duraklat_taban_ozet)

@@ -102,6 +102,7 @@ struct Baglanti {
         bool kisitlayan = false;  // biçimden kısıtlayan emniyet isteği
         bool dogrulandi = false;  // geçerli Bearer
         bool hatali = false;      // çerçeveleme hatası: 400 + kapanış
+        bool dolu = false;        // `hatali` ile birlikte: genel kapasite dolu, 503 `mesgul` + kapanış
         std::string hata;
         bool islendi = false;  // sırası gelmeden işlendi; yanıtı `cikis`te
         std::string cikis;
@@ -116,6 +117,11 @@ struct Baglanti {
     bool eksik_islendi = false;
     bool okuma_firsati = false;  // kabulden sonra soketten en az bir kez veri okundu (W4-K23 2')
     bool hic_dogrulandi = false;  // geçerli Bearer taşıyan bir istek başlığı çerçevelendi (W4-K23 3'')
+    // EMNİYET (K21; Sol akşam-1201 #1): bu bağlantıda emniyet ucu (`gevsetme_ucu`) dışında bir istek
+    // çerçevelendi; korunan (tahliye edilemeyen) duruma geçerse genel kapasiteden sayılır.
+    bool genel = false;
+    // Kayıt işçisi isteği ya da akışlı kayıt indirmesi sürüyor (ayrı eşzamanlılık sınırı).
+    bool kayit_isi = false;
     // İşleme bağlamı (istek_isle ve işleyiciler)
     http::Istek istek;
     std::string govde;
@@ -802,6 +808,64 @@ struct Cekirdek::Ic {
         return x.hic_dogrulandi && (x.bekleyen_cikis() > 0 || x.asenkron_bekliyor || x.kayit_indirme != nullptr);
     }
 
+    // EMNİYET (K21; Sol akşam-1201 #1): kısıtlayan emniyet isteklerine ayrılan kabul kapasitesi.
+    // `azami_http` yuvanın `ayrilan_emniyet()` kadarı, emniyet ucu dışındaki isteklerin KORUNAN
+    // (tahliye edilemeyen) bağlantılarınca hiçbir zaman tutulamaz: böyle bir isteğin başlığı
+    // çerçevelendiğinde genel kapasite (`azami_http - ayrilan_emniyet()`) doluysa istek gövdesi
+    // okunmadan 503 `mesgul` ile yanıtlanır ve bağlantı kapanır (`genel_kapasite_reddi`). Böylece
+    // sınır doluyken yeni bağlantının kabulünde her zaman ya boş yuva, ya tahliye edilebilir bağlantı,
+    // ya da yalnız emniyet uçlarına istek yapmış (süresi istek zaman aşımlarıyla sınırlı) bağlantı
+    // vardır; uzun işlemler (kayıt indirme, işçide bekleyen istek) sınırı tek başlarına dolduramaz.
+    // Kimlik doğrulama (erişim jetonu, Host/Origin) emniyet isteklerinde olağan yoldan aynen uygulanır;
+    // ayrılan kapasite hiçbir denetimi atlamaz. Sayılar mimari seçimidir (ölçüm değil): 64 yuvada 8.
+    // `azami_http < 8` (yalnız sınamalar) için ayırma yoktur.
+    std::size_t ayrilan_emniyet() const { return std::min<std::size_t>(ayar.azami_http / 8u, 8u); }
+
+    // Kayıt işçisi istekleri (liste, üst veri, dosya, silme) ve akışlı indirmeler için ayrı ve daha
+    // düşük eşzamanlılık sınırı: fazlası 503 `mesgul` alır (bağlantısı boşta kalır, tahliye edilebilir).
+    // İndirmeler korunmayı sürdürür (W5 Neon-3 Ö-9) ama sayıları sınırlıdır. 4: tarayıcının bir kökene
+    // açtığı eşzamanlı HTTP/1.1 bağlantı sayısının (genel bilgi: 6; burada ölçülmedi) altında.
+    std::size_t kayit_isi_siniri() const
+    {
+        if (ayar.azami_http == 0) {
+            return 4;
+        }
+        return std::clamp<std::size_t>(ayar.azami_http / 4u, 1u, 4u);
+    }
+
+    bool kayit_isi_yeri_var() const
+    {
+        std::size_t n = 0;
+        for (const auto& [id, bp] : bag) {
+            (void)id;
+            if (!bp->ws && !bp->kapanacak && bp->kayit_isi) {
+                ++n;
+            }
+        }
+        return n < kayit_isi_siniri();
+    }
+
+    // Emniyet ucu dışındaki bir istek için genel kapasitede yer var mı (bağlantı zaten yer tutuyorsa var).
+    bool genel_yer_var(const Baglanti& b) const
+    {
+        const std::size_t ayrilan = ayrilan_emniyet();
+        if (ayar.azami_http == 0 || ayrilan == 0) {
+            return true;
+        }
+        if (b.genel && dogrulanmis_suren(b)) {
+            return true;
+        }
+        std::size_t n = 0;
+        for (const auto& [id, bp] : bag) {
+            (void)id;
+            const Baglanti& x = *bp;
+            if (!x.ws && &x != &b && x.genel && dogrulanmis_suren(x)) {
+                ++n;
+            }
+        }
+        return n < ayar.azami_http - ayrilan;
+    }
+
     // EMNİYET (W4-K23 2', 2''): yer açmak için kapatılabilecek bağlantı. Kimliği doğrulanmış ve
     // isteği süren bağlantı (yanıtı yazılmayı bekleyen dahil) kapatılmaz. Öteki bağlantı ancak
     // kabulden sonra soketten en az bir kez veri okunduysa ya da başlık süresi (2 s) kadar
@@ -967,6 +1031,25 @@ struct Cekirdek::Ic {
         b.girdi.clear();
     }
 
+    // Genel kapasite doluyken emniyet ucu dışındaki istek: 503 `mesgul` + kapanış. İstek kimliği
+    // doğrulanmış sayılmaz (bağlantı korunan duruma geçmez; yer gerekirse tahliye edilebilir).
+    void genel_kapasite_reddi(Baglanti& b)
+    {
+        ++say.genel_kapasite_reddi;
+        b.cer_dogrulandi = false;
+        b.cer_istek = http::Istek{};
+        Baglanti::Bekleyen e;
+        e.hatali = true;
+        e.dolu = true;
+        e.hata = "bağlantı kapasitesi dolu (emniyet isteklerine ayrılan pay dışında yer yok)";
+        b.sira.push_back(std::move(e));
+        b.cerceve_durdu = true;
+        b.okuma_kapali = true;
+        b.istek_var = false;
+        b.asama = Asama::baslik;
+        b.girdi.clear();
+    }
+
     // `tek`: bir istek sıraya girince durur ve true döndürür.
     bool cercevele(Baglanti& b, Zaman simdi, bool tek = false)
     {
@@ -998,6 +1081,16 @@ struct Cekirdek::Ic {
                 b.girdi.erase(0, blok);
                 b.cer_istek = std::move(r);
                 b.cer_dogrulandi = jeton_dogru(b.cer_istek);
+                // EMNİYET (K21; Sol akşam-1201 #1): emniyet ucu dışındaki istek, bağlantısını korunan
+                // duruma geçirebilecekse (kimliği doğrulanmış) genel kapasiteye tabidir; doluysa gövdesi
+                // okunmadan 503. Emniyet uçlarına giden istekler bu kapıdan geçmez (ayrılan kapasite).
+                if (!gevsetme_ucu(b.cer_istek.yol)) {
+                    if ((b.cer_dogrulandi || b.hic_dogrulandi) && !genel_yer_var(b)) {
+                        genel_kapasite_reddi(b);
+                        return true;
+                    }
+                    b.genel = true;
+                }
                 b.hic_dogrulandi = b.hic_dogrulandi || b.cer_dogrulandi;
                 http::GovdeBilgisi g;
                 if (!http::govde_bilgisi(b.cer_istek, g, neden)) {
@@ -1132,7 +1225,7 @@ struct Cekirdek::Ic {
             b.govde_asildi = false;
             b.govde_bildirilen_uzunluk = std::numeric_limits<std::uint64_t>::max();
             b.govde_okunan_uzunluk = 0;
-            Yanit y = ret("gecersiz_istek", e.hata);
+            Yanit y = ret(e.dolu ? "mesgul" : "gecersiz_istek", e.hata);
             y.kapat = true;
             yaz(b, y);
             return;
@@ -1770,10 +1863,12 @@ struct Cekirdek::Ic {
         is.kayit_islemi = islem;
         is.bag_id = b.id;
         is.ad = ad;
-        if (!isci_acik || !isci_gonder(std::move(is))) {
-            yaz(b, ret("mesgul", "kayıt iş kuyruğu dolu"));
+        // EMNİYET (K21; Sol akşam-1201 #1): kayıt işleri ayrı ve daha düşük eşzamanlılık sınırına tabidir.
+        if (!isci_acik || !kayit_isi_yeri_var() || !isci_gonder(std::move(is))) {
+            yaz(b, ret("mesgul", "kayıt iş kuyruğu ya da eşzamanlı kayıt işi sınırı dolu"));
             return;
         }
+        b.kayit_isi = true;
         b.asenkron_bekliyor = true;
         b.asenkron_kapat = kapatma_istenir(b.istek);
     }
@@ -1817,12 +1912,13 @@ struct Cekirdek::Ic {
         yk.zaman = simdi;
         yk.isleniyor = true;
         yk.komut_no = no;
-        if (!isci_acik || !isci_gonder(std::move(is))) {
-            return ret("mesgul", "kayıt iş kuyruğu dolu", {}, no);
+        if (!isci_acik || !kayit_isi_yeri_var() || !isci_gonder(std::move(is))) {
+            return ret("mesgul", "kayıt iş kuyruğu ya da eşzamanlı kayıt işi sınırı dolu", {}, no);
         }
         yinelemeler.emplace(std::make_pair(istemci, kimlik), std::move(yk));
         komut_kaydet(no, istemci, KomutDurum::kuyrukta);
         asenkron_komut_beklet(b, no);
+        b.kayit_isi = true;
         return std::nullopt;
     }
 
@@ -4355,6 +4451,7 @@ struct Cekirdek::Ic {
     void asenkron_bitir(Baglanti& b, Zaman simdi)
     {
         b.asenkron_bekliyor = false;
+        b.kayit_isi = false;
         b.son_etkinlik = simdi;
         const bool kapat = b.asenkron_kapat;
         b.asenkron_kapat = false;

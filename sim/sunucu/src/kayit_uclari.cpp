@@ -335,44 +335,69 @@ std::int64_t kayit_sonu(const kayit::DosyaOzeti& o)
 
 KayitUclari::KayitUclari(std::filesystem::path dizin) : dizin_(std::move(dizin)) {}
 
-KayitUclari::EtkinKayit::EtkinKayit(KayitUclari& hizmet, std::string_view run_id) : hizmet_(hizmet)
+KayitUclari::EtkinKayit::EtkinKayit(KayitUclari& hizmet, std::string_view run_id)
+    : hizmet_(hizmet), run_id_(run_id), alindi_(hizmet.sahiplik_al(Sahip::etkin, run_id))
 {
-    hizmet_.etkin_kayit(run_id);
 }
 
 KayitUclari::EtkinKayit::~EtkinKayit()
 {
-    hizmet_.etkin_kayit({});
-}
-
-void KayitUclari::etkin_kayit(std::string_view run_id)
-{
-    std::unique_lock kilit(etkin_m_);
-    if (!run_id.empty()) {
-        // Aynı kimliği silen bir istek sürüyorsa bitmesi beklenir; yoksa silme, hemen açılacak yeni dosyayı da
-        // götürebilirdi. Kimlik koşu başına rastgele üretildiğinden bu bekleme pratikte hiç oluşmaz.
-        silme_bitti_.wait(kilit, [&] {
-            return std::none_of(siliniyor_.begin(), siliniyor_.end(),
-                                [&](const std::string& s) { return std::string_view(s) == run_id; });
-        });
+    if (alindi_) {
+        hizmet_.sahiplik_birak(Sahip::etkin, run_id_);
     }
-    etkin_run_id_ = run_id;
 }
 
-KayitUclari::IzlenenKayit::IzlenenKayit(KayitUclari& hizmet, std::string_view run_id) : hizmet_(hizmet)
+KayitUclari::IzlenenKayit::IzlenenKayit(KayitUclari& hizmet, std::string_view run_id)
+    : hizmet_(hizmet), run_id_(run_id), alindi_(hizmet.sahiplik_al(Sahip::izlenen, run_id))
 {
-    hizmet_.izlenen_kayit(run_id);
 }
 
 KayitUclari::IzlenenKayit::~IzlenenKayit()
 {
-    hizmet_.izlenen_kayit({});
+    if (alindi_) {
+        hizmet_.sahiplik_birak(Sahip::izlenen, run_id_);
+    }
 }
 
-void KayitUclari::izlenen_kayit(std::string_view run_id)
+// Sol akşam-1201 #7: tek sahiplik kararı, silmeyle aynı kilit altında ve BEKLEMEDEN. Kimliğin silinmesi sürüyorsa
+// sahiplik verilmez: etkin kayıt açılışı (dünya iş parçacığı) silmenin disk G/Ç'sini beklemez, izleme de silinmekte
+// olan dosyayı açmaz. Kimlik koşu başına rastgele üretildiğinden etkin kayıtta çakışma pratikte oluşmaz; oluşursa
+// kayıt açılışı hata verir (çalıştırma başlamaz), sessizce beklenmez.
+bool KayitUclari::sahiplik_al(Sahip sahip, std::string_view run_id)
 {
     const std::lock_guard kilit(etkin_m_);
-    izlenen_run_id_ = run_id;
+    if (std::any_of(siliniyor_.begin(), siliniyor_.end(),
+                    [&](const std::string& s) { return std::string_view(s) == run_id; })) {
+        return false;
+    }
+    (sahip == Sahip::etkin ? etkin_run_id_ : izlenen_run_id_) = run_id;
+    return true;
+}
+
+// Yalnız kendi aldığı kimliği bırakır: daha yeni bir sahiplik (ör. ardışık izleme) eski korumanın yıkılmasıyla
+// silinmez.
+void KayitUclari::sahiplik_birak(Sahip sahip, std::string_view run_id) noexcept
+{
+    try {
+        const std::lock_guard kilit(etkin_m_);
+        std::string& hedef = sahip == Sahip::etkin ? etkin_run_id_ : izlenen_run_id_;
+        if (hedef == run_id) {
+            hedef.clear();
+        }
+    } catch (...) {   // std::mutex::lock yalnız sistem hatasında atar; yıkıcıdan dışarı çıkmaz
+    }
+}
+
+void KayitUclari::silme_isaretini_kaldir(std::string_view run_id) noexcept
+{
+    try {
+        const std::lock_guard kilit(etkin_m_);
+        const auto it = std::find(siliniyor_.begin(), siliniyor_.end(), run_id);
+        if (it != siliniyor_.end()) {
+            siliniyor_.erase(it);
+        }
+    } catch (...) {
+    }
 }
 
 std::unique_ptr<kayit::Okuyucu> KayitUclari::izle(std::string_view run_id, KayitYaniti& hata) const
@@ -482,20 +507,20 @@ KayitYaniti KayitUclari::isle(a3::KayitIslemi islem, std::string_view run_id)
                 // dosya silinmeyi bekleyen duruma geçer. İzleme bitince silinebilir.
                 return ret("gecersiz_durum", "izlenen kaydın dosyası silinemez; önce izlemeyi bitirin");
             }
+            if (std::find(siliniyor_.begin(), siliniyor_.end(), run_id) != siliniyor_.end()) {
+                return ret("gecersiz_durum", "kaydın silinmesi sürüyor");
+            }
             siliniyor_.emplace_back(run_id);
         }
         // Dosya sistemi işlemi kilit dışında: dünya iş parçacığı kayıt açarken/kapatırken bu disk G/Ç'sini
-        // beklemez (Neon-3 Ö-6). `siliniyor_` işareti, aynı kimlikle yeni açılacak kaydın silinmesini önler.
-        KayitYaniti y = Dosya::sil(dizin_, dosya_adi(run_id));
-        {
-            const std::lock_guard kilit(etkin_m_);
-            const auto it = std::find(siliniyor_.begin(), siliniyor_.end(), run_id);
-            if (it != siliniyor_.end()) {
-                siliniyor_.erase(it);
-            }
-        }
-        silme_bitti_.notify_all();
-        return y;
+        // beklemez (Neon-3 Ö-6). `siliniyor_` işareti sürerken aynı kimlik için etkin kayıt ve izleme sahipliği
+        // verilmez (`sahiplik_al`). İşaret her çıkışta (hata ve istisna dahil) kaldırılır (Sol akşam-1201 #7).
+        struct IsaretBirak {
+            KayitUclari& hizmet;
+            std::string_view run_id;
+            ~IsaretBirak() { hizmet.silme_isaretini_kaldir(run_id); }
+        } birak{*this, run_id};
+        return Dosya::sil(dizin_, dosya_adi(run_id));
     }
 
     KayitYaniti hata;

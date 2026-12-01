@@ -30,6 +30,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -1342,6 +1344,154 @@ int test_a3_sinyal()
     return 0;
 }
 
+// ---- EMNİYET (K21; Sol akşam-1201 #1): HTTP kapasitesi kayıt istekleriyle doluyken acil durdurma ----
+//
+// Beklenen davranış (A3 §3.9 emniyet uçları; A3-K59: kısıtlayan istek reddedilmez ve alıcıya ulaşır; W4-K23:
+// kısıtlayan istek hiçbir koşulda atlanmaz): A3 sunucusunun HTTP bağlantı sınırı (64) kadar bağlantı, kimliği
+// doğrulanmış kayıt indirme isteği (`GET /kayitlar/{run_id}/dosya`) yapıp yanıtı OKUMAZKEN yeni bir bağlantıdan
+// gelen `acil_durdurma: basili` isteği 202 `kuyrukta` alır ve yüksüz durumdaki gibi kabul edildiği sınırda uygulanır
+// (`a3_kisitlayan_ardisik` yüksüz durumda aynı sınırı doğrular). Kayıt isteklerinin her biri yanıt alır (indirme ya
+// da 503 `mesgul`); başlamış indirme kesilmez (tam boyda iner; W5 Neon-3 Ö-9 geri gelmez).
+
+struct HamYanit {
+    int durum = 0;
+    std::size_t bildirilen = 0;   // Content-Length
+    std::size_t govde = 0;        // okunan gövde baytı
+    bool bozuk = false;           // gövde beklenen örüntüyle uyuşmuyor
+};
+
+HamYanit ham_yanit_oku(ida::kopru::Tasima& t, int bekle_ms, std::uint8_t beklenen)
+{
+    HamYanit y;
+    std::vector<std::uint8_t> b(std::size_t{1} << 18u);
+    std::string bas;
+    bool baslik = false;
+    const auto son = std::chrono::steady_clock::now() + std::chrono::milliseconds(bekle_ms);
+    while (std::chrono::steady_clock::now() < son) {
+        std::size_t n = 0;
+        const ida::kopru::OkumaSonucu r = t.oku(b.data(), b.size(), 20'000, n);
+        if (r == ida::kopru::OkumaSonucu::tamam && n > 0) {
+            if (!baslik) {
+                bas.append(reinterpret_cast<const char*>(b.data()), n);
+                const std::size_t e = bas.find("\r\n\r\n");
+                if (e != std::string::npos) {
+                    baslik = true;
+                    y.durum = bas.size() >= 12u ? std::atoi(bas.c_str() + 9) : 0;
+                    const std::size_t c = bas.find("Content-Length: ");
+                    if (c != std::string::npos && c < e) {
+                        y.bildirilen = static_cast<std::size_t>(std::strtoull(bas.c_str() + c + 16, nullptr, 10));
+                    }
+                    // Başlıkla aynı okumalarda gelen gövde baytları `bas`ın sonundadır.
+                    for (std::size_t i = e + 4u; i < bas.size(); ++i) {
+                        y.bozuk = y.bozuk || (y.durum == 200 && static_cast<std::uint8_t>(bas[i]) != beklenen);
+                    }
+                    y.govde = bas.size() - (e + 4u);
+                }
+            } else {
+                for (std::size_t i = 0; i < n; ++i) {
+                    y.bozuk = y.bozuk || (y.durum == 200 && b[i] != beklenen);
+                }
+                y.govde += n;
+            }
+        }
+        if (baslik && y.govde >= y.bildirilen) {
+            break;
+        }
+        if (r == ida::kopru::OkumaSonucu::kapandi) {
+            break;
+        }
+    }
+    return y;
+}
+
+int test_a3_kayit_dolu_acil()
+{
+    namespace fs = std::filesystem;
+    constexpr std::size_t kBaglanti = 64;                        // A3 HTTP bağlantı sınırı (SunucuAyari::azami_http)
+    constexpr std::size_t kDosyaBayt = std::size_t{24} << 20u;   // çekirdek tamponlarından büyük: okunmayan indirme bitmez
+    constexpr std::uint8_t kBayt = 0xA5;
+    const std::string kimlik = "20260101-000000-abcdef";         // A3 run_id biçimi; indirme ucu içeriği doğrulamaz
+    const fs::path dizin = fs::temp_directory_path() /
+                           ("ida-a3-kayit-dolu-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(dizin, ec);
+    {
+        std::ofstream f(dizin / (kimlik + ".mcap"), std::ios::binary);
+        const std::vector<char> blok(std::size_t{1} << 20u, static_cast<char>(kBayt));
+        for (std::size_t i = 0; i < kDosyaBayt / blok.size(); ++i) {
+            f.write(blok.data(), static_cast<std::streamsize>(blok.size()));
+        }
+    }
+    ida::sunucu::Ayar a = z1_dosya();
+    a.kayit_acik = true;
+    a.kayit_dizini = dizin.string();
+    A3Uc uc;
+    a.a3_hazir = [&uc](std::uint16_t p, const std::string& j) {
+        uc.port = p;
+        uc.jeton = j;
+    };
+    constexpr std::uint64_t kB = 400;
+    bool verildi = false, kayit = false;
+    std::size_t baglanan = 0;
+    ida::test::a3::HttpSonuc acil;
+    std::vector<HamYanit> yanitlar;
+    const Kosu k = kos(a, true, nullptr, [&](std::uint64_t b, ida::a3::KomutAlicisi& al) {
+        if (!kayit) {
+            kayit = uc.kaydol();
+        }
+        const ida::a3::AnlikDurum d = al.anlik();
+        if (b != kB || d.durum != ida::a3::CalistirmaDurumu::kosuyor || verildi || !kayit) {
+            return;
+        }
+        verildi = true;
+        // Kapasiteyi dolduran kayıt istekleri: yanıt okunmaz (bağlantılar açık kalır).
+        std::vector<std::unique_ptr<ida::kopru::Tasima>> yuk;
+        const std::string istek = "GET /api/v1/kayitlar/" + kimlik + "/dosya HTTP/1.1\r\nHost: 127.0.0.1:" +
+                                  std::to_string(uc.port) + "\r\nAuthorization: Bearer " + uc.jeton + "\r\n\r\n";
+        for (std::size_t i = 0; i < kBaglanti; ++i) {
+            std::string hata;
+            auto t = ida::kopru::tcp_baglan(uc.port, hata);
+            if (t && t->yaz(reinterpret_cast<const std::uint8_t*>(istek.data()), istek.size())) {
+                ++baglanan;
+                yuk.push_back(std::move(t));
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));   // istekler işçiye/indirmeye geçsin
+        acil = uc.post("/emniyet/degistir", "{\"beklenen_run_id\":null,\"girdi\":\"acil_durdurma\",\"hedef_durum\":\"basili\"}");
+        // Kayıt isteklerinin akıbeti (acil durdurma isteğinden SONRA okunur).
+        for (auto& t : yuk) {
+            yanitlar.push_back(ham_yanit_oku(*t, 20'000, kBayt));
+            t->kapat();
+        }
+    });
+    fs::remove_all(dizin, ec);
+    dogrula_a3(k.s.tamam && verildi, "kayıt dolu: koşu tamam, istekler verildi " + k.s.hata);
+    dogrula_a3(baglanan == kBaglanti, "kayıt dolu: " + std::to_string(baglanan) + "/64 kayıt isteği bağlantısı kuruldu");
+    dogrula_a3(acil.durum == 202 && acil.komut_no() != 0u,
+               "kayıt dolu: acil durdurma isteği 202 kuyrukta (durum " + std::to_string(acil.durum) + " " + acil.kod() + ")");
+    const auto* ac = a3_sonucu(k.s, acil.komut_no());
+    const std::int64_t t_b = static_cast<std::int64_t>(kB) * 1'250'000;
+    dogrula_a3(ac != nullptr && ac->sonuc == "uygulandi" && ac->t_ns == t_b,
+               "kayıt dolu: acil durdurma kabul edildiği sınırda (b = 400) uygulandı (" +
+                   (ac != nullptr ? ac->sonuc + " " + ac->neden + " t_ns " + std::to_string(ac->t_ns) : std::string("sonuç yok")) + ")");
+    std::size_t tam = 0, kesik = 0, mesgul = 0, yanitsiz = 0, bozuk = 0;
+    for (const HamYanit& y : yanitlar) {
+        if (y.durum == 200) {
+            (y.bildirilen == kDosyaBayt && y.govde == kDosyaBayt ? tam : kesik) += 1;
+            bozuk += y.bozuk ? 1u : 0u;
+        } else if (y.durum == 503) {
+            ++mesgul;
+        } else {
+            ++yanitsiz;
+        }
+    }
+    std::printf("  TANI: kayıt istekleri: tam inen %zu, kesik %zu, 503 %zu, yanıtsız %zu, bozuk içerik %zu\n", tam, kesik, mesgul,
+                yanitsiz, bozuk);
+    dogrula_a3(tam >= 1 && kesik == 0 && bozuk == 0, "kayıt dolu: başlamış indirmeler kesilmedi, tam ve doğru indi");
+    dogrula_a3(yanitsiz == 0, "kayıt dolu: her kayıt isteği yanıt aldı (indirme ya da 503)");
+    return 0;
+}
+
 int a3_testi(const std::string& ad, int /*argc*/, char** /*argv*/)
 {
     if (ad == "a3_belirlenim") {
@@ -1360,6 +1510,8 @@ int a3_testi(const std::string& ad, int /*argc*/, char** /*argv*/)
         (void)test_a3_durdur_dolu_depo();
     } else if (ad == "a3_kisitlayan_ardisik") {
         (void)test_a3_kisitlayan_ardisik();
+    } else if (ad == "a3_kayit_dolu_acil") {
+        (void)test_a3_kayit_dolu_acil();
     } else if (ad == "a3_hazirlik_kapanis") {
         (void)test_a3_hazirlik_kapanis();
     } else if (ad == "a3_hazirlik_son_durdur") {

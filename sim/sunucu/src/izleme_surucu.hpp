@@ -8,6 +8,7 @@
 #include "kayit_uclari.hpp"
 
 #include <chrono>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -79,6 +80,7 @@ private:
     void uyari(Dunya dunya, std::string_view kod, std::string_view ileti);
     void sonuc(Dunya dunya, const a3::Komut& k, std::string_view kod = {}, std::string_view ileti = {});
     void gecis(Dunya dunya, a3::CalistirmaDurumu eski, const a3::Komut& k);
+    void bekleyen_sonuclari_dene(Dunya dunya);
     void saati_kur();
     void arama_basla(Dunya dunya, const a3::Komut& k);
     void arama_ilerlet(Dunya dunya);
@@ -92,6 +94,15 @@ private:
     std::unique_ptr<KayitUclari::IzlenenKayit> izlenen_;   // oynatılan kaydın silinmesini engeller (Ö-6)
     std::optional<kayit::Ileti> siradaki_;
     std::optional<Arama> arama_;
+    // Sol akşam-1201 #8: halka doluyken (bekleme süresi dolduğu için) yayımlanamayan nihai komut sonuçları. Sonuç
+    // atılmaz: her bekleme turunda (`ilerlet`) beklemesiz yeniden denenir; sıra korunur (bekleyen varken yeni sonuç
+    // da arkasına girer). Her girdi kabul edilmiş bir komuta aittir (A3 kuyruk sınırlarıyla sınırlı).
+    struct BekleyenSonuc {
+        a3::KomutSonucuGirdisi s;   // `hata_kodu` ve `sonuc_ayrinti_json` denemeden önce aşağıdaki dizgilere bağlanır
+        std::string hata_kodu;
+        std::string ayrinti;
+    };
+    std::deque<BekleyenSonuc> bekleyen_sonuclar_;
     std::vector<const kayit::KanalTanimi*> surum_uyarilan_;   // sürümü uyuşmayan, uyarısı verilen kanallar (K-4)
     AnlikPod onceki_{};
     std::uint8_t onceki_a1_oturum_ = 255;

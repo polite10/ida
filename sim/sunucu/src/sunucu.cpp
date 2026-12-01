@@ -726,8 +726,9 @@ private:
     std::uint32_t a3_yi_koprude(const a3b::YiKarsilik& y, std::int64_t t, bool revizyon_sayildi);
     void a3_yi_iletildi(std::uint32_t komut_no, std::uint32_t istemci, const a3b::YiKarsilik& y, std::uint32_t id);
     void a3_bilesik_sonuc(bool kapanis = false);
+    void emu_bilesik_adimini_cikar(std::uint32_t komut_no);
     void a3_bilesik_hizmet(std::uint64_t b, bool duran);
-    void a3_manual_hizmet(std::uint64_t b);
+    void a3_manual_hizmet(std::uint64_t b, bool duran);
     void a3_manual_ezilenleri_bitir(std::uint64_t b, bool kapanis);
     void a3_bilesik_oturum_yok(std::uint32_t komut_no, std::uint32_t istemci, const char* ad);
     // ---- Bağlantı emülatörü (W5-hil-emulator; EMNİYET: A3-K101). `emu_` yalnız L0 dışı profilde. ----
@@ -3845,7 +3846,7 @@ void Calistirici::a3_sinir_sonrasi(std::uint64_t b, const kopru::SinirSonucu& ss
     // Ö-1: duraklatmada da çalışır (A3-K58: duraklatılmışken gelen `manual` beklemeden uygulanır); `a3_yeniden_
     // ertelenen_` varken bu sınır eski dünyanın son sınırıdır, tamponda kalan `manual` dünya biterken sonuçlanır.
     if (!a3_yeniden_ertelenen_) {
-        a3_manual_hizmet(b);
+        a3_manual_hizmet(b, duran);
     }
     std::size_t i = 0;
     std::size_t kalan = 0;
@@ -4014,9 +4015,41 @@ void Calistirici::a3_bilesik_oturum_yok(std::uint32_t komut_no, std::uint32_t is
     emu_olay(komut_no, istemci, ad, "oturum_yok");
 }
 
+// Sol akşam-1201 #6: zincir sonlandığında emülatörde (giriş ya da teslim kuyruğunda) bekleyen adımı iki kuyruktan da
+// çıkarılır ve A6 kararı (`kopuk`) bir kez yazılır. Adım kuyrukta bırakılsaydı, zincir bittikten ve YENİ bir zincir
+// başladıktan sonra kuyruktan çıkarken (`emu_yukari_karar`, `emu_teslim`) tekilleştirme bayrağı yeni zincire ait
+// olduğu için eski zincir adına ikinci bir `oturum_yok` aşama olayı üretirdi. Bileşik adımlar nötr komutlardır
+// (görev/parametre); daraltıcı sayımına ve revizyona dokunulmaz. Silme bellek ayırmaz.
+void Calistirici::emu_bilesik_adimini_cikar(std::uint32_t komut_no)
+{
+    if (!emu_) {
+        return;
+    }
+    const auto t = static_cast<std::int64_t>(a3_b_) * kH;
+    const auto ayikla = [&](auto& kuyruk, auto yuk) {
+        for (auto it = kuyruk.begin(); it != kuyruk.end();) {
+            const EmuKomut& z = yuk(*it);
+            if (z.yi.bilesik_adim && z.komut_no == komut_no) {
+                emu_kaydet(BaglantiYon::yukari, EmuKayit::kopuk, z.giris_ns, t);
+                it = kuyruk.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    };
+    ayikla(emu_->bekleyen, [](const EmuKomut& z) -> const EmuKomut& { return z; });
+    emu_->yukari_giris.bekleyeni_bul([&](auto& kuyruk) {
+        ayikla(kuyruk, [](const auto& girdi) -> const EmuKomut& { return girdi.yuk; });
+        return false;   // iki iç kuyruk da (paket, yeni) taranır
+    });
+}
+
 void Calistirici::a3_bilesik_sonuc(bool kapanis)
 {
     if (const auto sonuc = bilesik_.sonuc_al(*k_, kapanis)) {
+        // Zincirin nihai sonucu burada verilir; emülatörde kalan adımı da burada çıkar (aşama olayı ve A6 kararı
+        // zincirin sonuyla aynı yerde, bir kez).
+        emu_bilesik_adimini_cikar(sonuc->komut_no);
         if (sonuc->kart.yerel && sonuc->kart.reason == a3b::kLinkSessionEnd) {
             // K-1 (A3-K102): oturum kapalıyken başlatılan, adımlar arasında ya da bir adım yoldayken oturumu biten
             // komut için tek komutlarda olduğu gibi `oturum_yok` aşaması da bildirilir (zincir başına bir kez).
@@ -4054,18 +4087,27 @@ void Calistirici::a3_bilesik_hizmet(std::uint64_t b, bool duran)
 // `manual` (A3-K100, A1 §3.9, A4-K49): G/Ç'nin üçlü tamponunda yalnız EN YENİ istek bekler; sim zamanında 20 ms'den
 // sık (50 Hz) çekilmez. Tamponda ezilen her istek nihai sonuç alır (Ö-1, `a3_manual_ezilenleri_bitir`). Çekilen
 // istek `a3_yi_uygula`dan (revizyon/oturum denetimi) ve gerekirse emülatörden geçer (A3-K101).
-//   - Duraklatmada da çalışır (A3-K58): sim zamanı ilerlemediği için 20 ms bütçesi yalnız ilk isteğe yeter; sonrakiler
-//     tamponda en yenisiyle değişir ve sürdürmede çekilir. Hazırlıkta (`hazirlaniyor`) dünya sınır işlemediği için
+//   - Duraklatmada da çalışır (A3-K58): sim zamanı ilerlemediği için 20 ms bütçesi yalnız ilk isteğe yeter. İlk istek
+//     köprünün `manual_bekleyen` yuvasında tele yazılmayı beklerken (duran sınır, emülatörsüz yol) daha yeni bir istek
+//     gelirse 20 ms kapısı UYGULANMAZ: en yeni istek hemen çekilir, `a3_yi_uygula`dan geçerse köprü yuvadaki eskiyi onunla
+//     değiştirir (eskiye `ACCEPTED`/`COALESCED`). Böylece sürdürmede tele eski eksen değil en yeni geçerli eksen
+//     (ör. bırakmanın sıfırı) yazılır (Sol akşam-1201 #4). A1'in tel hız sınırı (50 Hz) köprünün kendi kapısındadır
+//     (`manual_son_t_ns`) ve değişmez: yuva tektir, duraklatmada tele hiçbir şey yazılmaz. Emülatörlü yolda
+//     duraklatmadaki ilk istek emülatör kuyruğundadır (köprüde değil); sonrakiler tamponda en yenisiyle değişir ve
+//     sürdürmede çekilir. Hazırlıkta (`hazirlaniyor`) dünya sınır işlemediği için
 //     istek ilk sınırda çekilir; hazırlık `durdur` ile biterse `a3_kalanlari_reddet` sonuçlandırır.
 //   - Emülatörde (Ö-2) önceki `manual`ın teslim edilmesi BEKLENMEZ: her `manual` kendi gecikmesiyle yola çıkar
 //     (operatörün durdurma tepkisi bir gecikme kadar ertelenmez); yoldaki sayı `kEmuManualAzami` ile sınırlıdır.
 //   - Köprüde bekleyen `manual` varken de çekilir (Ö-2): köprü `manual_bekleyen`i en yenisiyle değiştirir ve
 //     değişen isteğe `ACCEPTED`/`COALESCED` sonucu verir (A1-K36, K67); `a3_yi_izle` bunu `yer_istasyonu_yaniti`na çevirir.
-void Calistirici::a3_manual_hizmet(std::uint64_t b)
+void Calistirici::a3_manual_hizmet(std::uint64_t b, bool duran)
 {
     const auto t = static_cast<std::int64_t>(b) * kH;
     a3_manual_ezilenleri_bitir(b, false);
-    if (!a3al_->manual_var() || t - manual_son_ns_ < kopru::Kopru::kManualPeriyotNs ||
+    // Sol akşam-1201 #4: duran sınırda köprü yuvasında bekleyen (tele henüz yazılmamış) `manual` varken daha yeni
+    // istek 20 ms kapısını beklemez; köprü yuvayı en yenisiyle değiştirir. Sınır başına en çok bir istek çekilir.
+    const bool yuva_degistir = duran && k_->manual_bekliyor();
+    if (!a3al_->manual_var() || (!yuva_degistir && t - manual_son_ns_ < kopru::Kopru::kManualPeriyotNs) ||
         k_->bekleyen_komut() >= kDuranYiAzami) {
         return;
     }
@@ -6090,10 +6132,19 @@ bool Calistirici::kayit_baslat(const OnDenetimRaporu* hazir_rapor)
     ba.girdi = *kayit_girdi_;
     std::string hata;
     OnDenetimRaporu basarisiz;
+    // Sol akşam-1201 #7: sahiplik beklemeden alınır; aynı kimliğin silinmesi sürüyorsa (pratikte oluşmaz: kimlik
+    // rastgeledir) dünya iş parçacığı silmeyi BEKLEMEZ, kayıt açılışı hata verir.
+    bool sahiplik = true;
     if (kalici_ != nullptr && kalici_->kayitlar) {
         etkin_kayit_.emplace(*kalici_->kayitlar, ba.run_id);
+        sahiplik = etkin_kayit_->alindi();
     }
-    kb_ = KayitBaglanti::ac(ba, hata, &basarisiz);
+    if (sahiplik) {
+        kb_ = KayitBaglanti::ac(ba, hata, &basarisiz);
+    } else {
+        kb_.reset();
+        hata = "aynı kimlikli kaydın silinmesi sürüyor";
+    }
     if (!kb_) {
         etkin_kayit_.reset();
         if (basarisiz.kaldi) {
