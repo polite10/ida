@@ -64,3 +64,26 @@ Kaynak: mimarın bildirdiği; testler duruyor (K35), doğrulamalar elle deneme v
 - Hiçbir modele verilmeyenler (K34, K35).
 
 **Kamera hattı:** listeden çıkarıldı (mimar yorumu; kullanıcının K44'teki sözüne dayanır, kullanıcı kararı olarak yazılmadı).
+
+## Güncelleme (2026-12-01 akşam)
+
+Kaynak: mimarın bildirdiği; testler duruyor (K35). Önceki güncellemeler silinmedi; aşağıda bitenler "bitti (commit)" diye işaretlendi, kalanlar açık bulgu numarasına bağlandı.
+
+**Biten (öncekinde kalan diye geçenler):**
+
+- Sonarın dünya iş parçacığından işçi iş parçacığına taşınması: bitti (`5665a8b`, birleştirme `e8eccf7`; Ping360 hesabı işçide). Ping1D kısmı SÜRÜYOR (W5-K89; dal `is/w5-sonar-isci-2`, ana dalda değil); sonucu ayrı kayıtla eklenecek.
+- `tekrar_fizik`: bitti, eksikleriyle (`10ffcd2`, birleştirme `2dde605`); eksikler AB-293 (sanal acil durdurmayı reddediyor; `girdi` ve `yeniden_kurma` düzeyleri yazılmadı). W5-K86'daki "yarım, ana dalda yok" ifadesi eskidir.
+- Parametre zinciri sızıntısı (AB-277): bitti (`2156652`, birleştirme `8032431`; W5-K88; sözleşme metni A4 1.1 / A1 1.1).
+- Acil durdurma üçüncü tur düzeltmeleri: bitti (sim `9a30e57`, web `4eed620`; W5-K90); kalan sınırlar AB-297 ve AB-298.
+- README Windows bölümü: bitti (`e366ba6`); Windows hedef bilgisayarda gerçek deneme hâlâ yapılmadı (AB-300).
+
+**Kalan:**
+
+- Büyük kayıtta konum arama (seek): AB-292 (W5-kayit-izleme-2).
+- `tekrar_fizik` eksik düzeyleri ve sanal acil durdurma sapması: AB-293.
+- Bağlantı emülatörünün kalanı (`stream` taşıması, telsiz marjı): AB-294 (AB-267'nin devamı).
+- Köprü geçersizlik bitlerinin A3 Tablo 4.8 ile denetimi: AB-295 (AB-279).
+- HIL ile SIL görev süresi farkı: AB-296 (AB-280).
+- Windows hedef bilgisayarda çalıştırma ve fiziksel kart panelinin gözle denetimi: AB-300 (kullanıcıda).
+- Sözleşme metni artığı (`SESSION_END` metni, eski açıklama): AB-301. Boşta `ida_sim` süreçleri: AB-302.
+- Hedef algılama, atış kontrol, kilitlenme/ateş arayüzü, torpido fiziği: kapsam dışı; kullanıcı yazar (K50).

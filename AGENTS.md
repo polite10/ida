@@ -92,6 +92,8 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 
 **2026-12-01 öğleden sonra kullanıcı kararları (K42–K46):** Kullanıcı kalan işlerin hızla tamamlanmasını istedi ("bunları hızlı bir şekilde tamamla […]"), 3B görünümün tamamlanmasını, Windows'ta derlenebilirliği ve 16:00 teslimini söyledi; dal GitHub'a gönderilip taslak PR açıldı (polite10/ida#62; `main`'e birleştirilmedi). "Fable'a çok yük biniyorsa bunlardan bazılarını Fable komutanlığında Sonnet agent'lara da verebilirsin" sözüyle kart ölçümü ve doğrulama türü işler Sonnet'e verilebilir. Mimar yorumu (kullanıcı sözü değil): kamera hattı hakkındaki cümle kapsam dışı kararı olarak okundu; kamera sensörü hattı yazılmaz. 2026-12-01 15:20 (K47): "Düşen testleri sonnet agentlara yaptırmaya başla" sözüyle yalnız CI'da düşen testler Sonnet agent'lara verilir; K35'in genel test durdurması sürer ve atış izni ile hedef algılama testlerine dokunulmaz (mimar yorumu). Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K42–K47.
 
+**2026-12-01 akşam kullanıcı kararları (K49, K50):** "hemen bitir CI a sonra bırakırsın": biten iş CI beklenmeden gönderilir, CI arka planda koşar (mimar yorumu: K20 vazgeçilmezleri ve `main`'e birleştirme kuralı değişmez). "Tamam hedef algılama vs ben yazarım": hedef algılama, atış kontrol kodu, kilitlenme/ateş arayüzü ve torpido fiziğini kullanıcı kendisi yazar; hiçbir agent'a verilmez (K34, K35 sürer). Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K49–K50.
+
 Agent tanımları `.claude/agents/` altındadır. `max` effort kullanılmaz; `xhigh` yalnız K31'in saydıklarında kullanılır.
 
 | Agent | Model | Effort | Rol |

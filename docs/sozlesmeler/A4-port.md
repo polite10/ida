@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Sürüm | 1.0.2 (2026-11-29; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0.1 2026-11-24; 1.0 2026-11-21'de donduruldu; `IDA_PORT_VERSION_MAJOR`.`MINOR` ve `core/include/ida/port.h` değişmedi |
+| Sürüm | 1.1 (2026-12-01): `PARAM_DISCARD` (AB-277); mimar kararı, uygulama sırasında bulunan hatanın küçük sürüm artışıyla düzeltilmesi (K20); `IDA_PORT_VERSION_MAJOR`.`MINOR` = 1.1 ve `core/include/ida/port.h` değişti (ayrıntı: "Sürüm geçmişi"). Önceki sürümler: 1.0.2 (2026-11-29; küçük sürüm notları, belgenin sonundaki "Sürüm geçmişi"); 1.0.1 2026-11-24; 1.0 2026-11-21'de donduruldu; `IDA_PORT_VERSION_MAJOR`.`MINOR` ve `core/include/ida/port.h` değişmedi (bu son ifade 1.0.x içindir) |
 | Görev belgesi | `docs/gorevler/W1-A4.md`; ortak kurallar `docs/gorevler/W1-ortak.md` |
 | Makinece okunur tanım | `core/include/ida/port.h` (bu belgenin parçasıdır; ikisi çelişemez) |
 | Dayanak | `docs/mimari/00-iskelet.md` sürüm 0.10 (§2, §3, §3.1, §3.2, §4, §5, §6, §8, §10); `docs/olcumler/MP4-dongu-yuku.md`, `MP1-arac-zinciri.md`, `MP3-vcp.md` (iskelet üzerinden); bölümler 01, 02, 03, 06 (taslak; iskeletle çeliştikleri yerde iskelet geçerlidir) |
@@ -187,7 +187,7 @@ Daraltıcı komutlar (`IDA_CMD_DISARM`; hedefi `GUIDED`/`AUTO` olmayan `IDA_CMD_
 | Ad | Tip | Geçerli aralık | Z | Anlamı |
 |---|---|---|---|---|
 | `cmd_id` | `uint32_t` | tümü | Z | Komut kimliği; sonuç aynı kimlikle (A4-K43, A4-K48) |
-| `type` | `uint8_t` | `IDA_CMD_*` (1–16) | Z | Komut türü; birlik alanını seçer. Bilinmeyen tür `UNSUPPORTED` ile yanıtlanır |
+| `type` | `uint8_t` | `IDA_CMD_*` (1–17) | Z | Komut türü; birlik alanını seçer. Bilinmeyen tür `UNSUPPORTED` ile yanıtlanır |
 | `source` | `uint8_t` | tümü | B | Gönderen sistem kimliği; yalnız kayıt içindir, yetki vermez |
 | `u.*` | birlik | aşağıda | K | Türe özgü yük |
 
@@ -209,6 +209,7 @@ Daraltıcı komutlar (`IDA_CMD_DISARM`; hedefi `GUIDED`/`AUTO` olmayan `IDA_CMD_
 | `PARAM_SAVE` (14) | — | nötr | A4-K82, A4-K112 |
 | `FAILSAFE_RESET` (15) | — | **genişletici** | Mandallı arıza eylemlerinin temizlenme isteği |
 | `FC` (16) | `fc` (`ida_fc_cmd_t`) | `FC_DISARM`, `FC_ABORT`: **daraltıcı** (mandal; bütün tüplere); `FC_ARM`, `FC_FIRE`, `FC_RESET`, `FC_TEST_ENTER`: **genişletici**; `FC_TEST_EXIT`: nötr | Atış kontrol komutu; işlemler kapalı listedir ve A1 Tablo 3.6'daki gibidir; `arg0` = `arg1` = 0 zorunludur (A4-K119); hiçbir işlem hedef seçimi ya da hedef kimliği taşımaz |
+| `PARAM_DISCARD` (17) | — | nötr | Bekleyen (uygulanmamış) parametre değerlerini atar; hiçbir parametreyi uygulamaz (A4-K81'in 1.1 notu) |
 
 **`ida_narrow_t`** (A4-K46):
 
@@ -513,7 +514,7 @@ Daraltıcı girdinin bulunması dönüş kodunu değiştirmez; yalnız (b) adım
 
 | Sabit | Değer | Kural |
 |---|---|---|
-| `IDA_PORT_VERSION_MAJOR`, `IDA_PORT_VERSION_MINOR` | 1, 0 | A4-K02 |
+| `IDA_PORT_VERSION_MAJOR`, `IDA_PORT_VERSION_MINOR` | 1, 1 | A4-K02 (1.0'da 1, 0; 1.1'de `PARAM_DISCARD` ile 1, 1) |
 | `IDA_TIME_MAX_NS` | 2⁶² | A4-K08 |
 | `IDA_PORT_TICK_MAX_GAP_NS`, `IDA_PORT_DISPATCH_MAX_NS`, `IDA_PORT_START_MAX_NS` | 11 ms, 0,5 ms, 4 ms | A4-K18, A4-K19 |
 | `IDA_PORT_STEP_BUDGET_NS`, `IDA_PORT_TICK_BUDGET_NS`, `IDA_PORT_BG_BUDGET_NS` | 3,5 ms, 0,5 ms, 0,3 ms | A4-K23 |
@@ -546,7 +547,7 @@ Port yapılarındaki her birliğin (ve koşullu alanın) etkin üyesini yalnız 
 | Yapı ve birlik | Seçici alan | Seçici değeri → etkin üye |
 |---|---|---|
 | `ida_sample_t.u` | `hdr.type` | `IDA_SENS_MAG` → `mag`; `BARO` → `baro`; `GNSS` → `gnss`; `DVL` → `dvl`; `PING1D` → `ping1d`; `BATT` → `batt`; `LEAK` → `leak`; `SAFETY` → `safety`; başka değer: örnek reddedilir, gövde okunmaz (A4-K30) |
-| `ida_cmd_t.u` | `type` | `SET_MODE` → `set_mode`; `MANUAL` → `manual`; `GUIDED_SP` → `guided`; `MISSION_BEGIN` → `mission_begin`; `MISSION_ITEM` → `mission_item`; `MISSION_CTL` → `mission_ctl`; `PARAM_SET` → `param` (`id`, `type`, `v`); `PARAM_GET` → yalnız `param.id` (`param.type` ve `param.v` okunmaz ve kayda girmez); `FC` → `fc`; `HEARTBEAT`, `ARM`, `MISSION_END`, `PARAM_COMMIT`, `PARAM_SAVE`, `FAILSAFE_RESET`: etkin üye yok; bilinmeyen `type`: etkin üye yok, gövde okunmaz (`UNSUPPORTED`; A4-K124) |
+| `ida_cmd_t.u` | `type` | `SET_MODE` → `set_mode`; `MANUAL` → `manual`; `GUIDED_SP` → `guided`; `MISSION_BEGIN` → `mission_begin`; `MISSION_ITEM` → `mission_item`; `MISSION_CTL` → `mission_ctl`; `PARAM_SET` → `param` (`id`, `type`, `v`); `PARAM_GET` → yalnız `param.id` (`param.type` ve `param.v` okunmaz ve kayda girmez); `FC` → `fc`; `HEARTBEAT`, `ARM`, `MISSION_END`, `PARAM_COMMIT`, `PARAM_SAVE`, `FAILSAFE_RESET`, `PARAM_DISCARD`: etkin üye yok; bilinmeyen `type`: etkin üye yok, gövde okunmaz (`UNSUPPORTED`; A4-K124) |
 | `ida_param_value_t.v` | `type` | `IDA_PT_I32` → `i32`; `U32` → `u32`; `F32` → `f32`. Üç üye aynı 32 biti paylaşır; `v` kayıtta seçiciden bağımsız olarak her zaman 32 bitlik ham değer (`u32` bitleri) olarak kodlanır, `type` yalnız yorumu seçer; `type` 1–3 dışındaysa değer yorumlanmaz (komut A4-K124'e göre `PARAM_INVALID`), kayıt yine bozuk sayılmaz |
 | `ida_cmd_result_t.value` (yapı alanı) | `kind` | yalnız `IDA_RES_PARAM_VALUE`'da geçerli; değilse çekirdek sıfır yazar; `ack` `ACCEPTED` olmayan `PARAM_GET` ve `PARAM_SET` sonucu da `IDA_RES_PARAM_VALUE` türündedir (reddedilen çağrı ve `NOT_INIT` dahil; A4-K43): `value.id` komutun `param.id`'sidir, `value.type` ve `value.v` 0'dır |
 | `ida_cmd_result_t.save` (yapı alanı) | `kind`, `ack` | yalnız `IDA_RES_PARAM_SAVE` ve `IDA_ACK_ACCEPTED`'te geçerli; değilse çekirdek sıfır yazar (`blob` NULL) |
@@ -648,6 +649,7 @@ Bu not yalnız bu üç kararı aktarır. Aynı konuları sonradan daraltan ya da
 | `PARAM_SET` | bilinmeyen `id`, `type` uyuşmuyor ya da değer `min`–`max` dışında → `PARAM_INVALID`; `IDA_PCLS_B` ve silahlı → `ARMED` (A4-K81) |
 | `PARAM_GET` | bilinmeyen `id` → `PARAM_INVALID`; değer çağrı başındaki uygulanmış değerdir, aynı çağrının commit'i görülmez (A4-K81) |
 | `PARAM_COMMIT` | bekleyen değerler arasında `IDA_PCLS_B` var ve silahlı ya da aynı çağrıda `ARM` var → `ARMED`; grup doğrulaması geçmiyor → `PARAM_INVALID` (A4-K81); bekleyen değer yoksa `ACCEPTED` (etkisiz; A4-K78 için uygulanmış commit sayılır); değerlendirme ve uygulama çağrı sonunda, komutların girdideki sırasından bağımsız; aynı çağrıdaki birden çok commit tek commit gibi aynı sonucu alır (A4-K81) |
+| `PARAM_DISCARD` | (yok; silahlıyken de `ACCEPTED`; etkisi `cmds[]` sırasında işlendiği andadır, A4-K81'in 1.1 notu) |
 | `PARAM_SAVE` | çağrıda ikinci ya da sonraki → `ONE_PER_CALL`; silahlı ya da aynı çağrıda `ARM` var → `ARMED`; `plat.param_store = BUSY` → `PARAM_BUSY`; `param_ok = 0` ve init'ten beri (bu çağrıdakiler dahil) `ACCEPTED` olmuş bir `PARAM_COMMIT` yok → `PARAM_INVALID`; üretilecek `gen` 0xFFFFFFFF'i aşar (max(çekirdeğin son `gen`'i, `plat.param_gen`) = 0xFFFFFFFF) → `OUT_OF_RANGE`, blok üretilmez (A4-K78, K81, K82, K112) |
 | `FAILSAFE_RESET` | temizlenecek mandallı arıza eylemi yoksa `ACCEPTED` (etkisiz); temizleme koşulu tutmuyor (neden sürüyor) → `NOT_ARMABLE` |
 | `FC` (daraltıcı olmayan her işlem; `FC_DISARM`/`FC_ABORT` için tablonun girişi) | `op` kapalı listede değil, `tube` 0–1 değil ya da `arg0`/`arg1` ≠ 0 → `OUT_OF_RANGE` (A4-K119) |
@@ -799,6 +801,7 @@ Bu bölümde 130 kural vardır (A4-K01–K130; kaldırılan kural yok). Her kura
 - **A4-K79.** Parametre bloğunun bayt düzeni 3.10'daki gibidir ve çekirdek bloğu yalnız bu düzenle okur ve yazar.
 - **A4-K80.** Çekirdek bir bloğu ancak şu numaralı denetimlerin hepsi tutarsa geçerli sayar: (1) `magic`, `fmt_ver = 1` ve başlık `rsv = 0`; (2) `schema_hash` kendi şemasınınkine eşit; (3) `24 + payload_len` = blok boyu ≤ 8000 ve `payload_len` 8'in katı; (4) `payload_crc` doğru; (5) kayıtlar `param_id`'ye göre kesin artan ve her kaydın `rsv`'si 0; (6) kayıt kümesi şemayla bire bir: şemadaki her parametre tam bir kez ve doğru `type` ile var ve şemada olmayan `param_id`'li kayıt yok; (7) her değer kendi `min`–`max` aralığında; (8) çekirdeğin ilişkili grup denetimleri geçiyor; `IDA_LOG_PARAM_LOAD`'ın `arg1`'i ilk başarısız denetimin numarasıdır (3.15); 24 bayttan kısa blokta denetim (1) başarısız sayılır; `param_blob` NULL ise ya da `param_blob` NULL değilken `param_len` = 0 ise blok yok sayılır (numara 0, A4-K78'in "blok yok" durumu).
 - **A4-K81.** `PARAM_SET` değeri bekletir ve hemen uygulamaz; her parametre için tek bekleyen yuva vardır ve aynı parametreye sonraki `PARAM_SET` bekleyen değeri değiştirir (son yazan kazanır), önceki `PARAM_SET`'in yazılmış sonucu değişmez; `IDA_PCLS_B` parametresine silahlıyken `PARAM_SET` `IDA_REASON_ARMED` ile reddedilir; `PARAM_COMMIT` bekleyen değerleri ilişkili gruplarıyla doğrular ve geçerse adım sınırında birlikte uygular, geçmezse hepsini reddeder; bekleyen değerler arasında `IDA_PCLS_B` parametresi varken araç `PARAM_COMMIT` anında (komutun `cmds[]` sırasında işlendiği andaki `armed`) silahlıysa ya da aynı çağrıda (girdideki sırasından bağımsız) bir `IDA_CMD_ARM` varsa (girdideki her `ARM` sayılır, yinelenen ya da `NARROWED` alan dahil) çekirdek commit'i `IDA_REASON_ARMED` ile reddeder ve bütün bekleyen değerleri atar. Commit'in doğrulanması ve uygulanması çağrının sonunda (adım sınırında) yapılır ve aynı çağrıdaki komutların girdideki sırası sonucu değiştirmez: doğrulama o anda bekleyen bütün değerleri (aynı çağrıda kabul edilen `PARAM_SET`'ler dahil) kapsar; aynı çağrıdaki `PARAM_GET` commit öncesi uygulanmış değeri okur; aynı çağrıdaki `PARAM_SAVE` commit sonrası kümeyi kaydeder (A4-K82); aynı çağrıda birden çok `PARAM_COMMIT` varsa hepsi tek commit gibi değerlendirilir ve aynı sonucu alır; bekleyen değer yokken `ACCEPTED` olan commit de uygulanmış commit sayılır (A4-K78).
+  - **1.1 notu (AB-277; `PARAM_DISCARD` ve oturum sonu):** Bekleyen değerler `PARAM_COMMIT` dışında iki yolla daha atılır; ikisi de yalnız bekleyen yuvaları boşaltır ve hiçbir parametreyi uygulamaz. **(1) `IDA_CMD_PARAM_DISCARD` (17; nötr, yükü yok):** `cmds[]` sırasında işlendiği anda, o ana kadar bekleyen bütün değerleri atar; sonucu `IDA_RES_ACK` / `IDA_ACK_ACCEPTED` / `IDA_REASON_NONE`'dır, kendi ret koşulu yoktur (3.17) ve silahlıyken de kabul edilir (3.17'nin ortak adımları, yinelenen `cmd_id` → `DUPLICATE` dahil, öteki nötr komutlardaki gibi geçerlidir). Yürürlükteki (uygulanmış) küme, `status.param_ok`, A4-K78'in "uygulanmış commit" durumu ve kayıt kuşağı (`gen`; A4-K82) değişmez (çekirdek uygulamasındaki adlarıyla `yururluk`, `param_ok`, `commit_uygulandi`, `kayit_gen`); `PARAM_DISCARD` uygulanmış commit sayılmaz ve `IDA_LOG_PARAM_COMMIT` üretmez. Aynı çağrıda sırası önemlidir: kendinden önce gelen `PARAM_SET`'lerin bekleyen değerlerini atar, sonra gelenleri bırakır; commit çağrı sonunda değerlendirildiği için yalnız o anda bekleyen değerleri görür (`PARAM_SET(a)`, `PARAM_DISCARD`, `PARAM_SET(b)`, `PARAM_COMMIT` yalnız `b`'yi uygular; `PARAM_SET(a)`, `PARAM_COMMIT`, `PARAM_DISCARD` hiçbir değeri uygulamaz ve commit bekleyen değer yokken olduğu gibi `ACCEPTED` olur). Bu, yukarıdaki "komutların girdideki sırası sonucu değiştirmez" hükmünün `PARAM_DISCARD` için bilinçli istisnasıdır (not geçerlidir). **(2) Oturum sonu:** `plat.link_event = SESSION_END` taşıyan her çağrıda çekirdek bekleyen değerleri 3.11'in (b) adımında atar ((b) gibi `out` NULL olsa da ve çağrı sonradan reddedilse de yapılır, geri alınmaz); yürürlükteki küme, `param_ok`, uygulanmış commit durumu ve kayıt durumu değişmez, günlük üretilmez. Bu ek, `SESSION_END`'in A4-K73'teki daraltıcı etkilerini değiştirmez. Gerekçe: yarıda kalan bir parametre yazma zincirinin (ret, hat kaybı, oturum kopması) bekleyen değerleri sonraki ilgisiz bir `PARAM_COMMIT` ile uygulanmasın; A1'in bileşik komutları zincire `PARAM_DISCARD` ile başlar (A1-K125).
 - **A4-K82.** `PARAM_SAVE` yalnız silahsızken (komutun `cmds[]` sırasında işlendiği andaki `armed`), `plat.param_store` `BUSY` değilken ve aynı çağrıda (sırasından bağımsız) `IDA_CMD_ARM` yokken (girdideki her `ARM` sayılır, yinelenen ya da `NARROWED` alan dahil) kabul edilir (aksi halde `IDA_REASON_ARMED` ya da `IDA_REASON_PARAM_BUSY`); kabul edilince çekirdek o komutun sonucunu `IDA_RES_PARAM_SAVE` / `IDA_ACK_ACCEPTED` olarak, `gen` = max(çekirdeğin init'ten beri ürettiği son `gen`, `plat.param_gen`) + 1 (init'ten beri üretilmemişse ilk terim 0; kabul edilip sonra platformun `FAIL` bildirdiği `PARAM_SAVE`'in `gen`'i de üretilmiş sayılır, taban yükselir ve bir `gen` yeniden kullanılmaz), `blob` ve `len` ile verir; `gen` doyar ve hiçbir zaman sarmaz: max(…) terimi 0xFFFFFFFF ise `PARAM_SAVE` `IDA_ACK_REJECTED` / `IDA_REASON_OUT_OF_RANGE` ile reddedilir ve blok üretilmez (3.17); kaydedilen küme, girdideki sırasından bağımsız, çağrı sonundaki kümedir: aynı çağrıda `ACCEPTED` olan bir `PARAM_COMMIT` varsa commit sonrası küme (A4-K81); `blob` aynı örnekte bir sonraki çekirdek çağrısına kadar geçerlidir ve platform kaydetmek için içeriği bu süre içinde kendi tamponuna kopyalar.
   - **1.0.1 notu (W4-K10, W4-K21):** SIL'de `plat.param_gen` init'ten sonra 0'dır (3.6'nın 1.0.1 notu). `PARAM_SAVE` işlenirken saptanan çekirdek bütünlük hatasında blok üretilmez ve `gen` tüketilmez; sonuç 3.17'nin 1.0.1 notundadır.
 - **A4-K112.** Bir çağrıda en çok bir `PARAM_SAVE` kabul edilir ve aynı çağrıdaki diğer `PARAM_SAVE` komutları `IDA_REASON_ONE_PER_CALL` ile reddedilir; aynı çağrıda `IDA_CMD_ARM` ile `PARAM_SAVE` birlikte bulunursa `PARAM_SAVE` reddedilir (A4-K82) ve `IDA_CMD_ARM` kendi kurallarıyla değerlendirilir.
@@ -1206,6 +1209,7 @@ A1 sözleşmesi bu adları kullanır. Tip ve anlamlar Bölüm 3'tedir. Düzeltme
 | 1.0 | 2026-11-21 | Donduruldu (kullanıcı kararı K20). |
 | 1.0.1 | 2026-11-24 | Uygulama sırasında (W4) verilen mimar kararlarının notları. `core/include/ida/port.h`, yapı düzenleri, sabitler, neden kodları ve kapalı tabloların satırları değişmedi; yeni kural numarası yok. |
 | 1.0.2 | 2026-11-29 | W4-K30 ve W5 mimar kararlarının notları (K35: sözleşmelerin tamamlanması). `core/include/ida/port.h`, yapı düzenleri, sabitler, neden kodları ve kapalı tabloların satırları değişmedi; yeni kural numarası yok. W5-K71 notu kodda henüz uygulanmıyor. |
+| 1.1 | 2026-12-01 | `PARAM_DISCARD` (AB-277); mimar kararı, uygulama sırasında bulunan hatanın küçük sürüm artışıyla düzeltilmesi (K20). 1.0.x'ten farklı olarak port sürümü de değişir: `IDA_PORT_VERSION_MINOR` 0 → 1 ve `core/include/ida/port.h`'e `IDA_CMD_PARAM_DISCARD` (17) eklendi; yapı düzenleri, öteki sabitler ve neden kodları değişmedi; yeni kural numarası yok. Tablolar (3.4, 3.13, 3.14, 3.17) doğrudan güncellendi, davranış A4-K81'in 1.1 notundadır. |
 
 **1.0.1 notları:**
 
@@ -1231,3 +1235,15 @@ A1 sözleşmesi bu adları kullanır. Tip ve anlamlar Bölüm 3'tedir. Düzeltme
 | W4-K30 (2) (EMNİYET) | A4-K66 | `SAFETY_CLOSE` alıcıda son geçerlilik denetimine girmez |
 
 **Bu sürümde yapılmayanlar:** W5-K15 ve W5-K20 (4) kendi metinlerinde "A4'ün sonraki küçük sürümüne nottur" der; `docs/gorevler/W5-ortak.md`'nin sözleşme notu tablosunda olmadıkları için bu sürüme işlenmedi (mimar kararı bekliyor). W5-K8, K9, K11, K19, K23 ve K25 de işlenmedi (3.16'nın 1.0.2 notu). 1.1 listesi değişmedi.
+
+**1.1 notları** (kaynak: `docs/gorevler/W5-param-zincir-2.md`; uygulama raporu `docs/gorevler/inceleme/W5-param-zincir-2-rapor.md`):
+
+| Kaynak | Değişen yer | Konu |
+|---|---|---|
+| AB-277 | Sürüm satırı; 3.13 | `IDA_PORT_VERSION_MINOR` 0 → 1 (A4-K02'nin metni değişmedi; eski 1.0 platform ile 1.1 çekirdek init'te `IDA_RC_VERSION` alır) |
+| AB-277 | 3.4 (`type` aralığı 1–17; komut tablosuna `PARAM_DISCARD` (17), nötr) | Yeni komut türü |
+| AB-277 | 3.14 (`ida_cmd_t.u`) | `PARAM_DISCARD`: etkin üye yok |
+| AB-277 | 3.17 (kapalı tablo) | `PARAM_DISCARD` satırı: kendi ret koşulu yok |
+| AB-277 | A4-K81 (1.1 notu); çapraz: A4-K78, A4-K73, 3.11 (b) | Bekleyen değerlerin `PARAM_DISCARD` ve `SESSION_END` ile atılması; hiçbir parametre uygulanmaz |
+
+**Bu sürümde yapılmayanlar:** A4-K73'ün ve 3.11 (b) satırının metnine dokunulmadı (emniyet zinciri maddeleri); oturum sonunda bekleyenlerin atılması yalnız A4-K81'in 1.1 notunda yazılıdır. 1.0.1'in "sonraki sürümün (1.1) listesi" dediği ayrı `fs_reasons` biti (W4-K13) bu sürümde yoktur; bu sürümün `port.h` farkı yalnız yukarıdaki iki satırdır.

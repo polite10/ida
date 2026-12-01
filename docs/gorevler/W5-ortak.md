@@ -79,6 +79,11 @@ Kaynak: mimari Bölüm 03'ün dar düzeltme turu (sürüm 0.2; `docs/mimari/03-a
 - **W5-K85 (2026-12-01; mimar kararı):** Bağlantı emülatörünün ikinci dilimi (Sol) Neon incelemesinden (K21 yok) ve Fable'ın çakışma çözümünden sonra dala alındı (`0d1db80`); emülatörlü hiçbir koşu yapılmadı.
 - **W5-K86 (2026-12-01; mimar kararı):** `tekrar_fizik` yarım kaldı, `is/w5-tekrar-fizik` dalında; ana dalda yok, birleştirilmez.
 - **W5-K87 (2026-12-01; mimar kararı):** CI: art arda gönderim süren Windows derlemesini iptal ettiği için gönderimler toplu yapılır.
+- **W5-K88 (2026-12-01 akşam; mimar kararı):** Parametre zinciri sızıntısı (AB-277) Seçenek A ile kapatıldı: `IDA_CMD_PARAM_DISCARD` (17), zincirin 0. adımı; `SESSION_END` bekleyenleri atar. A4 ve A1 küçük sürümü 1.1. Commit `2156652`, birleştirme `8032431`. Eski kart yazılımı (1.0) yeni simülatörle `REJECT_PROTO` alır; kart yeniden yüklenmelidir.
+- **W5-K89 (2026-12-01 akşam; mimar kararı; SÜRÜYOR):** Ping1D hesabı da sonar işçisine taşındı (05 bölümü satır 104'teki "Ping1D dünya iş parçacığında" ifadesinden sapma); gerekçe: sonar açıkken HIL geçersizliği (`0x424`/`0x400`). Ping1D işçisi kodu yazıldı (Sol; dal `is/w5-sonar-isci-2`, henüz ana dalda değil); Sonnet test turu ve kartta iki 600 s HIL ölçümü koşuyor. Sonuç bu kayıt yazılırken yok; sonucu ayrı kayıtla eklenecek.
+- **W5-K90 (2026-12-01 akşam; mimar kararı; EMNİYET):** K21 üçüncü turu açıldı: Sol dar denetimi (`docs/gorevler/inceleme/W5-sol-dar-emniyet-1201.md`) acil durdurma isteğinin okunmadan reddedildiği yolları gösterdi. Sim: commit `9a30e57` (emniyet payı 250 ms süreli korunur — seçim, ölçüm değil; kapasite reddi tamponu atmaz; `POST /istemciler` genel kapıdan muaf). Web: commit `4eed620` (kimlik soketsiz açılışta alınır; basışta 5 deneme × 300 ms — seçim; katalog HTTP ile). **W4-K23 (2) daraltıldı:** "kimliği doğrulanmış ve isteği süren bağlantı kapatılmaz" kuralı emniyet payı için 250 ms ile sınırlandı; yer açma sırası: ret bekleyen → olağan → penceresi dolmuş. Bu iki düzeltme üzerinde dördüncü sol incelemesi AÇILMADI (K49); aşağıdaki inceleme borcu tablosuna yazıldı.
+- **W5-K91 (2026-12-01 akşam; mimar kararı):** K49 gereği CI sonucu beklenmeden gönderim yapılır.
+- **W5-K92 (2026-12-01 akşam; mimar kararı):** A4-K81'in "komutların girdideki sırası sonucu değiştirmez" hükmü `PARAM_DISCARD` için geçerli değildir; bilinçli istisna (kod: `SET a, DISCARD, SET b, COMMIT` yalnız `b`'yi uygular). 1.1'de tablo satırları ve sabitler yerinde değiştirildi, davranış A4-K81 altına not olarak yazıldı; toplu onaylandı.
 
 ## sol inceleme borcu (K25; sol sınırı yenilenince emniyet dilimlerinden başlayarak kapatılır)
 
@@ -114,8 +119,15 @@ Kaynak: mimari Bölüm 03'ün dar düzeltme turu (sürüm 0.2; `docs/mimari/03-a
 | 3B `c28c998`…`7b3acec` (yazan Claude Fable; W5-K84) | hayır | incelenmedi | bekliyor |
 | Kart ekranı tur 2 `000c7c9` (yazan Claude Fable) | belirtilmedi (ekran yalnız gösterir) | incelenmedi | bekliyor |
 | Windows CI düzeltmesi `cc58b22` (yazan Claude Sonnet) | hayır | incelenmedi | bekliyor |
+| Sim acil durdurma emniyet payı düzeltmesi `9a30e57` (W5-K90) | evet (acil durdurma isteğinin kabulüne dokunur) | Sol dar denetimi bulguyu çıkardı; bu düzeltme üzerinde dördüncü inceleme AÇILMADI (K49) | düzeltmenin denetimi bekliyor; `main`'e bağımsız kabul testi ve inceleme olmadan birleştirilmez (K20) |
+| Web acil durdurma düzeltmesi `4eed620` (W5-K90) | evet (acil durdurma düğmesinin gönderimine dokunur) | Sol dar denetimi bulguyu çıkardı; bu düzeltme üzerinde dördüncü inceleme AÇILMADI (K49) | düzeltmenin denetimi bekliyor; `main`'e bağımsız kabul testi ve inceleme olmadan birleştirilmez (K20) |
+| Parametre zinciri `PARAM_DISCARD` `2156652` (W5-K88; Sol yazdı) | belirtilmedi (mimar sınıflandırmadı; parametre zinciri ve oturum sonu temizliği) | henüz Claude incelemesi yok | Claude ailesi incelemesi borçlu |
+| Ping1D işçisi commit'i (W5-K89; Sol yazdı; dal `is/w5-sonar-isci-2`) | belirtilmedi (mimar sınıflandırmadı) | henüz Claude incelemesi yok; ölçüm sürüyor | Claude ailesi incelemesi borçlu |
+| Panel düzeltmeleri `8ea55c3` | belirtilmedi | tarayıcıda denenmedi; incelenmedi | bekliyor |
 
 **Bugün kapanan borçlar (2026-12-01 öğleden sonra):** `1e704ee`, `95155b4`, `013dcf1` (Sol inceledi, düzeltme turu yapıldı: `docs/gorevler/inceleme/W5-sol-inceleme-1201.md`); `2c5ac67`, `379a477`, `a06fb0e` (Neon inceledi: `docs/gorevler/inceleme/W5-neon-inceleme-2.md`). Yukarıdaki eski satırlar silinmedi.
+
+**Not (2026-12-01 akşam):** Emniyet zincirine dokunanlar (`9a30e57`, `4eed620` ve öncekiler) `main`'e bağımsız kabul testi ve inceleme olmadan birleştirilmez (K20). K49 gereği bu akşam eklenen satırlar için ek inceleme turu açılmadı.
 
 ## Sözleşmelerin küçük sürümüne yazılacak notlar
 
@@ -142,6 +154,8 @@ Kaynak: mimari Bölüm 03'ün dar düzeltme turu (sürüm 0.2; `docs/mimari/03-a
 | A3 | A3-K111 | İzlenen kayıt da silinemez (409) | `126721e` (kayıt/izleme düzeltme turu) |
 | A3 | bileşik komut | Eşzamanlı en çok 32 bileşik komut (fazlası 503 `mesgul`); ezilen `manual` için `COALESCED` sonucu | W5-K83 |
 | A3 | Tablo 4.8 | Köprünün `Gecersizlik` bit numaraları yalnız bit 0 ve 1'de tabloyla uyuşuyor; hangisinin değişeceği mimar kararı bekliyor | AB-279 |
+| A4 | §3.4, §3.13, §3.14, §3.17, A4-K81 | 1.1 metni işlendi: `PARAM_DISCARD` (17; zincirin 0. adımı; nötr; silahlıyken de `ACCEPTED`), port sürümü 1.1, `SESSION_END` bekleyenleri atar; A4-K81'in sıra hükmüne bilinçli istisna | W5-K88, W5-K92; `docs/gorevler/inceleme/W5-param-zincir-2-sozlesme-rapor.md` |
+| A1 | §3.1, §3.2, §3.6, §3.8, A1-K03, A1-K125, §7.1, §7.3, §9.1 | 1.1 metni işlendi: `proto_minor` 1, `dialect_hash` `0x54F6FB66DEE796ED` (566 satır), `CMD_SIMPLE` türleri ve nötr sınıfa `PARAM_DISCARD`, 137 eşitlik, A1-K125 0. adım ve `adim` aralıkları | W5-K88; `docs/gorevler/inceleme/W5-param-zincir-2-sozlesme-rapor.md` |
 
 **2026-11-29 durumu (belge işi; karar günlüğü K35).** Tablodaki satırların tümü sözleşmelere küçük sürüm notu olarak işlendi: A1 1.0.2, A2 1.0.1, A3 1.0.2, A4 1.0.2, A6 1.0.1 (ayrıntı her sözleşmenin "Sürüm geçmişi"ndedir). Tabloda olmayıp aynı turda işlenenler: W5-K57 (A3), W5-K71 (A4), W5-K22 ve W5-K27 (d) (A4), W5-K26'nın çapraz notu (A1-K77); W4-ortak'tan W4-K27, K28 (2), K30 ve K19 (a) daraltması.
 - **Uygulama bekleyen notlar:** W5-K7 (A1-K64; `protocol/ida_link` biçimi bozuk daraltıcıyı hâlâ `LINK_BAD_FIELD` ile reddediyor; "biçim hatası ayrıca bildirilir" için telde alan tanımlı değil), W5-K5 (A1-K88; `sim/kopru` `FIRE` eşleştirmesini yapmıyor; denetim sırasındaki yeri ve "geçerlilik süresi" tanımlı değil), W5-K71 (A4-K55/K56; `core`).
