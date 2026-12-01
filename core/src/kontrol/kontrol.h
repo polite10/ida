@@ -64,8 +64,9 @@
  *     komutuyla yenilenmediklerinde (MANUAL, STABILIZE ve DEPTH_HOLD için aynı). Saat komut
  *     bağlamının now_w'sidir (GCS kalp atışı ve öteki arıza süreleriyle aynı saat). Süre
  *     dolunca davranış "eksen yok" durumudur: kipin kendi tutma davranışı sürer.
- *  3. Kabul edilen her ARM ve FAILSAFE_RESET komutunda (savunma derinliği; komut dağıtıcısı
- *     ida_kon_manual_birak'ı çağırır).
+ *  3. Gerçek geçiş yapan ARM (silahlılık 0 → 1) ve FAILSAFE_RESET'te (mandallı arıza kümesi ya
+ *     da arıza düzeyi değişti); etkisiz kabuller eksenlere dokunmaz (savunma derinliği; komut
+ *     dağıtıcısı ida_kon_manual_birak'ı çağırır).
  * Önceki kurallar (silahsızlanma, kip daraltması/değişimi, oturum sonu, HOLD ve üstü arıza,
  * GCS_1) değişmedi.
  */
@@ -234,7 +235,8 @@ void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *
 void ida_kon_manual_izle(ida_kon_t *k, const ida_emn_t *e, uint8_t fs, bool gcs_kayip,
                          int64_t now_ns);
 /* Saklı MANUAL eksenlerini koşulsuz bırakır (yalnız manual_var'ı 0'a götürür). Komut
-   dağıtıcısı kabul edilen ARM ve FAILSAFE_RESET'ten sonra çağırır (savunma derinliği). */
+   dağıtıcısı gerçek geçiş yapan ARM ve FAILSAFE_RESET'ten sonra çağırır (savunma derinliği;
+   etkisiz kabulde çağırmaz). */
 void ida_kon_manual_birak(ida_kon_t *k);
 /* MANUAL isteğini mevcut görev isteğine ekler (güdümün en az irtifa kapısından önce). Etkin
    acil durdurma kısıtlayanken istek eklenmez. */

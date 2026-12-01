@@ -8,6 +8,8 @@
 | Sınıf | **Emniyet zincirine komşu** (acil durdurmanın itkiye etkisi; ARM ve FAILSAFE_RESET'in yan etkisi). K20 gereği bağımsız kabul testi olmadan `main`'e birleştirilmez |
 | Doğrulamanın niteliği | Otomatik test yazılmadı ve koşturulmadı (K35). Doğrulama: tam PC derlemesi, kart yazılımı derlemesi (kart yüklenmedi), gerçek `ida_sim` ile kartsız SIL'de A3 üzerinden elle deneme (önce/sonra ikilisi), iki senaryoda bayt bayt gerileme karşılaştırması. **Elle deneme kabul testi değildir.** Sayılar "ölçüm, SIL, bu Mac"; her deneme tek koşudur, dağılım yoktur |
 
+> **Güncelleme (aynı gün, Sol dar denetimi sonrası):** kural 3 daraltıldı; artık yalnız gerçek geçişte uygulanır. Aşağıda §1 satır 3, §4.2'nin c2/c3 satırları ve §5 md. 1 ilk sürümü anlatır; güncel durum **§8**'dedir.
+
 ## 1. Ne yapıldı (madde başına)
 
 Üç kural da yalnız daraltır: yaptıkları tek yazma `ida_kon_t.manual_var`'ı 0'a götürmek ve (kural 2 için) kabul anını saklamaktır. Silah durumu, kip, arıza düzeyi, emniyet değerleri ve atış kontrol durumu bu işle hiçbir yerde yazılmaz.
@@ -102,3 +104,27 @@ Bütün denemelerde, iki ikilide de: `estop = 1` satırlarında nötr dışı `p
 ## 7. Bağımsız kabul testi için notlar (testi yazan, kodu yazandan bağımsızdır)
 
 Sınanması gereken davranışlar (yöntemi testi yazan seçer): (1) acil durdurmanın görüldüğü çağrıda `manual_var` düşer ve gevşemeden sonra yeni MANUAL olmadan operatör isteği üretilmez — step, tick, `IMU_REJECTED`, reddedilen çağrı ve `out = NULL` başlangıçlarının her biri için, basılı ve bayat acil için ayrı ayrı; (2) süre: 499 ms'de geçerli, 500 ms'de bırakılmış; yenilenen komut süreyi baştan başlatır; saklanmayan komut başlatmaz; üç kip; (3) kabul edilen ARM ve FAILSAFE_RESET (etkili ve etkisiz) bırakır, `DUPLICATE`/ret bırakmaz, aynı çağrıda ARM'dan **sonra** gelen MANUAL saklanır; (4) bozuk kabul anı: negatifse eksen bırakılır ve bütünlük hatası verilir, gelecekteyse yalnız bırakılır (bütünlük denetimi geleceği göremez: kontrol modülü çağrının saatini tutmaz); (5) MANUAL komutu içermeyen koşuların çıktısı değişmez.
+
+## 8. Sol dar denetimi sonrası (2026-12-01; mimar kararı: kural 3 yalnız gerçek geçişte)
+
+**Bulgu (Sol'un dar denetimi; mimarın aktardığı):** silahlı STABILIZE'da `[MANUAL(0,…,0), ARM]` dizisinde etkisiz kabul edilen ARM saklı sıfır hız isteğini bırakıyor, kip aynı adımda açı tutmaya dönüp düzeltici itki üretiyordu; önceki sürümde çıktı nötr kalıyordu. §5 md. 1'deki okumam ("kabul edilen her komut") bu yüzden reddedildi.
+
+**Değişiklik** (`core/src/cerceve/komut.c`, `ida_kom_isle`): dağıtıcı komuttan önce `c->emn.armed`, `c->gor.mandal` ve arıza düzeyini okur; `ida_kon_manual_birak` yalnız şu iki durumda çağrılır: kabul edilen ARM silahlılığı bu komutla 0 → 1 yaptıysa; kabul edilen FAILSAFE_RESET mandallı arıza kümesini ya da arıza düzeyini bu komutla değiştirdiyse. Etkisiz kabuller, `DUPLICATE` ve ret eksenlere dokunmaz. K1 (acil durdurma) ve K3 (500 ms) aynen kaldı. `kontrol.h` yorumları ve `core/TASARIM.md` §14 kural 3 güncellendi. Dağıtıcı silah ve arıza durumunu yalnız okur; `core/src/emniyet/*`, `core/src/atis/*` ve görev komut işleyicileri yine değişmedi.
+
+Not: silahsızdan silahlıya geçiren ARM anında saklı eksen zaten olamaz (silahsızken saklanmaz ve `ida_kon_manual_izle` bırakır); kuralın ARM kolu artık yalnız savunmadır. FAILSAFE_RESET kolu, HOLD altı düzeyde mandalı olan bir arıza temizlenirken saklı ekseni bırakır.
+
+**Derleme** (taban artık `a13f95f`; bu ağaçta önceki commit `52b31cc` birleşmiş durumda): PC `host-release` artımlı 133 adım (çekirdeğe bağlı bütün hedefler), 0 hata, 0 derleyici uyarısı; kart `fw-release` artımlı 87 adım, 0 hata, 0 uyarı, `ida_fw.elf` text 158 800 B (ilk turda 158 696 B; fark araya giren başka commit'lerin kart değişikliklerini de içerir, bu işe ayrıştırılmadı). Kart yüklenmedi. Testler koşturulmadı (K35).
+
+**Elle deneme (bir kez; SIL, aynı düzenek ve sürücü, `--sil-hiz 0.5`; ikili SHA-256 ilk 12: `da4f3020505a`):**
+
+| # | Deneme | Beklenen | Gözlenen | Sonuç |
+|---|---|---|---|---|
+| a1 | Akış kesilir; acil 0,2 s bas-bırak; yeni `manual` yok | Bırakınca itki dönmez | Acil 8,410, bırakma 8,615; 8,42–11,69 arası **655 satırın hepsi nötr**; yeni akışla 11,715'te nötr dışı, 11,740'ta 670 | Geçti (K1 değişmedi) |
+| c2 | Silahlı, akış + son `manual` (8,42); 20 ms sonra `arm` (etkisiz kabul) | **İtki sürer**; yalnız K3 keser | `arm` ACCEPTED (8,44); 8,40–8,90 arası **101 satırın hepsi 670** (kesinti yok); 8,915'te düşüş (son `manual`'ın ilk etkilediği satır 8,415 + 500 ms), 8,940'ta nötr | Geçti |
+| c3 | c2'nin `failsafe_reset`'li eşi (mandal yok: etkisiz kabul) | **İtki sürer**; yalnız K3 keser | ACCEPTED (8,44); 8,40–8,90 arası 101 satırın hepsi 670; 8,915'te düşüş, 8,940'ta nötr | Geçti |
+| d | `scenarios/z1.toml` ve `scenarios/gorev-acik-su-sil.toml`, `--sil-hiz 0 --csv` | Bayt bayt aynı | z1: `a13f95f` ikilisinin çıktısıyla `cmp` **aynı** (18 001 satır; ilk turdaki `bb614e3` çıktısıyla da aynı). Açık su: ilk turdaki çıktıyla `cmp` **aynı** (120 001 satır; `a13f95f` ikilisi ilk turun "sonra" ikilisiyle bayt bayt aynıdır, SHA-256 `30559b6c471f…`) | Geçti |
+
+Üç denemede de `estop = 1` ve `armed = 0` satırlarında nötr dışı çıktı 0; kart hiçbir komutu reddetmedi.
+
+**Bu turda doğrulanmayanlar:** Sol'un bulduğu dizinin kendisi (silahlı STABILIZE'da aynı çağrıda `[MANUAL(0,…,0), ARM]`) A3'ten yeniden üretilmedi; c2 aynı kod yolunu MANUAL kipinde ve ardışık çağrılarda gösterir. Gerçek geçiş kolları (0 → 1 silahlanma; mandal temizleyen FAILSAFE_RESET) saklı eksenle birlikte koşturulmadı: ilki erişilemez, ikincisi için mandallı ama HOLD altı bir arıza kurmak gerekir (denenmedi). §6'daki öteki maddeler geçerlidir; §7 (3) şöyle okunmalı: gerçek geçiş yapan ARM/FAILSAFE_RESET bırakır, **etkisiz kabul, `DUPLICATE` ve ret bırakmaz**.
+

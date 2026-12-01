@@ -224,6 +224,10 @@ void ida_kom_isle(ida_core_t *c, const ida_in_t *in, const ida_komut_baglam_t *b
             continue;
         }
         dedup_ekle(&c->cer, cmd->cmd_id);
+        /* Kural 3'ün (aşağıda) geçiş ölçütü için komuttan önceki silah ve arıza durumu. */
+        const bool armed0 = c->emn.armed;
+        const uint32_t mandal0 = c->gor.mandal;
+        const uint8_t fs0 = ida_gor_fs_duzey(&c->gor);
         /* (2) genişleticilerin genel önceliği (4.14). */
         if (ida_kom_genisletici(cmd)) {
             if (b->daraldi) {
@@ -240,14 +244,24 @@ void ida_kom_isle(ida_core_t *c, const ida_in_t *in, const ida_komut_baglam_t *b
         } else {
             sahibine_ver(c, in, b, cmd, r, indis);
         }
-        /* Savunma derinliği (W5-cekirdek-manual-emniyet kural 3; EMNİYET; yalnız daraltır):
-           kabul edilen her ARM ve FAILSAFE_RESET saklı MANUAL eksenlerini bırakır; silahlanma
-           ya da arıza sıfırlama eski operatör isteğini geri getirmez. Silahlandırma ve arıza
-           mantığına dokunmaz: yalnız kontrolün saklı isteğine yazar. */
-        if ((r->ack == (uint8_t)IDA_ACK_ACCEPTED) &&
-            ((cmd->type == (uint8_t)IDA_CMD_ARM) ||
-             (cmd->type == (uint8_t)IDA_CMD_FAILSAFE_RESET))) {
-            ida_kon_manual_birak(&c->kon);
+        /* Savunma derinliği (W5-cekirdek-manual-emniyet kural 3; EMNİYET): yalnız GERÇEK geçişte
+           saklı MANUAL eksenleri bırakılır; silahlanma ya da arıza sıfırlama eski operatör
+           isteğini geri getirmez. ARM: silahlılık bu komutla 0 → 1 olduysa. FAILSAFE_RESET:
+           mandallı arıza kümesi ya da arıza düzeyi bu komutla değiştiyse. Etkisiz kabuller
+           (zaten silahlıyken ARM, temizlenecek mandal yokken FAILSAFE_RESET), YINELEME ve ret
+           eksenlere dokunmaz (mimar kararı, Sol dar denetimi: etkisiz ARM saklı sıfır hız
+           isteğini bırakınca STABILIZE açı tutmaya dönüp düzeltici itki üretiyordu).
+           Silahlandırma ve arıza mantığına dokunmaz: o durumu yalnız okur, yalnız kontrolün
+           saklı isteğine yazar. */
+        if (r->ack == (uint8_t)IDA_ACK_ACCEPTED) {
+            const bool silahlandi =
+                (cmd->type == (uint8_t)IDA_CMD_ARM) && !armed0 && c->emn.armed;
+            const bool ariza_degisti =
+                (cmd->type == (uint8_t)IDA_CMD_FAILSAFE_RESET) &&
+                ((c->gor.mandal != mandal0) || (ida_gor_fs_duzey(&c->gor) != fs0));
+            if (silahlandi || ariza_degisti) {
+                ida_kon_manual_birak(&c->kon);
+            }
         }
         if (r->ack == (uint8_t)IDA_ACK_REJECTED) {
             deger_kimligi(r, cmd);
