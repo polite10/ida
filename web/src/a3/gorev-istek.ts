@@ -78,7 +78,8 @@ export function gorevMetniniOku(metin: string): { ogeler: unknown[]; kaynak: str
   try {
     ham = JSON.parse(metin);
   } catch (h) {
-    return { hata: `JSON okunamadı: ${h instanceof Error ? h.message : String(h)}` };
+    // Tarayıcının ayrıştırıcı iletisi İngilizcedir: Türkçe kısa ileti öne, motor iletisi ayrıntı olarak sona.
+    return { hata: `JSON okunamadı: yapıştırılan metin geçerli JSON değil (eksik virgül, tırnak ya da parantez olabilir). Ayrıntı (tarayıcının iletisi): ${h instanceof Error ? h.message : String(h)}` };
   }
   return gorevOgeleriniCikar(ham);
 }

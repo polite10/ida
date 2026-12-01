@@ -10,11 +10,13 @@
 // `gorev_ogesi` senaryodaki `gorev.ogeler` dizisinin sıfır tabanlı sırasıdır. Panel
 // planı senaryodan, ilerlemeyi karttan okur; ikisini yalnız sıra numarası bağlar.
 
+import { kayittanMi } from '../a3/cerceve';
 import { A3Hatasi } from '../a3/http';
 import { siraYeni } from '../a3/sira';
 import { aracNedHizi, euler, sayi, simZamani, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kanvasBoyutla, kart, okuma, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
+import { kaynakIsareti } from '../ortak/kaynak';
 import { gorevKumandaPaneli } from './gorev-kumanda-paneli';
 
 interface YolNoktasi {
@@ -170,7 +172,18 @@ panelBaslat(
       ),
     );
 
-    const bilgi = kart('Araç');
+    // Kayıttan izleme (A3-K112): araç kutusundaki konum ve harita izi kayıttan gelir; başlıkta işaretlenir.
+    // Kutu hem yer gerçeğini (fizik/durum) hem kart kestirimini (kart/durum) gösterir: iki kanalın
+    // birleşik durumu tek rozeti sürer (biri kayıttansa rozet açık kalır, iki kanal birbirini ezmez).
+    const aracKaynak = kaynakIsareti();
+    let fizikKaynak: 'canli' | 'kayittan' | 'yok' | null = null;
+    let kartKaynak: 'canli' | 'kayittan' | 'yok' | null = null;
+    const aracKaynakGuncelle = (): void => {
+      if (fizikKaynak === 'kayittan' || kartKaynak === 'kayittan') aracKaynak.kayittan();
+      else if (fizikKaynak === 'canli' || kartKaynak === 'canli') aracKaynak.gizle();
+      else if (fizikKaynak === 'yok' || kartKaynak === 'yok') aracKaynak.yok();
+    };
+    const bilgi = kart('Araç', aracKaynak.cip);
     bilgi.kok.classList.add('harita-bilgi', 'yuzen');
     const oKuzey = okuma('Kuzey', 'm');
     const oDogu = okuma('Doğu', 'm');
@@ -363,6 +376,8 @@ panelBaslat(
     b.abone(
       'fizik/durum',
       (c) => {
+        fizikKaynak = kayittanMi(c) ? 'kayittan' : 'canli';
+        aracKaynakGuncelle();
         canliHedef.clear();
         for (const g of c.yuk.govdeler) {
           if (g.tur === 0) {
@@ -378,9 +393,12 @@ panelBaslat(
       25,
       () => {
         // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki araç konumu ve izi canlı gibi kalmasın.
+        fizikKaynak = 'yok';
+        aracKaynakGuncelle();
         arac = null;
         canliHedef.clear();
         gercekIz.temizle();
+        bilgiGuncelle();
         kirli = true;
       },
     );
@@ -388,6 +406,8 @@ panelBaslat(
     b.abone(
       'kart/durum',
       (c) => {
+        kartKaynak = kayittanMi(c) ? 'kayittan' : 'canli';
+        aracKaynakGuncelle();
         // `gorev_durumu` null: kart henüz durum bildirmedi ("yok") ya da sunucu alanı taşımıyor
         // (`kanal_surumu` 1; A3-K19). Değer listesi dışındaki durum da veri sayılmaz (A3-K24).
         // `gorev_ogesi` yalnız durumla birlikte anlamlıdır.
@@ -412,10 +432,13 @@ panelBaslat(
       },
       25,
       () => {
+        kartKaynak = 'yok';
+        aracKaynakGuncelle();
         kestirim = null;
         kestirimIz.temizle();
         gorevDurumu = gorevOgesi = null;
         gorevOzetiniYaz();
+        bilgiGuncelle();
         kirli = true;
       },
     );
@@ -829,6 +852,13 @@ panelBaslat(
         oYon.ayarla(yonDerece(arac.yon), kestirim?.yon != null ? `kart ${yonDerece(kestirim.yon)}` : 'kart —');
         oHiz.ayarla(sayi(arac.hiz, 2));
         oFark.ayarla(kestirim ? sayi(Math.hypot(kestirim.n - arac.n, kestirim.e - arac.e), 2) : '—', 'yatay');
+      } else {
+        oKuzey.ayarla('—', kestirim ? `kart ${sayi(kestirim.n, 2)}` : 'kart —');
+        oDogu.ayarla('—', kestirim ? `kart ${sayi(kestirim.e, 2)}` : 'kart —');
+        oDerinlik.ayarla('—');
+        oYon.ayarla('—', kestirim?.yon != null ? `kart ${yonDerece(kestirim.yon)}` : 'kart —');
+        oHiz.ayarla('—');
+        oFark.ayarla('—', 'yatay');
       }
       yaz(izNot, `iz ${sayi(gercekIz.uzunluk(), 1)} m · sim ${simZamani(simT)}`);
     }

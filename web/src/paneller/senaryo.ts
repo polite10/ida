@@ -231,7 +231,9 @@ panelBaslat(
         case 'uygulandi':
           mesaj(eylemIleti, `${yukleme.ad} yüklendi.`, 'iyi');
           void yukluYenile();
-          void onDenetimYenile();
+          // Ön denetim raporu `baslat` komutunun ürünüdür; yeni senaryo için henüz yok. Sunucudaki son rapor
+          // önceki senaryonun koşusundandır: yeniden okunmaz, kart temizlenir.
+          onDenetimTemizle();
           break;
         case 'reddedildi':
           mesaj(eylemIleti, `Yüklenmedi: ${kayit.ileti}`, 'kotu');
@@ -286,9 +288,19 @@ panelBaslat(
     }
 
     // ---- Ön denetim ----
+    // Her temizleme ya da yenileme bir nesil açar; eski nesilden gelen yanıt kartı ezmez.
+    let odNesli = 0;
+    function onDenetimTemizle(): void {
+      ++odNesli;
+      odOzet.replaceChildren();
+      odTablo.replaceChildren(el('div', { class: 'senaryo-ileti' }, 'Henüz ön denetim yok: yeni senaryo yüklendi; rapor Başlat komutundan sonra gelir.'));
+    }
+
     async function onDenetimYenile(): Promise<void> {
+      const nesil = ++odNesli;
       try {
         const r: OnDenetimRaporu = await http.onDenetim();
+        if (nesil !== odNesli) return;
         odOzet.replaceChildren(
           el('span', { class: `cip ${r.sonuc === 'gecti' ? 'iyi' : 'kotu'}` }, r.sonuc === 'gecti' ? 'GEÇTİ' : 'KALDI'),
           el('span', { class: 'senaryo-ozet-metin' }, `kip ${r.kip}${r.olusturma_utc ? ' · ' + r.olusturma_utc : ''}`),
@@ -313,6 +325,7 @@ panelBaslat(
         t.append(g);
         odTablo.replaceChildren(t);
       } catch (h) {
+        if (nesil !== odNesli) return;
         odOzet.replaceChildren();
         odTablo.replaceChildren(
           el(
@@ -336,10 +349,11 @@ panelBaslat(
       }
     });
     b.olaylar((o) => {
-      if (o.gecmisten) return;
+      if (o.gecmisten || o.kaynak_kayit) return;
       if (o.tur === 'senaryo_yuklendi') {
         yok.cozumlenmis = false;
         void yukluYenile();
+        onDenetimTemizle();
       }
       if (o.tur === 'on_denetim_sonucu') void onDenetimYenile();
     });

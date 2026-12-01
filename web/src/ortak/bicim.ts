@@ -156,3 +156,35 @@ export const OTOPILOT_KIPLERI: Readonly<Record<number, string>> = {
 export function buyuk(s: string): string {
   return s.toLocaleUpperCase('tr-TR');
 }
+
+/**
+ * Katalogdaki enum adları ASCII yazılmıştır ("kapali", "kosuyor"); ekranda büyütülmeden önce
+ * Türkçe harfleriyle yazılmalıdır (aksi halde "KAPALİ", "KOSUYOR" çıkar).
+ */
+const OTURUM_ADLARI: Record<string, string> = {
+  kapali: 'Kapalı',
+  el_sikisma: 'El sıkışma',
+  hazir: 'Hazır',
+  kosuyor: 'Koşuyor',
+  kopuk: 'Kopuk',
+  uygulanamaz: 'Uygulanamaz',
+};
+
+/** A1 oturumu enum adının Türkçe ekran yazımı (bilinmeyen ad olduğu gibi, `_` boşluğa çevrilerek). */
+export function oturumAdi(ad: string): string {
+  return OTURUM_ADLARI[ad] ?? ad.replaceAll('_', ' ');
+}
+
+const ARIZA_SINIF_ADLARI: Record<string, string> = {
+  sensor: 'Sensör',
+  aktuator: 'Aktüatör',
+  guc: 'Güç',
+  baglanti: 'Bağlantı',
+  protokol: 'Protokol',
+  sistem: 'Sistem',
+};
+
+/** Arıza sınıfı enum adının Türkçe ekran yazımı. */
+export function arizaSinifAdi(ad: string): string {
+  return ARIZA_SINIF_ADLARI[ad] ?? ad;
+}

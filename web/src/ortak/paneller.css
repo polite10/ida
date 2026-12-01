@@ -862,6 +862,22 @@
   display: grid;
   gap: 2px;
 }
+/* Dosya listesi kartı: uzun liste kendi içinde kaydırılır; Doğrula / Yükle düğmeleri ve iletiler
+   kartın görünür alanında kalır (liste 12+ dosyada düğmeleri kaydırılmış alana itiyordu). */
+.senaryo-izgara .a-liste .kart-govde {
+  display: flex;
+  flex-direction: column;
+}
+.senaryo-izgara .a-liste .senaryo-liste {
+  flex: 1 1 auto;
+  min-height: 72px;
+  overflow: auto;
+  align-content: start;
+}
+.senaryo-izgara .a-liste .senaryo-eylem,
+.senaryo-izgara .a-liste .senaryo-ileti {
+  flex: none;
+}
 .senaryo-oge {
   display: flex;
   align-items: baseline;

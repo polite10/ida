@@ -16,26 +16,35 @@ export interface KaynakIsareti {
   cip: HTMLElement;
   /** Her çerçevede çağrılır; çerçeve kayıttansa rozet görünür. */
   cerceve(c: Pick<Cerceve, 'baslik'>): void;
+  /** Kayıttan işareti gösterir (birden çok kanalı birleştiren kartlar için). */
+  kayittan(): void;
   /** Kanalın değeri atıldığında çağrılır (izleme bitti, canlı değer gelmedi). */
   yok(): void;
+  /** Rozeti gizler: izleme bitti ve kart canlı değerini sunucudan başka yoldan yeniden aldı. */
+  gizle(): void;
 }
 
 export function kaynakIsareti(): KaynakIsareti {
   const cip = el('span', { class: 'cip uyari kaynak-cip', hidden: true, role: 'status' });
+  const kayittanGoster = (): void => {
+    cip.hidden = false;
+    yaz(cip, KAYITTAN_METNI);
+    cip.title = 'Bu değerler kayıttan izleme sırasında kayıttan yayınlandı (A3-K112); aracın ve sunucunun şu anki durumu değildir.';
+  };
   return {
     cip,
     cerceve(c) {
-      const kayittan = kayittanMi(c);
-      cip.hidden = !kayittan;
-      if (kayittan) {
-        yaz(cip, KAYITTAN_METNI);
-        cip.title = 'Bu değerler kayıttan izleme sırasında kayıttan yayınlandı (A3-K112); aracın ve sunucunun şu anki durumu değildir.';
-      }
+      if (kayittanMi(c)) kayittanGoster();
+      else cip.hidden = true;
     },
+    kayittan: kayittanGoster,
     yok() {
       cip.hidden = false;
       yaz(cip, DEGER_YOK_METNI);
       cip.title = 'İzleme bitti; kayıttan kalan değer atıldı. Sunucu bu kanal için canlı değer bildirmedi.';
+    },
+    gizle() {
+      cip.hidden = true;
     },
   };
 }

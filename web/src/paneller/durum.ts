@@ -4,7 +4,7 @@ import type { Cerceve } from '../a3/cerceve';
 import type { OnDenetimRaporu } from '../a3/iletiler';
 import { YUKLER, type YukFizikDurum, type YukKartDurum } from '../a3/katalog';
 import type { OlayKaydi } from '../a3/olay';
-import { OTOPILOT_KIPLERI, aracNedHizi, bayt, buyuk, euler, isaretli, sayi, simZamani, sure_ns, tamsayi, yonDerece } from '../ortak/bicim';
+import { OTOPILOT_KIPLERI, aracNedHizi, arizaSinifAdi, bayt, buyuk, euler, isaretli, oturumAdi, sayi, simZamani, sure_ns, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kart, okuma, sinifSec, yaz } from '../ortak/dom';
 import { olayGunlugu } from '../ortak/gunluk';
 import { kaynakIsareti } from '../ortak/kaynak';
@@ -133,8 +133,9 @@ panelBaslat(
     gz.govde.classList.add('sifir');
 
     // ---- Etkin arızalar ----
+    const arizaKaynak = kaynakIsareti();
     const arizaSayi = el('span', { class: 'cip notr' }, '0');
-    const ariza = kart('Etkin arızalar', arizaSayi);
+    const ariza = kart('Etkin arızalar', arizaKaynak.cip, arizaSayi);
     const arizaGovde = el('tbody');
     ariza.govde.classList.add('sifir', 'kaydir');
     ariza.govde.append(
@@ -308,7 +309,7 @@ panelBaslat(
       'baglanti/durum',
       (c) => {
         const y = c.yuk;
-        yaz(satirlar.get('A1 oturumu')!, y.a1_oturum === 255 ? 'uygulanamaz (SIL)' : `${buyuk(OTURUM[y.a1_oturum] ?? String(y.a1_oturum))} · oturum ${y.sess}`);
+        yaz(satirlar.get('A1 oturumu')!, y.a1_oturum === 255 ? 'uygulanamaz (SIL)' : `${buyuk(oturumAdi(OTURUM[y.a1_oturum] ?? String(y.a1_oturum)))} · oturum ${y.sess}`);
         const e = y.emulator.find((x) => x.yon === 1);
         yaz(satirlar.get('Emülatör kuyruğu (araç→yer)')!, e ? bayt(e.kuyruk_bayt) : '—');
         yaz(satirlar.get('Bu bağlantı: ezilen / düşen')!, `${tamsayi(y.bu_baglanti_ezilen_durum)} / ${tamsayi(y.bu_baglanti_dusen_dizi)}`);
@@ -323,11 +324,13 @@ panelBaslat(
     }, 1000);
 
     const arizaYok = (): void => {
+      arizaKaynak.yok();
       yaz(arizaSayi, '—');
       sinifSec(arizaSayi, ['uyari', 'notr'], 'notr');
       arizaGovde.replaceChildren(el('tr', null, el('td', { colspan: '4', class: 'yok' }, 'Canlı değer yok (izleme bitti)')));
     };
     b.abone('ariza/etkin', (c) => {
+      arizaKaynak.cerceve(c);
       const liste = c.yuk.arizalar;
       yaz(arizaSayi, String(liste.length));
       sinifSec(arizaSayi, ['uyari', 'notr'], liste.length > 0 ? 'uyari' : 'notr');
@@ -341,7 +344,7 @@ panelBaslat(
                   title: `kaynak ${f.kaynak === 0 ? 'senaryo' : 'elle'} · başlangıç adımı ${f.baslangic_adimi}${f.bitis_adimi === null ? ' · süresiz' : ` · bitiş adımı ${f.bitis_adimi}`}`,
                 },
                 el('td', { class: 'sabit' }, f.fault_id),
-                el('td', null, ARIZA_SINIF[f.sinif] ?? String(f.sinif)),
+                el('td', null, arizaSinifAdi(ARIZA_SINIF[f.sinif] ?? String(f.sinif))),
                 el('td', { class: 'sabit' }, f.tur),
                 el('td', { class: 'sabit' }, f.hedef),
               ),
@@ -350,9 +353,23 @@ panelBaslat(
     }, undefined, arizaYok);
 
     // Ön denetim raporu: ilk açılışta ve her `on_denetim_sonucu` olayında HTTP'den alınır (A3-K62).
+    // Yeni senaryo yüklendiğinde (`senaryo_yuklendi`) önceki koşunun raporu temizlenir (B7).
+    let odNesli = 0;
+    let odTemiz = false;
+    const onDenetimTemizle = (): void => {
+      ++odNesli;
+      odTemiz = true;
+      yaz(odCip, 'YOK');
+      sinifSec(odCip, ['iyi', 'kotu', 'notr'], 'notr');
+      odListe.replaceChildren();
+      od.bas.title = 'Yeni senaryo yüklendi; ön denetim raporu Başlat komutundan sonra gelir.';
+    };
     const onDenetimYukle = async (): Promise<void> => {
+      const nesil = ++odNesli;
+      odTemiz = false;
       try {
         const r: OnDenetimRaporu = await b.http.onDenetim();
+        if (nesil !== odNesli) return;
         yaz(odCip, r.sonuc === 'gecti' ? 'GEÇTİ' : 'KALDI');
         sinifSec(odCip, ['iyi', 'kotu', 'notr'], r.sonuc === 'gecti' ? 'iyi' : 'kotu');
         const renk: Record<string, string> = { gecti: 'iyi', kaldi: 'kotu', uyari: 'uyari', atlandi: 'notr' };
@@ -370,15 +387,23 @@ panelBaslat(
         );
         od.bas.title = `Rapor ${r.rapor_kimligi} · ${r.kip}`;
       } catch {
+        if (nesil !== odNesli) return;
         yaz(odCip, 'YOK');
         sinifSec(odCip, ['iyi', 'kotu', 'notr'], 'notr');
+        odListe.replaceChildren();
+        od.bas.title = '';
       }
     };
+    let bagliydi = false;
     b.durumDinle((bi) => {
-      if (bi.durum === 'bagli') void onDenetimYukle();
+      const bagli = bi.durum === 'bagli';
+      if (bagli && !bagliydi) void onDenetimYukle();
+      bagliydi = bagli;
     });
     b.olaylar((o: OlayKaydi) => {
-      if (o.tur === 'on_denetim_sonucu' && !o.gecmisten) void onDenetimYukle();
+      if (o.kaynak_kayit) return;
+      if (o.tur === 'senaryo_yuklendi') onDenetimTemizle();
+      else if (o.tur === 'on_denetim_sonucu' && (!o.gecmisten || odTemiz)) void onDenetimYukle();
     });
   },
   { gecmisOlay: 200 },

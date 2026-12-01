@@ -7,7 +7,7 @@ import { EmniyetIstekleri } from '../a3/emniyet-istek';
 import { KomutYoneticisi } from '../a3/komut';
 import { acilDurdurmaSeridi } from './acil';
 import { calismaDenetimi } from './denetim';
-import { buyuk, durumAdi, kipAdi, sayi, simZamani, sure_ns, tamsayi } from './bicim';
+import { buyuk, durumAdi, kipAdi, oturumAdi, sayi, simZamani, sure_ns, tamsayi } from './bicim';
 import { el, sinifSec, yaz } from './dom';
 
 export type PanelAdi = 'durum' | 'grafik' | 'harita' | 'sonar' | 'atis' | 'emniyet' | 'senaryo' | 'ariza' | 'kayit' | 'parametreler';
@@ -159,8 +159,9 @@ function durumSeridi(b: A3Baglanti, sahteRozet: HTMLElement): { kok: HTMLElement
     gecerlilik.kok.title = nedenler.length > 0 ? 'Geçersizlik nedenleri: ' + nedenler.join(', ') : 'Çalıştırma zamanlama bakımından geçerli';
     const ot = OTURUM_ADLARI[y.a1_oturum] ?? String(y.a1_oturum);
     oturum.kok.hidden = y.a1_oturum === 255;
-    yaz(oturum.deger, buyuk(ot.replace('_', ' ')));
+    yaz(oturum.deger, buyuk(oturumAdi(ot)));
     yaz(run.deger, y.run_id === '' ? '—' : y.run_id);
+    if (run.deger.title !== y.run_id) run.deger.title = y.run_id; // kısaltılırsa tam değer ipucunda
   });
 
   b.abone('sayac/gercek_zaman', (c) => {

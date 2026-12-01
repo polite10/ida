@@ -6,11 +6,12 @@
 // sensörler başlıktaki ölçüm/gönderim zamanıyla çizilir (A3-K26).
 
 import uPlot from 'uplot';
-import type { Cerceve } from '../a3/cerceve';
+import { kayittanMi, type Cerceve } from '../a3/cerceve';
 import type { KanalAdi, KanalYuku } from '../a3/katalog';
 import { dondur, euler, saniye, sayi } from '../ortak/bicim';
 import { depoOku, depoYaz, el, kart, renk } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
+import { kaynakIsareti, type KaynakIsareti } from '../ortak/kaynak';
 import { AZAMI_SANIYE, Tampon } from './grafik-tampon';
 
 type Rol = 'gercek' | 'kestirim' | 'olcum' | `kat${number}`;
@@ -263,6 +264,61 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
   let sonRun = '';
   let kirli = true;
 
+  interface Cizim {
+    o: Olcu;
+    kok: HTMLElement;
+    alan: HTMLElement;
+    u: uPlot;
+    sira: number[];
+    isaret: KaynakIsareti;
+  }
+  let cizimler: Cizim[] = [];
+  let boyutZamanlayici: ReturnType<typeof setTimeout> | null = null;
+  function boyutlaPlanla(): void {
+    if (boyutZamanlayici !== null) clearTimeout(boyutZamanlayici);
+    boyutZamanlayici = setTimeout(() => {
+      boyutla();
+      kirli = true;
+    }, 60);
+  }
+
+  // Kayıttan izleme (A3-K112): eğriler kayıttaki değerleri gösterir; her grafik kartının başlığı
+  // kendi kaynak kanallarının birleşik durumuna göre bunu işaretler. Kartlar seçime göre yeniden
+  // kurulur: kanal durumları saklanır, yeni karta da hemen uygulanır.
+  const kanalKaynak = new Map<KanalAdi, 'canli' | 'kayittan' | 'yok'>();
+  const isaretUygula = (i: KaynakIsareti, o: Olcu): string => {
+    let canli = false;
+    let yok = false;
+    for (const kay of o.kaynaklar) {
+      const d = kanalKaynak.get(kay.kanal);
+      if (d === 'kayittan') {
+        i.kayittan();
+        return 'k';
+      }
+      if (d === 'canli') canli = true;
+      else if (d === 'yok') yok = true;
+    }
+    if (canli) {
+      i.gizle();
+      return 'c';
+    }
+    if (yok) {
+      i.yok();
+      return 'y';
+    }
+    i.gizle();
+    return '';
+  };
+  // Rozet görününce kart başlığı satır kırıp uzayabilir: görünür rozet imzası değişince grafik alanı yeniden ölçülür.
+  let sonKaynakImzasi = '';
+  const isaretleriGuncelle = (): void => {
+    let imza = '';
+    for (const c of cizimler) imza += `${isaretUygula(c.isaret, c.o)}|`;
+    if (imza === sonKaynakImzasi) return;
+    sonKaynakImzasi = imza;
+    boyutlaPlanla();
+  };
+
   b.abone('calistirma/durum', (c) => {
     if (c.yuk.run_id !== sonRun) {
       sonRun = c.yuk.run_id;
@@ -285,6 +341,8 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
     b.abone(
       kanal,
       (c) => {
+        kanalKaynak.set(kanal, kayittanMi(c) ? 'kayittan' : 'canli');
+        isaretleriGuncelle();
         for (const { o, kaynak, sutun } of liste) {
           const r = kaynak.al(c as never);
           if (r === null || !Number.isFinite(r.t)) continue;
@@ -296,6 +354,8 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
       HZ[kanal] ?? 10,
       () => {
         // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki eğriler canlı veriyle karışmasın.
+        kanalKaynak.set(kanal, 'yok');
+        isaretleriGuncelle();
         for (const t of tamponlar.values()) t.temizle();
         sonX = 0;
         kirli = true;
@@ -304,20 +364,13 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
   }
 
   // ---- Grafikler ----
-  interface Cizim {
-    o: Olcu;
-    kok: HTMLElement;
-    alan: HTMLElement;
-    u: uPlot;
-    sira: number[];
-  }
-  let cizimler: Cizim[] = [];
-
   const eksenRengi = renk('--metin-3');
   const izgaraRengi = 'rgba(160, 180, 200, 0.07)';
 
   function grafikKur(o: Olcu, yukseklik: number): Cizim {
-    const kk = kart(o.ad, el('span', { class: 'kart-not sabit' }, o.birim));
+    const isaret = kaynakIsareti();
+    isaretUygula(isaret, o);
+    const kk = kart(o.ad, isaret.cip, el('span', { class: 'kart-not sabit' }, o.birim));
     kk.kok.classList.add('grafik-kart');
     const alan = el('div', { class: 'grafik-alani' });
     kk.govde.append(alan);
@@ -375,7 +428,7 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
       [[], ...o.seriler.map(() => [])] as uPlot.AlignedData,
       alan,
     );
-    return { o, kok: kk.kok, alan, u, sira };
+    return { o, kok: kk.kok, alan, u, sira, isaret };
   }
 
   function yerlestir(): void {
@@ -384,6 +437,7 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
       c.kok.remove();
     }
     cizimler = [];
+    sonKaynakImzasi = '';
     grafikler.replaceChildren();
     const secilen = OLCULER.filter((o) => secili.has(o.id));
     if (secilen.length === 0) {
@@ -391,6 +445,7 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
       return;
     }
     cizimler = secilen.map((o) => grafikKur(o, 100));
+    sonKaynakImzasi = cizimler.map((c) => `${isaretUygula(c.isaret, c.o)}|`).join('');
     boyutla();
     kirli = true;
   }
@@ -431,13 +486,6 @@ panelBaslat('grafik', ({ baglanti: b, icerik }) => {
   };
   requestAnimationFrame(dongu);
 
-  let boyutZamanlayici: ReturnType<typeof setTimeout> | null = null;
-  new ResizeObserver(() => {
-    if (boyutZamanlayici !== null) clearTimeout(boyutZamanlayici);
-    boyutZamanlayici = setTimeout(() => {
-      boyutla();
-      kirli = true;
-    }, 60);
-  }).observe(grafikler);
+  new ResizeObserver(boyutlaPlanla).observe(grafikler);
   yerlestir();
 });

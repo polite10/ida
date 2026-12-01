@@ -13,6 +13,10 @@
 //    `izleme_durumu` olayını okur.
 //  - İzleme komutları çalıştırma kontrolü komutlarıdır (A3-K123): `beklenen_run_id` ve
 //    `beklenen_durum_rev` ekranın gösterdiği (sunucunun son bildirdiği) değerlerden gider.
+//  - Uygulanan her komut `durum_rev`'i artırır (A3-K122). Panelin kendi komutları ardışık gönderilirken
+//    ikinci komut birincinin artırdığı revizyonu duymadan giderse sunucu onu reddeder: komutlar sıraya girer;
+//    sıradaki komut, öncekinin sonucu gelene ve sunucu yeni revizyonu `calistirma/durum`'da bildirene kadar
+//    (en çok birkaç saniye) bekler. Revizyon tahmin edilmez (`+1` yok); gönderilen hep sunucunun son bildirdiğidir.
 //  - Sonuç izleme: 202 yalnız "kuyrukta" demektir; nihai sonuç `komut_sonucu` olayıyla gelir, olay
 //    kaçarsa `GET /komutlar/{komut_no}` sorulur (A3-K56, K60). Süre sınırı ya da kopmada sonuç
 //    "bilinmiyor"dur. Hiçbir istek kendiliğinden yinelenmez.
@@ -269,14 +273,35 @@ export class KayitKomutTakibi {
 
   /**
    * İsteği gönderir ve kaydı sonuçlanana kadar izler; söz hiç reddedilmez. Aynı komut yanıt
-   * beklerken ikinci kez gönderilmez (çift tıklama).
+   * beklerken ikinci kez gönderilmez (çift tıklama). `hazirla` verilirse HTTP isteği ve istek
+   * süre sınırı (`istekSureMs`) hazırlık bittikten sonra başlar; hazırlık yerel bir engel dönerse
+   * istek gönderilmeden kayıt "reddedildi" ile kapatılır.
    */
-  async gonder(komut: KayitKomutAdi, ozet: string, ek: Readonly<Record<string, unknown>>, istek: () => Promise<YanitKuyrukta>): Promise<KayitKomutKaydi> {
+  async gonder(
+    komut: KayitKomutAdi,
+    ozet: string,
+    ek: Readonly<Record<string, unknown>>,
+    istek: () => Promise<YanitKuyrukta>,
+    hazirla?: () => Promise<{ kod: string; ileti: string } | null>,
+  ): Promise<KayitKomutKaydi> {
     if (this.kapali) throw new Error('kayıt komut izleyicisi kapatıldı');
     if (this.kayitlar_.some((k) => k.komut === komut && k.asama === 'gonderiliyor')) {
       return this.engelle(komut, 'gonderiliyor', 'Aynı komut zaten gönderiliyor; yanıt bekleniyor.', ozet, ek);
     }
     const k = this.yeni(komut, ozet, ek);
+    if (hazirla !== undefined) {
+      const engel = await hazirla();
+      if (this.kapali) {
+        k.gonderildi_mi = false;
+        this.bitir(k, 'reddedildi', 'kapatildi', 'İzleyici kapatıldı; komut gönderilmedi.', null);
+        return k;
+      }
+      if (engel !== null) {
+        k.gonderildi_mi = false;
+        this.bitir(k, 'reddedildi', engel.kod, engel.ileti, null);
+        return k;
+      }
+    }
     let zamanlayici: ReturnType<typeof setTimeout> | undefined;
     const sureAsimi = new Promise<'zaman_asimi'>((coz) => {
       zamanlayici = setTimeout(() => coz('zaman_asimi'), this.ayar.istekSureMs);
@@ -473,9 +498,30 @@ function runIdDenetle(runId: string): void {
   if (!RUN_ID_DESENI.test(runId)) throw new A3Hatasi('gecersiz_deger', `run_id biçimi geçersiz: ${runId}`, null);
 }
 
+/** Önceki komut uygulandıktan sonra sunucunun yeni `durum_rev`'i bildirmesi için en uzun bekleme (ms). */
+const REVIZYON_BEKLEME_MS = 3_000;
+const REVIZYON_YOKLAMA_MS = 25;
+/** Önceki komutun sonucu bundan eskiyse yeni revizyon çoktan bildirilmiştir: beklenmez (ms). */
+const ONCEKI_TAZELIK_MS = 10_000;
+
+interface BeklenenDurum {
+  run_id: string | null;
+  durum_rev: number;
+}
+
+/** `beklenen`: komutun gönderirken kullandığı durum; henüz gönderilmediyse null. */
+interface OncekiKomut {
+  sonuc: Promise<KayitKomutKaydi | null>;
+  beklenen: BeklenenDurum | null;
+}
+
 export class KayitIstekleri {
   /** İzleme komutlarının sonuç izleyicisi (panel `takip.dinle` ile okur). */
   readonly takip: KayitKomutTakibi;
+  /** Son gönderilen izleme komutu: sonucu ve gönderirken kullandığı `run_id`/`durum_rev`. */
+  private onceki: OncekiKomut | null = null;
+  private kapali = false;
+  private readonly bekleyenUyan = new Set<() => void>();
 
   constructor(
     private readonly baglanti: A3Baglanti,
@@ -486,6 +532,9 @@ export class KayitIstekleri {
   }
 
   kapat(): void {
+    this.kapali = true;
+    for (const uyan of [...this.bekleyenUyan]) uyan();
+    this.bekleyenUyan.clear();
     this.takip.kapat();
   }
 
@@ -563,13 +612,110 @@ export class KayitIstekleri {
   }
 
   private izlemeKomutu(komut: KayitKomutAdi, yol: string, ozet: string, ek: Record<string, unknown> = {}): Promise<KayitKomutKaydi> {
-    const beklenen = this.kaynak.beklenen();
-    if (beklenen === null) {
+    if (this.kapali) return Promise.reject(new Error('kayıt komut izleyicisi kapatıldı'));
+    const ilk = this.kaynak.beklenen();
+    if (ilk === null) {
       return Promise.resolve(this.takip.engelle(komut, 'durum_yok', 'Gönderilmedi: sunucudan güncel durum gelmedi ya da bağlantı yok.', ozet, ek));
     }
-    return this.takip.gonder(komut, ozet, ek, () =>
-      this.baglanti.http.komut<YanitKuyrukta>(yol, { beklenen_run_id: beklenen.run_id, beklenen_durum_rev: beklenen.durum_rev, ...ek }),
+    let bitirSozu: (k: KayitKomutKaydi | null) => void = () => undefined;
+    const bu = new Promise<KayitKomutKaydi | null>((coz) => {
+      bitirSozu = coz;
+    });
+    let secilen: BeklenenDurum = ilk;
+    // Kayıt hemen "gönderiliyor" olarak açılır (çift tıklama bu sırada da engellenir).
+    // Önceki komutun sonucu ve yeni revizyon beklemesi `hazirla` içinde yapılır; HTTP süre sınırı
+    // (`istekSureMs`) yalnız gerçek gönderim başladığında işler.
+    const sonuc = this.takip.gonder(
+      komut,
+      ozet,
+      ek,
+      () => this.baglanti.http.komut<YanitKuyrukta>(yol, { beklenen_run_id: secilen.run_id, beklenen_durum_rev: secilen.durum_rev, ...ek }),
+      async () => {
+        // Bu işlev `gonder` içinde eşzamanlı başlar: kuyruk sırası çağrı sırasıdır. Yinelenen komut buraya hiç gelmez.
+        const onceki = this.onceki;
+        const ben: OncekiKomut = { sonuc: bu, beklenen: null };
+        this.onceki = ben;
+        await this.oncekiniBekle(onceki);
+        if (this.kapali) return { kod: 'kapatildi', ileti: 'İzleyici kapatıldı; komut gönderilmedi.' };
+        // Bekleme sırasında sunucu yeni revizyon bildirmiş olabilir: gönderilen, sunucunun SON bildirdiğidir.
+        // Bağlantı koptuysa ya da durum düştüyse eski `ilk` revizyonla gönderilmez.
+        const beklenen = this.kaynak.beklenen();
+        if (beklenen === null) {
+          return { kod: 'durum_yok', ileti: 'Gönderilmedi: sunucudan güncel durum gelmedi ya da bağlantı yok.' };
+        }
+        secilen = beklenen;
+        ben.beklenen = beklenen;
+        return null;
+      },
     );
+    void sonuc.then(
+      (k) => bitirSozu(k),
+      () => bitirSozu(null),
+    );
+    return sonuc;
+  }
+
+  /**
+   * Önceki izleme komutunun sunucudan gelen sonucunu ve (uygulandıysa / bilinmiyorsa) sunucunun
+   * `calistirma/durum`'da bildirdiği yeni `durum_rev`'i bekler. Revizyon tahmin edilmez; bekleme
+   * süresi dolarsa istek yine sunucunun son bildirdiği revizyonla gider ve sonucu sunucu belirler.
+   */
+  private async oncekiniBekle(onceki: OncekiKomut | null): Promise<void> {
+    if (onceki === null || this.kapali) return;
+    const k = await onceki.sonuc;
+    if (this.kapali || k === null) return;
+    // Reddedilen ya da hiç gönderilmemiş komut revizyonu artırmaz; uygulanan artırır; bilinmeyen artırmış olabilir.
+    if (k.asama === 'reddedildi' || onceki.beklenen === null) return;
+    if (k.sonuc_zamani !== null && Date.now() - k.sonuc_zamani > ONCEKI_TAZELIK_MS) return;
+    await this.yeniRevizyonuBekle(onceki.beklenen);
+  }
+
+  /** Sunucu `eski`'den farklı bir `durum_rev` (ya da `run_id`) bildirene, durum düşene ya da süre dolana kadar bekler. */
+  private yeniRevizyonuBekle(eski: BeklenenDurum): Promise<void> {
+    const hazirMi = (): boolean => {
+      if (this.kapali) return true;
+      const b = this.kaynak.beklenen();
+      return b === null || b.durum_rev !== eski.durum_rev || b.run_id !== eski.run_id;
+    };
+    if (hazirMi()) return Promise.resolve();
+    return new Promise<void>((coz) => {
+      let bitti = false;
+      const bittiMi = (): boolean => bitti;
+      const kaldir: (() => void)[] = [];
+      let zamanlayici: ReturnType<typeof setTimeout> | undefined;
+      let yoklayici: ReturnType<typeof setInterval> | undefined;
+      const bitir = (): void => {
+        if (bitti) return;
+        bitti = true;
+        clearTimeout(zamanlayici);
+        clearInterval(yoklayici);
+        this.bekleyenUyan.delete(bitir);
+        for (const k of kaldir) k();
+        coz();
+      };
+      const denetle = (): void => {
+        if (hazirMi()) bitir();
+      };
+      this.bekleyenUyan.add(bitir);
+      // Gerçek bağlantıda yeni `calistirma/durum` çerçevesi ya da kopma geldiği anda uyanılır.
+      if (typeof this.baglanti.abone === 'function') {
+        const unsubDurum = this.baglanti.abone('calistirma/durum', denetle);
+        if (bittiMi()) {
+          unsubDurum();
+          return;
+        }
+        kaldir.push(unsubDurum);
+      }
+      const unsubBag = this.baglanti.durumDinle(denetle);
+      if (bittiMi()) {
+        unsubBag();
+        return;
+      }
+      kaldir.push(unsubBag);
+      // `kaynak` ayrı bir kaynak nesnesiyle (ör. birim testinde) sürüldüğünde de kısa yoklamayla uyanılır.
+      yoklayici = setInterval(denetle, REVIZYON_YOKLAMA_MS);
+      zamanlayici = setTimeout(bitir, REVIZYON_BEKLEME_MS);
+    });
   }
 }
 

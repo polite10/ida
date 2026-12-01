@@ -14,6 +14,7 @@ import type { KomutKaydi } from '../a3/komut';
 import { tamsayi } from '../ortak/bicim';
 import { el, kart, sinifSec, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
+import { kaynakIsareti } from '../ortak/kaynak';
 import { formAlanlari, parametreleriOku, type FormAlani } from '../ortak/sema-form';
 
 type DegerHaritasi = { degerler: Record<number, string> };
@@ -295,7 +296,9 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
   formKarti.govde.append(katalogIleti, form);
 
   // ---- 2. Etkin arızalar kartı ----
-  const listeKarti = kart('Etkin arızalar');
+  // Kayıttan izleme (A3-K112): izleme sürerken liste kayıttaki etkin arızaları gösterir; başlık bunu işaretler.
+  const listeKaynak = kaynakIsareti();
+  const listeKarti = kart('Etkin arızalar', listeKaynak.cip);
   const listeBilgi = el('div', { class: 'ariza-ileti', role: 'status' }, 'Bağlantı bekleniyor.');
   const govde = el('tbody');
   const tablo = el(
@@ -330,7 +333,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     enjekteDugme.classList.toggle('kapali', !etkin);
     if (!bagli) enjekteDugme.title = 'Sunucuyla bağlantı yok';
     else if (durum !== 'kosuyor' && durum !== 'duraklatildi') {
-      enjekteDugme.title = 'Arıza enjeksiyonu yalnız kosuyor ya da duraklatildi durumunda yapılabilir (A3-K82)';
+      enjekteDugme.title = 'Arıza enjeksiyonu yalnız koşuyor ya da duraklatıldı durumunda yapılabilir (A3-K82)';
     } else enjekteDugme.title = '';
 
     const kEtkin = kaldirEtkin();
@@ -522,6 +525,8 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     try {
       const y = await istekler.etkin();
       if (!bagli || nesil !== etkinNesli) return;
+      // Canlı liste sunucudan doğrudan alındı: izlemeden kalan kaynak rozeti artık gizlenir.
+      listeKaynak.gizle();
       etkinSatirlar = y.arizalar.map(jsonSatiri);
       etkinAlindi = true;
       tabloyuCiz();
@@ -792,21 +797,24 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
       etkinSatirlar = [];
       etkinAlindi = false;
       tabloyuCiz();
-      if (bagli) void etkinleriYukle();
+      if (bagli && yeniDurum !== 'izleme') void etkinleriYukle();
     }
     runId = yeniRun;
     durum = yeniDurum;
     dugmeleriGuncelle();
   });
 
-  baglanti.abone('ariza/etkin', ({ yuk }) => {
+  baglanti.abone('ariza/etkin', (c) => {
     if (!bagli) return;
+    const { yuk } = c;
+    listeKaynak.cerceve(c);
     ++etkinNesli;
     etkinSatirlar = yuk.arizalar.map(akisSatiri);
     etkinAlindi = true;
     tabloyuCiz();
   }, undefined, () => {
-    // İzleme bitti, kayıttan kalan arıza listesi atıldı: canlı listeyi sunucudan yeniden al.
+    // İzleme bitti, kayıttan kalan arıza listesi atıldı: canlı liste yeniden alınana kadar "CANLI DEĞER YOK".
+    listeKaynak.yok();
     ++etkinNesli;
     etkinSatirlar = [];
     etkinAlindi = false;
@@ -815,7 +823,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
   });
 
   baglanti.olaylar((o) => {
-    if (o.gecmisten) return;
+    if (o.gecmisten || o.kaynak_kayit) return;
     if (o.tur === 'senaryo_yuklendi') {
       katalogYok = false;
       void kataloguYukle();

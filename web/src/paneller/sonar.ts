@@ -8,11 +8,12 @@
 // dikey eksen profil örneği (pencere başı → sonu) olarak çizilir, dibe mesafe
 // ayrı bir metre ekseninde gösterilir (rapor: Sözleşme çelişkileri).
 
-import { BAYRAK } from '../a3/cerceve';
+import { BAYRAK, kayittanMi } from '../a3/cerceve';
 import { sayi, simZamani, tamsayi } from '../ortak/bicim';
 import { menzilHalkalari, ping360Menzil } from './sonar-hesap';
 import { el, kanvasBoyutla, kart, okuma, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
+import { kaynakIsareti } from '../ortak/kaynak';
 
 /** 0–255 şiddet → RGBA (koyu laciverten su yeşili ve sarıya, tek yönlü artan parlaklık). */
 function sonarPaleti(): Uint32Array {
@@ -58,19 +59,31 @@ function paletGradyani(): string {
 
 panelBaslat('sonar', ({ baglanti: b, icerik }) => {
   // ---- Yerleşim ----
+  // Kayıttan izleme (A3-K112): tarama ve okumalar kayıttan gelir; her kartın başlığı bunu işaretler.
+  // "Okumalar" kartı iki kanalı birden gösterir: iki kanalın birleşik durumu tek rozeti sürer.
+  const p360Kaynak = kaynakIsareti();
+  const p1dKaynak = kaynakIsareti();
+  const okKaynak = kaynakIsareti();
+  let p360Durum: 'canli' | 'kayittan' | 'yok' | null = null;
+  let p1dDurum: 'canli' | 'kayittan' | 'yok' | null = null;
+  const okKaynakGuncelle = (): void => {
+    if (p360Durum === 'kayittan' || p1dDurum === 'kayittan') okKaynak.kayittan();
+    else if (p360Durum === 'canli' || p1dDurum === 'canli') okKaynak.gizle();
+    else if (p360Durum === 'yok' || p1dDurum === 'yok') okKaynak.yok();
+  };
   const p360Cip = el('span', { class: 'kart-not sabit' }, '—');
-  const p360 = kart('Ping360 · kutupsal tarama', p360Cip);
+  const p360 = kart('Ping360 · kutupsal tarama', p360Kaynak.cip, p360Cip);
   const p360Kanvas = el('canvas', { 'aria-label': 'Ping360 kutupsal tarama görüntüsü' });
   p360.govde.classList.add('sifir', 'sonar-tuval');
   p360.govde.append(p360Kanvas);
 
   const p1dCip = el('span', { class: 'kart-not sabit' }, '—');
-  const p1d = kart('Ping1D · zaman–menzil şeridi', p1dCip);
+  const p1d = kart('Ping1D · zaman–menzil şeridi', p1dKaynak.cip, p1dCip);
   const p1dKanvas = el('canvas', { 'aria-label': 'Ping1D profil şeridi ve dibe mesafe' });
   p1d.govde.classList.add('sifir', 'sonar-tuval');
   p1d.govde.append(p1dKanvas);
 
-  const ok = kart('Okumalar', el('span', { class: 'kart-not' }, 'şiddet ', el('span', { class: 'renk-cubugu', style: `background:${paletGradyani()}` })));
+  const ok = kart('Okumalar', okKaynak.cip, el('span', { class: 'kart-not' }, 'şiddet ', el('span', { class: 'renk-cubugu', style: `background:${paletGradyani()}` })));
   const oAci = okuma('Ping360 açı', '°');
   const oMenzil = okuma('Menzil', 'm');
   const oHiz = okuma('Satır hızı', 'Hz');
@@ -112,6 +125,9 @@ panelBaslat('sonar', ({ baglanti: b, icerik }) => {
   }
 
   b.abone('sonar/ping360', (c) => {
+    p360Kaynak.cerceve(c);
+    p360Durum = kayittanMi(c) ? 'kayittan' : 'canli';
+    okKaynakGuncelle();
     const y = c.yuk;
     const n = y.ornekler.length;
     if (c.baslik.bayraklar & BAYRAK.ONCESINDE_DUSME) dusen++;
@@ -171,10 +187,23 @@ panelBaslat('sonar', ({ baglanti: b, icerik }) => {
     oFrekans.kok.title = `cihaz kazanç kodu ${y.kazanc}`;
     oMenzil.kok.title = `sonar kademesi: ${y.kademe === 2 ? 'tam' : y.kademe === 1 ? 'sade' : 'geçersiz'}`;
   }, undefined, () => {
-    // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki tarama canlı gibi kalmasın.
+    // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki tarama ve okumalar canlı gibi kalmasın.
+    p360Kaynak.yok();
+    p360Durum = 'yok';
+    okKaynakGuncelle();
     kutupTemizle();
     sonAci = null;
+    satirZamanlari.length = 0;
+    satirSayisi = 0;
+    dusen = 0;
+    gecersizSatir = 0;
     yaz(p360Cip, '—');
+    oAci.ayarla('—', '');
+    oMenzil.ayarla('—', '');
+    oFrekans.ayarla('—', '');
+    oHiz.ayarla('—', '');
+    oDusen.ayarla('0', 'kuyrukta düşme');
+    oGecersiz.ayarla('0', 'çizilmedi');
   });
 
   // ---- Ping1D şeridi ----
@@ -199,6 +228,9 @@ panelBaslat('sonar', ({ baglanti: b, icerik }) => {
   b.abone(
     'sonar/ping1d',
     (c) => {
+      p1dKaynak.cerceve(c);
+      p1dDurum = kayittanMi(c) ? 'kayittan' : 'canli';
+      okKaynakGuncelle();
       const y = c.yuk;
       const sutun = Number(c.baslik.t_ns / BigInt(SUTUN_NS)); // önce böl, sonra çevir
       if (sonSutun >= 0 && sutun < sonSutun - SERIT_SUTUN) seritTemizle();
@@ -226,6 +258,9 @@ panelBaslat('sonar', ({ baglanti: b, icerik }) => {
     25,
     () => {
       // İzleme bitti, kayıttan kalan çerçeve atıldı: kayıttaki şerit canlı gibi kalmasın.
+      p1dKaynak.yok();
+      p1dDurum = 'yok';
+      okKaynakGuncelle();
       seritTemizle();
       yaz(p1dCip, '—');
       oMesafe.ayarla('—', 'dibe');
