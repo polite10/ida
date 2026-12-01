@@ -22,6 +22,8 @@ noktadaki yüzey yüksekliğini (A2 dalga kümesinden, gölgelendiricinin kullan
 Yüzeyde seyirde (t = 12–40 s, 55 örnek): aracın derinliği −0,019 … +0,110 m (tepe–çukur 13 cm), yüzey yüksekliği
 −0,070 … +0,063 m, **su çizgisine göre batıklık 0,040 … 0,046 m** (durgun sudaki 0,045 m'nin ±3 mm çevresinde).
 Görsel yüzey ayrı bir dalga göstermiyor; ince pürüz yalnız gölgeleme normalidir (W5-K61, önceki rapordaki gibi).
+İş sürerken dala `sim/fizik/src/dalga.cpp` değişikliği birleşti ve `ida_sim` 14:21'de yeniden derlendi; ölçüm yeni
+ikiliyle yinelendi: tam 0,040–0,046 m (55 örnek), sade 0,039–0,046 m (54 örnek; sadede yüzey düzlemin yüksekliğidir).
 Kareler: `tam-dalga-yan-1.jpg` (derinlik −0,00 m) ve `tam-dalga-yan-2.jpg` (0,08 m): su çizgisi gövdede aynı yerde.
 
 **Sade kademe: bozuktu, düzeltildi; A2 §6'nın lafzından sapma var.** A2 §6 sade kademede "düz su (D = 0
