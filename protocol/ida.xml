@@ -116,6 +116,7 @@
       <entry value="14" name="IDAW_CMD_TYPE_PARAM_SAVE"><description>Kalici kayit. CMD_SIMPLE. [sinif: notr]</description></entry>
       <entry value="15" name="IDAW_CMD_TYPE_FAILSAFE_RESET"><description>Mandalli ariza eylemlerinin temizlenmesi. CMD_SIMPLE. [sinif: genisletir]</description></entry>
       <entry value="16" name="IDAW_CMD_TYPE_FC"><description>CMD_FC; sinif IDAW_FC_OP'a gore. [sinif: kosullu]</description></entry>
+      <entry value="17" name="IDAW_CMD_TYPE_PARAM_DISCARD"><description>Bekleyen parametre degerlerini at; arg = 0. CMD_SIMPLE. [sinif: notr]</description></entry>
     </enum>
     <enum name="IDAW_MODE">
       <description>A4 IDA_MODE_*.</description>
@@ -317,7 +318,7 @@
       <field type="uint32_t" name="run_id">A1 calistirma kimligi (bilgi; 0 degil): kartli kiplerde metin kimliginin SHA-256'sinin ilk 4 bayti (kucuk uclu; 0 ise 1), SIL'de A5 turetimiyle a1/run_id etiketinden (A1-K126).</field>
       <field type="uint32_t" name="ctrl_period_ns" units="ns">Kontrol periyodu; 1.0'da 5000000.</field>
       <field type="uint8_t" name="proto_major">A1 ana surumu; 1.</field>
-      <field type="uint8_t" name="proto_minor">A1 alt surumu; 0.</field>
+      <field type="uint8_t" name="proto_minor">A1 alt surumu; 1.</field>
     </message>
     <message id="46001" name="IDA_BOARD_HELLO">
       <description>Kart -> sim. Oturum yokken 200 ms'de bir duyuru (peer_nonce = 0); SIM_HELLO'ya yanit (peer_nonce = SIM_HELLO.nonce). Acilis kaydini tasir (A1-K11, A1-K13).</description>

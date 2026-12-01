@@ -103,7 +103,8 @@ static uint32_t komut_kimligi(uretec_t *g)
 
 static void komut_uret(uretec_t *g, ida_in_t *in)
 {
-    uint8_t tur = (uint8_t)(zar(g, 100u) < 90u ? 1u + zar(g, 16u) : zar(g, 256u));
+    /* Olağan tür aralığı 1–17 (A4 1.1: 17 = PARAM_DISCARD); ham yol 0–255. */
+    uint8_t tur = (uint8_t)(zar(g, 100u) < 90u ? 1u + zar(g, 17u) : zar(g, 256u));
     ida_cmd_t *c = kc_komut_ekle(in, komut_kimligi(g), tur);
     rastgele_bayt(g, &c->u, sizeof c->u);
     switch (tur) {

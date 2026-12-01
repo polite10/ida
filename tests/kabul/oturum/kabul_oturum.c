@@ -280,7 +280,7 @@ void ko_sim_hello(uint32_t nonce)
     m.run_id = 1u;
     m.ctrl_period_ns = 5000000u;
     m.proto_major = 1u;
-    m.proto_minor = 0u;
+    m.proto_minor = 1u;   /* A1 1.1 (AB-277) */
     ko_gonder_ham(MAVLINK_MSG_ID_IDA_SIM_HELLO, &m, sizeof m, false);
 }
 

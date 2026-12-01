@@ -183,6 +183,12 @@ if(IDA_NODE_BUTUNLEME)
     COMMAND "${IDA_NODE_BUTUNLEME}" "${CMAKE_CURRENT_SOURCE_DIR}/a3_senaryo_uctan_uca.mjs" "$<TARGET_FILE:ida_sim>"
             "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/web" "${CMAKE_CURRENT_BINARY_DIR}/node_senaryo")
   set_tests_properties(butunleme.a3_senaryo_uctan_uca_web PROPERTIES TIMEOUT 300)
+  # AB-277 (A4 1.1, A1 1.1): param_apply/param_save zincirinin sızıntısız olması; gerçek ida_sim, A3 REST
+  # (yerleşik `bos` senaryo; web/node_modules gerekmez, yalnız Node'un yerleşik fetch'i).
+  add_test(NAME butunleme.a3_param_zinciri
+    COMMAND "${IDA_NODE_BUTUNLEME}" "${CMAKE_CURRENT_SOURCE_DIR}/a3_param_zinciri.mjs" "$<TARGET_FILE:ida_sim>"
+            "${PROJECT_SOURCE_DIR}")
+  set_tests_properties(butunleme.a3_param_zinciri PROPERTIES TIMEOUT 180)
   if(NOT IDA_BAGIMLILIK_ZORUNLU)  # CI'da 77 (atlama) hata sayılır
     set_tests_properties(butunleme.a3_uctan_uca_web butunleme.a3_sonar_web butunleme.a3_emniyet_web butunleme.a3_senaryo_uctan_uca_web PROPERTIES SKIP_RETURN_CODE 77)
   endif()

@@ -77,6 +77,7 @@ set(_kabul_kopru_vakalari
   A1-K78.eszamansiz_guvenli
   A1-K23.oturum_kapaninca_notr
   A1-K23.t_bag_asimi
+  A1-K14.eski_alt_surum_reddi   # AB-277: proto_minor 0 kart REJECT_PROTO ile reddedilir
   # Vaka 8: emniyet örneği
   A1-K56.kisitlama_ertelenmez
   A1-K56.ayni_pencerede_kapanip_acilma

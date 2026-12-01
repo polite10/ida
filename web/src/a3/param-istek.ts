@@ -97,11 +97,11 @@ export function paramSonucu(
   const veri = yanit.veri;
   const neden = nedenMetni(yanit.reason);
   const adim = yanit.adim;
-  const sonAdim = params.length + Number(istek.komut === 'param_save');
+  const sonAdim = 1 + params.length + Number(istek.komut === 'param_save');
   const basarisizAdim = (!tekil && adim !== null && adim >= 0 && adim <= sonAdim) ? adim : null;
   if (yanit.sonuc !== 'kabul') {
     const etiket = basarisizAdim === null ? null : adimEtiketi(tanim, istek.komut, basarisizAdim, params.length);
-    const param = basarisizAdim === null ? undefined : params[basarisizAdim];
+    const param = basarisizAdim === null || basarisizAdim === 0 ? undefined : params[basarisizAdim - 1];
     const ad = param === undefined ? undefined : TANIMLAR.get(param.param_id)?.ad;
     const adimMetni = tekil ? '' : basarisizAdim === null ? ' Başarısız adım bilgisi eksik veya geçersiz.'
       : ` Başarısız adım ${basarisizAdim}${etiket === null ? '' : ` (${etiket})`}${ad === undefined ? '' : ` · ${ad}`}.`;

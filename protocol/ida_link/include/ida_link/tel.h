@@ -54,6 +54,8 @@ extern "C" {
 #define IDA_LINK_SIM_COMPID     25u
 #define IDA_LINK_KART_SYSID     1u     /* kart ve SIL koşucusu */
 #define IDA_LINK_KART_COMPID    1u
+#define IDA_LINK_PROTO_MAJOR   1u     /* SIM_HELLO ve BOARD_HELLO (A1-K14) */
+#define IDA_LINK_PROTO_MINOR   1u
 
 /* ------------------------------------------------------------------ */
 /* Tipler                                                             */

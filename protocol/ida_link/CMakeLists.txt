@@ -4,7 +4,7 @@
 # İki kökte de (host, fw) aynı kaynakla derlenir. Hedefler:
 #   ida_link                 statik kitaplık (ISO C17, uzantısız; ayırma, OS, stdio yok)
 #   ida_link_altin_veri      A1 Ek B altın çerçeveleri (yalnız test ve ölçüm)
-#   ida_link_ayna_denetimi   A1-K03: 136 IDAW_ = IDA_ eşitliği, derleme zamanında (C17; host'ta C++20 de)
+#   ida_link_ayna_denetimi   A1-K03: tüm ayna girdileri için derleme zamanı eşitliği (C17; host'ta C++20 de)
 #   ida_link_uret            üretilen başlıklar ve deneme girdileri (özel hedef)
 #
 # Üretim adımları (Python 3, yalnız standart kitaplık; araclar/ida_link_arac.py):

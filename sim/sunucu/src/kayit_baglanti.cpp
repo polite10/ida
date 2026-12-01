@@ -9,7 +9,7 @@
 #include "ida/kayit/coz.hpp"
 #include "ida/kayit/okuyucu.hpp"
 #include "ida/kopru/kopru.hpp"
-#include "ida_link/dialect.h"
+#include "ida_link/tel.h"
 
 #include <Eigen/Core>
 
@@ -409,8 +409,7 @@ std::unique_ptr<KayitBaglanti> KayitBaglanti::ac(const KayitBaglantiAyari& ayar,
     auto uv = kayit_surumu();
     uv.dalga_listesi_ozeti = dalga_listesi_ozeti(ayar.dalga_bilesenleri);
     uv.a3_surumu = a3::kA3Surumu;
-    // Köprünün SIM_HELLO'da bildirdiği (kopru.cpp: proto_major 1, proto_minor 0); köprüde adlandırılmış sabit yok.
-    uv.a1_proto_surumu = "1.0";
+    uv.a1_proto_surumu = std::to_string(IDA_LINK_PROTO_MAJOR) + "." + std::to_string(IDA_LINK_PROTO_MINOR);
     uv.a1_dialect_hash = std::to_string(static_cast<std::uint64_t>(IDA_LINK_DIALECT_HASH));
     uv.a5_sema_surumu = ayar.girdi.a5_sema_surumu;
     uv.a7_manifest_ozeti = "sha256:" + ayar.girdi.manifest_ozeti;

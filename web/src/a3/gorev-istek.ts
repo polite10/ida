@@ -186,7 +186,7 @@ export function gorevOzeti(ogeler: readonly GorevOgesi[]): GorevOzeti {
 // ---------------------------------------------------------------- adım ve neden adları
 
 /** A1-K125 tablosu: bileşik komutta yinelenen `a1.tur` dizisi dizini (0'dan). */
-const YINELENEN_DIZIN: Readonly<Record<string, number>> = { mission_upload: 1, param_apply: 0, param_save: 0 };
+const YINELENEN_DIZIN: Readonly<Record<string, number>> = { mission_upload: 1, param_apply: 1, param_save: 1 };
 
 const NEDEN_ADLARI: Readonly<Record<number, string>> = {
   0: 'NONE',

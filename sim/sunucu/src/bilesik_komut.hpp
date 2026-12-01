@@ -44,6 +44,7 @@ inline constexpr std::uint16_t kLinkDropped = 128u, kLinkSessionEnd = 129u;
 void bilesik_yanit_yaz(const BilesikSonuc& sonuc, JsonYaz& olay);
 
 // Dünya iş parçacığı: aynı anda bir bileşik komut ve onun bir A1 adımı yoldadır.
+// Parametre dizisi: DISCARD (0), SET (1..adet), COMMIT ve isteğe bağlı SAVE.
 class BilesikKomut {
 public:
     bool etkin() const { return etkin_; }

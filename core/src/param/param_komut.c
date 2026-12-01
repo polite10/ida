@@ -1,12 +1,12 @@
 /*
- * param_komut.c — PARAM_SET, PARAM_GET, PARAM_COMMIT, PARAM_SAVE ve kayıt durumunun izlenmesi
+ * param_komut.c — Parametre komutları ve kayıt durumunun izlenmesi
  * (W2; A4-K78, K81, K82, K83, K100, K112; tablo 3.17).
  *
  * PARAM_SET ve PARAM_GET komut anında yanıtlanır (GET çağrı başındaki uygulanmış değeri
- * okur). PARAM_COMMIT ve PARAM_SAVE'in kararı çağrının sonundadır, girdideki sıra sonucu
- * değiştirmez (A4-K81): commit o anda bekleyen bütün değerleri (aynı çağrının sonraki
- * PARAM_SET'leri dahil) doğrular, aynı çağrıdaki bütün commit'ler aynı sonucu alır, SAVE
- * commit sonrası kümeyi kaydeder ve aynı çağrının kabul edilen commit'i A4-K78 için sayılır.
+ * okur). PARAM_DISCARD işlendiği anda bekleyenleri atar. PARAM_COMMIT ve PARAM_SAVE'in
+ * kararı çağrının sonundadır (A4-K81): commit o anda bekleyen bütün değerleri doğrular,
+ * aynı çağrıdaki bütün commit'ler aynı sonucu alır, SAVE commit sonrası kümeyi kaydeder
+ * ve aynı çağrının kabul edilen commit'i A4-K78 için sayılır.
  */
 #include "param/param.h"
 
@@ -66,7 +66,7 @@ static void param_get(const ida_param_t *p, const ida_cmd_t *cmd, ida_cmd_result
     ida_prm_deger_yaz(d, p->yururluk.ham[indis], &r->value);
 }
 
-static void bekleyenleri_at(ida_param_t *p)
+void ida_prm_bekleyenleri_at(ida_param_t *p)
 {
     for (uint32_t i = 0u; i < (uint32_t)IDA_PRM_SAYI; i++) {
         p->bekleyen_var[i] = false;
@@ -141,6 +141,11 @@ void ida_prm_komut(ida_param_t *p, const ida_prm_komut_baglam_t *b, const ida_cm
     case IDA_CMD_PARAM_GET:
         param_get(p, cmd, r);
         break;
+    case IDA_CMD_PARAM_DISCARD:
+        ida_prm_bekleyenleri_at(p);
+        r->ack = (uint8_t)IDA_ACK_ACCEPTED;
+        r->reason = (uint16_t)IDA_REASON_NONE;
+        break;
     case IDA_CMD_PARAM_COMMIT:
         param_commit(p, b, r);
         break;
@@ -169,7 +174,7 @@ static uint16_t commit_karari(ida_param_t *p, const ida_prm_komut_baglam_t *b)
             }
         }
     }
-    bekleyenleri_at(p);
+    ida_prm_bekleyenleri_at(p);
     if (b_sinifi && (p->commit_armed || b->k->cagrida_arm)) {
         return (uint16_t)IDA_REASON_ARMED;
     }
