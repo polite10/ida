@@ -61,6 +61,18 @@ std::string kucuk_ascii(std::string_view s)
     return r;
 }
 
+// Kenarlardaki ASCII boşluklarını (boşluk, \t, \n, \v, \f, \r) ayıklar; erken ret karşılaştırmaları içindir.
+std::string_view ascii_kirp(std::string_view s) noexcept
+{
+    constexpr std::string_view bosluk = " \t\n\v\f\r";
+    const std::size_t bas = s.find_first_not_of(bosluk);
+    if (bas == std::string_view::npos) {
+        return {};
+    }
+    const std::size_t son = s.find_last_not_of(bosluk);
+    return s.substr(bas, son - bas + 1u);
+}
+
 bool json_tamsayi(const nlohmann::json& j, std::int64_t& out) noexcept
 {
     if (j.is_boolean()) {
@@ -134,40 +146,41 @@ senaryo::Deger a5_degeri(const nlohmann::json& j)
 //   zaman_deseni.tur         sinif = sensor                                                  → "surekli"
 //   sira_boz                 sinif = sensor                                                  → false
 //   kanal_maskesi            sinif = sensor                                                  → 4294967295
-// Elle arıza tanımı A5 doğrulayıcısına (`cozumlenmis_yukle`, çözümlenmiş biçim ister) verilmeden önce bununla
-// tamamlanır; böylece panelin gönderdiği yalın gövde, dosyada yazılmış bir arıza ile aynı biçime gelir.
-// Yalnız eksik anahtarlar yazılır (`yaz_yoksa`); verilen değer asla değiştirilmez.
-void a5_olay_varsayilanlari(senaryo::Deger& olay)
+// Elle arıza tanımı bununla BİR KEZ tamamlanır (`hazirla`, sınıf/hedef/başlangıç ret denetimlerinden sonra); aynı
+// tamamlanmış tanım hem A5 doğrulayıcısına (`cozumlenmis_yukle`, çözümlenmiş biçim ister) hem yerel doğrulama ve
+// dünya verisine dönüşüme verilir. Böylece panelin gönderdiği yalın gövde dosyada yazılmış bir arıza ile aynı
+// biçime gelir ve iki doğrulayıcı aynı tanımı görür. Yalnız eksik anahtarlar yazılır; verilen değer asla değişmez.
+void a5_olay_varsayilanlari(nlohmann::json& olay)
 {
-    using senaryo::Deger;
-    if (!olay.tablo_mu()) {
+    if (!olay.is_object()) {
         return;
     }
-    const Deger* s = olay.bul("sinif");
-    if (s == nullptr || !s->dizgi_mi()) {
+    const auto s = olay.find("sinif");
+    if (s == olay.end() || !s->is_string()) {
         return;
     }
-    const std::string sinif = s->dizgi;
-    const Deger* t = olay.bul("tur");
-    const bool kesinti = t != nullptr && t->dizgi_mi() && t->dizgi == "kesinti";
-    if (olay.bul("sure_ns") == nullptr &&
+    const std::string sinif = s->get<std::string>();
+    const auto t = olay.find("tur");
+    const bool kesinti = t != olay.end() && t->is_string() && t->get_ref<const std::string&>() == "kesinti";
+    if (!olay.contains("sure_ns") &&
         (sinif == "sensor" || sinif == "aktuator" || sinif == "guc" || sinif == "protokol" || kesinti)) {
-        olay.tablo["sure_ns"] = Deger::yeni_tamsayi(0);
+        olay["sure_ns"] = std::int64_t{0};
     }
     if (sinif != "sensor") {
         return;
     }
-    if (olay.bul("zaman_deseni") == nullptr) {
-        olay.tablo["zaman_deseni"] = Deger::yeni_tablo();
+    if (!olay.contains("zaman_deseni")) {
+        olay["zaman_deseni"] = nlohmann::json::object();
     }
-    if (Deger* zd = olay.bul("zaman_deseni"); zd != nullptr && zd->tablo_mu() && zd->bul("tur") == nullptr) {
-        zd->tablo["tur"] = Deger::yeni_dizgi("surekli");
+    nlohmann::json& zd = olay["zaman_deseni"];
+    if (zd.is_object() && !zd.contains("tur")) {
+        zd["tur"] = "surekli";
     }
-    if (olay.bul("sira_boz") == nullptr) {
-        olay.tablo["sira_boz"] = Deger::yeni_mantiksal(false);
+    if (!olay.contains("sira_boz")) {
+        olay["sira_boz"] = false;
     }
-    if (olay.bul("kanal_maskesi") == nullptr) {
-        olay.tablo["kanal_maskesi"] = Deger::yeni_tamsayi(4294967295LL);
+    if (!olay.contains("kanal_maskesi")) {
+        olay["kanal_maskesi"] = std::int64_t{4294967295LL};
     }
 }
 
@@ -751,7 +764,9 @@ a3::ArizaHazirlik ArizaDagitici::hazirla(std::string_view tanim_json, std::int64
     hz.fault_id = "elle_red";
     hz.olay_yayinla = true;
 
-    const nlohmann::json j = nlohmann::json::parse(tanim_json, nullptr, false);
+    // `j` özgün istektir; sınıf, hedef, koşul ve başlangıç ret denetimleri onun üzerinde yapılır. Yalnız bu
+    // denetimlerden sonra, A5 doğrulamasından önce bir kez tamamlanır (aşağıda, `a5_olay_varsayilanlari`).
+    nlohmann::json j = nlohmann::json::parse(tanim_json, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
         hz.sonuc = a3::ArizaHazirlik::Sonuc::gecersiz_deger;
         hz.ileti = "arıza tanımı JSON nesnesi olmalıdır";
@@ -801,7 +816,9 @@ a3::ArizaHazirlik ArizaDagitici::hazirla(std::string_view tanim_json, std::int64
     if (const auto it = j.find("sinif"); it != j.end() && it->is_string()) {
         sinif = it->get<std::string>();
     }
-    const std::string sinif_kucuk = kucuk_ascii(sinif);
+    // Erken ret karşılaştırmasında kenar boşlukları ayıklanır (" baglanti" de erken retten geçer); kabul edilen
+    // sınıfların doğrulaması aşağıda özgün `sinif` değeriyle sürer.
+    const std::string sinif_kucuk = kucuk_ascii(ascii_kirp(sinif));
     if (sinif_kucuk == "emniyet_girdisi" || sinif_kucuk == "gcs_komutu") {
         return gecersiz("emniyet girdisi ve yer istasyonu komutları elle arıza enjeksiyonunda yasaktır");
     }
@@ -811,11 +828,19 @@ a3::ArizaHazirlik ArizaDagitici::hazirla(std::string_view tanim_json, std::int64
 
     if (const auto hit = j.find("hedef"); hit != j.end() && hit->is_string()) {
         const auto& hedef = hit->get_ref<const std::string&>();
+        // Yasak hedef karşılaştırması hem özgün hem kenar boşlukları ayıklanmış değerle yapılır (boşluklu
+        // " fis" / " firlatici0" erken retten kaçmaz); özgün değerin eşleşmesi korunur, yalnız eşleşen kümesi büyür.
+        const std::string_view hedef_kirpik = ascii_kirp(hedef);
         const std::string hedef_kucuk = kucuk_ascii(hedef);
-        if (ariza_hedef_adi_yasak(hedef) || std::any_of(sensorler.begin(), sensorler.end(),
-                [&hedef_kucuk](const SensorBilgisi& sensor) {
-                    return sensor.yasak_emniyet && kucuk_ascii(sensor.ad) == hedef_kucuk;
-                })) {
+        const std::string hedef_kirpik_kucuk = kucuk_ascii(hedef_kirpik);
+        if (ariza_hedef_adi_yasak(hedef) || ariza_hedef_adi_yasak(hedef_kirpik) ||
+            std::any_of(sensorler.begin(), sensorler.end(), [&hedef_kucuk, &hedef_kirpik_kucuk](const SensorBilgisi& sensor) {
+                if (!sensor.yasak_emniyet) {
+                    return false;
+                }
+                const std::string ad_kucuk = kucuk_ascii(sensor.ad);
+                return ad_kucuk == hedef_kucuk || ad_kucuk == hedef_kirpik_kucuk;
+            })) {
             return gecersiz("emniyet girdisi, silahlandırma, atış izni ya da fırlatıcı hedefi elle arıza enjeksiyonunda yasaktır");
         }
     }
@@ -882,11 +907,16 @@ a3::ArizaHazirlik ArizaDagitici::hazirla(std::string_view tanim_json, std::int64
         }
     }
 
+    // Sınıf/hedef/başlangıç ret denetimleri bitti: tanım burada BİR KEZ A5 varsayılanlarıyla tamamlanır (K81;
+    // dosyadaki arıza ile aynı kural). Bundan sonra A5 doğrulaması da yerel doğrulama ve dünya verisine dönüşüm
+    // de aynı tamamlanmış `j`'yi okur (`zaman_deseni: {}` gönderen geçerli bir sensör tanımı iki yerde de aynı
+    // sonucu verir). Bu satırdan sonra ret denetimi eklenecekse özgün istek için yukarıya konmalıdır.
+    a5_olay_varsayilanlari(j);
+
     // A5 olay doğrulayıcısı tek olay alan bir uç sunmuyor. Yüklü A5 dünyasının
     // araç bağlamını kullan, zaman çizelgesini yalnız denetlenecek olayla değiştir.
     if (a5_agaci) {
         senaryo::Deger olay = a5_degeri(j);
-        a5_olay_varsayilanlari(olay);   // K81: A5'in tanımladığı varsayılanlar (dosyadaki arıza ile aynı kural)
         olay.tablo.erase("baslangic");
         olay.tablo.insert_or_assign("zaman_ns", senaryo::Deger::yeni_tamsayi(baslangic_ns));
         olay.tablo.try_emplace("kimlik", senaryo::Deger::yeni_dizgi("A3ElleAriza"));
