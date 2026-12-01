@@ -174,7 +174,7 @@ Bu bölüm, projeyi kendi Windows bilgisayarınızda ilk kez kaynaktan derleyip 
 > **Dürüst durum (2026-12-01)**
 >
 > - **Çalışan:** Windows x64 derlemesi ve testleri GitHub'ın Windows makinesinde (`windows-2025`) geçiyor: `Windows x64` ve `Windows x64 (ASan)` işleri ([derleme.yml](.github/workflows/derleme.yml)); 3B eklentisinin derlemesi ve Godot'lu başsız varlık testi ayrı işte ([viz-windows.yml](.github/workflows/viz-windows.yml)); PR #62.
-> - **Denenmeyen:** Gerçek bir Windows bilgisayarında hiçbir şey elle çalıştırılmadı. `tools/canli.ps1`, `tools/paket.ps1`, `tools/paket/calistir.ps1` ve `viz/calistir.ps1` hiçbir Windows makinesinde koşturulmadı; yalnız söz dizimi macOS'ta PowerShell 7 ile denetlendi (açık bulgu AB-274, [docs/mimari/acik-bulgular.md](docs/mimari/acik-bulgular.md)). Ayrıca denenmedi: Windows PowerShell 5.1 ile koşu; `host-release` ön ayarının Windows'ta derlenmesi (CI yalnız `host-debug` ve `host-asan` derler); `npm run derle`'nin Windows'ta çalışması (CI yalnız `npm ci` yapar ve Node testlerini koşar); ST-LINK sanal portunun bulunması ve 3 000 000 baud'luk bağlantı ([docs/olcumler/W4-z2.md](docs/olcumler/W4-z2.md): "Windows'ta HIL denenmedi"); 3B pencerenin bu bilgisayardaki hızı (ölçülmedi).
+> - **Denenmeyen:** Gerçek bir Windows bilgisayarında hiçbir şey elle çalıştırılmadı. `tools/canli.ps1`, `tools/paket.ps1`, `tools/paket/calistir.ps1` ve `viz/calistir.ps1` hiçbir Windows makinesinde koşturulmadı; yalnız söz dizimi macOS'ta PowerShell 7 ile denetlendi (açık bulgu AB-274, [docs/mimari/acik-bulgular.md](docs/mimari/acik-bulgular.md)). Ayrıca denenmedi: Windows PowerShell 5.1 ile koşu; `host-release` ön ayarının Windows'ta derlenmesi (CI Windows'ta `host-debug` ve `host-asan`'ı derleyip test eder; `host-release`'i de derler: yalnız derleme, test koşmaz; 2026-12-01'de eklendi, ilk sonucu Actions'ta); `npm run derle`'nin Windows'ta çalışması (CI yalnız `npm ci` yapar ve Node testlerini koşar); ST-LINK sanal portunun bulunması ve 3 000 000 baud'luk bağlantı ([docs/olcumler/W4-z2.md](docs/olcumler/W4-z2.md): "Windows'ta HIL denenmedi"); 3B pencerenin bu bilgisayardaki hızı (ölçülmedi).
 > - **Beklenen:** İlk çalıştırmada hata çıkması olasıdır. Çıkan hatanın **tam metnini** ve [Hata olursa](#hata-olursa) listesindekileri geri bildirin.
 
 ### Gerekenler
@@ -202,7 +202,7 @@ Bu bölüm, projeyi kendi Windows bilgisayarınızda ilk kez kaynaktan derleyip 
 
 Aşağıdaki adımlar sırayla, tek PowerShell penceresinde yapılır. Ağır adımlar (vcpkg paketleri, godot-cpp) ilk seferde uzun sürer; kendi makinenizdeki süre ölçülmedi.
 
-**Adım 1: depoyu alın.** İş 2026-12-01'de `main`'e birleşmedi; çalışma dalı `claude/fable-improvements-review-124bc4`'tür ve GitHub'a gönderilince klonlanabilir (gönderildiğini `git ls-remote --heads <depo-adresi>` ile görebilirsiniz; birleşince `--branch …` kısmını atın).
+**Adım 1: depoyu alın.** İş 2026-12-01'de `main`'e birleşmedi; çalışma dalı `claude/fable-improvements-review-124bc4`'tür ve GitHub'dadır (taslak PR polite10/ida#62); birleşince `--branch …` kısmını atın.
 
 ```powershell
 git clone --branch claude/fable-improvements-review-124bc4 <depo-adresi> C:\ida
@@ -250,7 +250,7 @@ Test-Path build\host-release\sim\sunucu\ida_sim.exe      # True
 build\host-release\sim\sunucu\ida_sim.exe --yardim       # kullanım metnini yazar
 ```
 
-Yapılandırma çıktısında `vcpkg etkin değil (VCPKG_ROOT yok): … atlandı` satırı **olmamalıdır**; varsa `ida_sim` derlenmez ([Sık karşılaşılan sorunlar](#sık-karşılaşılan-sorunlar)). `host-release` Windows CI'da derlenmediğinden `/WX` yüzünden yalnız burada çıkan bir hata olasıdır; çözüm aynı yerde.
+Yapılandırma çıktısında `vcpkg etkin değil (VCPKG_ROOT yok): … atlandı` satırı **olmamalıdır**; varsa `ida_sim` derlenmez ([Sık karşılaşılan sorunlar](#sık-karşılaşılan-sorunlar)). CI `host-release`'i derler (yalnız derleme, test koşmaz; 2026-12-01'de eklendi, ilk sonucu Actions'ta); yine de derleyiciniz CI'dakinden farklıysa `/WX` yüzünden yalnız burada çıkan bir hata olabilir; çözüm aynı yerde.
 
 **Adım 5: web panellerini derleyin.**
 
@@ -377,7 +377,7 @@ Betiklerin ve [docs/kilavuz/KULLANIM.md](docs/kilavuz/KULLANIM.md)'nin bildiği 
 | `canli.ps1: başlatılamadı; eksikler …` | Listelenen parça yok; altındaki komutu çalıştırın. Betik kendiliğinden derlemez |
 | Yapılandırmada `vcpkg etkin değil (VCPKG_ROOT yok): sim/fizik atlandı`; derlemede `unknown target 'ida_sim'` (ikincisi genel bilgi) | O pencerede `VCPKG_ROOT` ayarlı değildi (Adım 3). Ayarlayın, `Remove-Item -Recurse -Force build\host-release` ile dizini silin (araç zinciri ilk yapılandırmada belirlenir; genel bilgi) ve Adım 4'ü yineleyin |
 | `No CMAKE_C_COMPILER could be found` ya da `cl` tanınmıyor (genel bilgi) | MSVC ortamı bu pencereye aktarılmadı; Adım 3'ün bloğunu çalıştırın |
-| MSVC `C2220` ("uyarı hata sayıldı") benzeri derleme hatası | `/W4 /WX` ([cmake/IdaAyarlar.cmake](cmake/IdaAyarlar.cmake)); `host-release` Windows CI'da derlenmiyor ve derleyiciniz CI'dakinden farklı olabilir. Hatanın tam metnini bildirin. Geçici çıkış: CI'da doğrulanan ön ayar `cmake --preset host-debug` ve `cmake --build --preset host-debug --target ida_sim` (`canli.ps1` `build\host-debug` altındakini de bulur); 3B eklentisini yine Release olarak derleyin |
+| MSVC `C2220` ("uyarı hata sayıldı") benzeri derleme hatası | `/W4 /WX` ([cmake/IdaAyarlar.cmake](cmake/IdaAyarlar.cmake)); CI `host-release`'i derler (yalnız derleme; 2026-12-01'de eklendi, ilk sonucu Actions'ta) ama derleyiciniz CI'dakinden farklı olabilir. Hatanın tam metnini bildirin. Geçici çıkış: CI'da doğrulanan ön ayar `cmake --preset host-debug` ve `cmake --build --preset host-debug --target ida_sim` (`canli.ps1` `build\host-debug` altındakini de bulur); 3B eklentisini yine Release olarak derleyin |
 | `Godot 4.7.2 ikilisi yok: …` | Adım 6 ya da `$env:GODOT = '<yol>'`; 3B istemiyorsanız `-B3Yok` |
 | `3B eklentisi derlenmemiş (viz\proje\bin\ida_viz.dll yok)` | Adım 7 (betiğin önerdiği `build\viz` komutu da aynı dosyayı üretir; ikisini birden derlemeyin) |
 | 3B pencere açılmıyor ya da hemen kapanıyor | `canli.ps1: Godot günlüğü: <yol>` dosyasını bildirin. Görselleştirici Forward+ çiziciyi kullanır ([viz/proje/project.godot](viz/proje/project.godot)); dahili ekran kartında açılıp açılmayacağı denenmedi. `-B3Yok` ile paneller yine çalışır |
