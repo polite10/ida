@@ -94,6 +94,8 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 
 **2026-12-01 akşam kullanıcı kararları (K49, K50):** "hemen bitir CI a sonra bırakırsın": biten iş CI beklenmeden gönderilir, CI arka planda koşar (mimar yorumu: K20 vazgeçilmezleri ve `main`'e birleştirme kuralı değişmez). "Tamam hedef algılama vs ben yazarım": hedef algılama, atış kontrol kodu, kilitlenme/ateş arayüzü ve torpido fiziğini kullanıcı kendisi yazar; hiçbir agent'a verilmez (K34, K35 sürer). Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K49–K50.
 
+**2026-12-01 gece kullanıcı kararı (K51):** "Sen bunları yine de main'e al. Main'de dursun. […] Olmazsa tekrar eski branch'e döneriz.": PR 62 `main`'e birleştirildi; çalışma dalı silinmedi. Mimar yorumu: K20/K35'in emniyet zinciri birleştirme kuralına yalnız bu birleştirme için istisnadır; bağımsız kabul testleri borç olarak durur. Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K51.
+
 Agent tanımları `.claude/agents/` altındadır. `max` effort kullanılmaz; `xhigh` yalnız K31'in saydıklarında kullanılır.
 
 | Agent | Model | Effort | Rol |
