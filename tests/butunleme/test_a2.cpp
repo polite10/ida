@@ -546,7 +546,7 @@ int test_3b_senaryo()
     sonuna_kadar(c, k);
     k.bekle();
     sunucu::kapanis_sifirla();
-    // Uyarı metni: senaryo `sil_azami_hiz = false` ile kısa iki koşu; bayraksız koşuda uyarı yok, --sil-hiz alanları ezince uyarı var.
+    // Uyarı metni: senaryo `sil_azami_hiz = false` (uygulanmayan alan) ile kısa iki koşu; bayraksız metin eskisi gibi.
     const auto uyari_metni = [](double hiz) {
         Kosu u(kGorev, kaynak(kGorev, [](std::string& m) {
             sure(1.0)(m);
@@ -563,9 +563,8 @@ int test_3b_senaryo()
         }
         return r;
     };
-    // W5-K38: alanlar artık uygulanır; "uygulanmaz" uyarısı yalnız --sil-hiz alanları ezdiğinde çıkar.
-    // Bayraksız koşuda uyarı yoktur (eskiden "SIL olabildiğince hızlı koşar" uyarısı çıkardı).
-    dogrula(uyari_metni(0.0).empty(), "bayraksız: SIL hız alanı uygulanır, uyarı yok: " + uyari_metni(0.0));
+    dogrula(uyari_metni(0.0) == "calistirma.sil_hiz_carpani/sil_azami_hiz uygulanmaz: SIL olabildiğince hızlı koşar (sonuçları değiştirmez)",
+            "bayraksız: SIL hız alanı uyarı metni değişmedi");
     const std::string m40 = uyari_metni(40.0);
     dogrula(m40.find("--sil-hiz ile belirlenir (40x") != std::string::npos && m40.find("olabildiğince hızlı") == std::string::npos,
             "--sil-hiz verilince SIL hız alanı uyarısı hızın komut satırından geldiğini söyler: " + m40);

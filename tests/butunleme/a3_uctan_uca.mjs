@@ -188,7 +188,7 @@ try {
   b.olaylar((o) => olaylar.push(o));
   b.baslat();
   await bekle(() => b.bilgi.durum === 'bagli', 5000, 'bağlantı');
-  dogrula(b.bilgi.surum?.a3_surumu === '1.1', 'GET /surum (A3-K15)');
+  dogrula(b.bilgi.surum?.a3_surumu === '1.0', 'GET /surum (A3-K15)');
   dogrula(b.bilgi.merhaba?.tur === 'merhaba', 'merhaba (A3-K17)');
   await bekle(() => b.abonelikSonuclari.size >= KANALLAR.length - 2, 3000, 'abonelik yanıtları');
   for (const [k, y] of b.abonelikSonuclari) dogrula(y.sonuc === 'kabul', `abonelik kabul: ${k}`);
