@@ -47,7 +47,7 @@ import olcum_oku  # noqa: E402
 KOK = duman.KOK
 XML = os.path.join(KOK, "protocol", "ida.xml")
 P_NS = 5000000
-DIALECT_HASH = 0x3939788984A5FF80
+DIALECT_HASH = 0x54F6FB66DEE796ED  # A1 1.1 (PARAM_DISCARD); protocol/ida_link/veri/dialect_beklenen.json ile aynı
 
 TIP = {"uint8_t": ("B", 1), "int8_t": ("b", 1), "uint16_t": ("H", 2), "int16_t": ("h", 2),
        "uint32_t": ("I", 4), "int32_t": ("i", 4), "float": ("f", 4), "uint64_t": ("Q", 8),
@@ -183,7 +183,7 @@ def el_sikis(sim, sonuc=None, sess=None):
     hello = None
     while time.monotonic() < t_son and hello is None:
         sim.gonder("IDA_SIM_HELLO", dialect_hash=DIALECT_HASH, nonce=nonce, run_id=7,
-                   ctrl_period_ns=P_NS, proto_major=1, proto_minor=0)
+                   ctrl_period_ns=P_NS, proto_major=1, proto_minor=1)
         sim.yaz()
         g = sim.bekle_mesaj(lambda g: g[1] == "IDA_BOARD_HELLO" and g[2]["peer_nonce"] == nonce, 0.1)
         if g is not None:
