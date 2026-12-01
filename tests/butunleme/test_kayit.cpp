@@ -33,6 +33,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -267,7 +268,8 @@ std::string birlestir(const std::set<std::string>& s)
 const std::set<std::string> kOlaylar = {"senaryo/oge_uygulama", "kart/cekirdek_sayaclari", "sayac/gercek_zaman", "emniyet/girdiler",
                                          "atis/durum"};
 const std::set<std::string> kTelemetri = {"senaryo/oge_uygulama", "kart/cekirdek_sayaclari", "sayac/gercek_zaman", "emniyet/girdiler",
-                                           "atis/durum", "fizik/durum", "kart/durum", "sensor/basinc", "sensor/dvl", "sensor/batarya"};
+                                           "atis/durum", "fizik/durum", "fizik/adim_sonucu", "kart/durum", "sensor/basinc", "sensor/dvl",
+                                           "sensor/batarya"};   // W5-tekrar-fizik: SIL'de fizik/adim_sonucu da üretilir
 
 // ------------------------------------------------------------------------------------------------ kabul 1
 
@@ -387,11 +389,13 @@ int test_icerik()
         dogrula(uretilen == beklenen, ad + ": üretilen kanal tablosu sabit [" + birlestir(uretilen) + "]");
         // Eksik kanal tablosu (kademe ve kipin gerektirdiği, bu bağlamada üretilmeyenler; A3 kapalı, sonar kapalı).
         std::set<std::string> eksik(k.s.kayit.eksik_kanallar.begin(), k.s.kayit.eksik_kanallar.end());
-        std::set<std::string> eksik_beklenen = {"olay", "a3/komut", "a3/gecersiz_istek", "a3/komut_sonucu", "hil/oturum", "hil/bariyer",
-                                                "hil/dusen", "kart/baglanti_sayaclari", "kamera/halka_sayaclari", "kamera/kare_dusme",
-                                                "algilama/sayaclar", "algilama/parti", "hil/kart_acilis", "calistirma/durum", "ariza/etkin"};
+        // W5-tekrar-fizik: SIL'de `a3/komut`, `a3/gecersiz_istek`, `a3/komut_sonucu` (A3 kapalıyken boş, tanımı açılışta
+        // dosyada) ve `fizik/adim_sonucu` üretilir; `hil/bariyer` HIL dışı koşuda eksik sayılmaz.
+        std::set<std::string> eksik_beklenen = {"olay", "hil/oturum", "hil/dusen", "kart/baglanti_sayaclari", "kamera/halka_sayaclari",
+                                                "kamera/kare_dusme", "algilama/sayaclar", "algilama/parti", "hil/kart_acilis",
+                                                "calistirma/durum", "ariza/etkin"};
         if (std::string(kademe) != "olaylar") {
-            for (const char* e : {"fizik/adim_sonucu", "a1/kart_sim", "hil/zaman_esleme", "hil/tf_yazim", "hil/enjeksiyon",
+            for (const char* e : {"a1/kart_sim", "hil/zaman_esleme", "hil/tf_yazim", "hil/enjeksiyon",
                                   "yer_istasyonu/emulator", "yer_istasyonu/durum", "algilama/kayit", "sensor/imu", "sensor_temel/imu",
                                   "sensor_gercek/imu", "sensor/manyetometre", "sensor_temel/manyetometre", "sensor_gercek/manyetometre",
                                   "sensor_temel/basinc", "sensor_gercek/basinc", "sensor/gnss", "sensor_temel/gnss", "sensor_gercek/gnss",
@@ -422,22 +426,28 @@ int test_icerik()
                                                  return d;
                                              }() + ")");
 
-        // Güvence (W5-K41): üretilmeyen kanal varken dosya `fizik` ya da `girdi` iddia edemez.
-        dogrula(oz.guvence == kayit::Guvence::izleme && k.s.kayit.guvence == "izleme" &&
-                    oz.kapanis->at("tekrar_guvencesi") == "izleme",
-                ad + ": güvence izleme (kapanış kaydı " + oz.kapanis->at("tekrar_guvencesi") + ")");
+        // Güvence (A6-K33, W5-K41; W5-tekrar-fizik): `olaylar` kademesi `izleme` verir; `telemetri` ve `tam`'da `fizik`
+        // düzeyinin bütün kanalları üretilir ve zorunlu üst veri bilinir, dosya `fizik` verir. `tam`'da `girdi` gereği
+        // (`cekirdek/*`) eksiktir ve nedeni yazılır; `fizik` düzeyini düşürmez (yalnız `girdi` verilmez).
+        const std::string beklenen_guvence = std::string(kademe) == "olaylar" ? "izleme" : "fizik";
+        dogrula(oz.guvence == (beklenen_guvence == "izleme" ? kayit::Guvence::izleme : kayit::Guvence::fizik) &&
+                    k.s.kayit.guvence == beklenen_guvence && oz.kapanis->at("tekrar_guvencesi") == beklenen_guvence,
+                ad + ": güvence " + beklenen_guvence + " (kapanış kaydı " + oz.kapanis->at("tekrar_guvencesi") + ")");
         const bool neden_var = oz.kapanis->find("guvence_nedenleri") != oz.kapanis->end() &&
                                oz.kapanis->at("guvence_nedenleri").rfind("kanal_uretilmiyor:", 0) == 0u;
-        dogrula(neden_var == (std::string(kademe) != "olaylar"),
-                ad + ": güvence nedeni yalnız izlemenin altındaki düzeyde yazılı (guvence_nedenleri " +
+        dogrula(neden_var == (std::string(kademe) == "tam"),
+                ad + ": güvence nedeni yalnız `tam`'da (girdi gereği eksik) yazılı (guvence_nedenleri " +
                     (oz.kapanis->find("guvence_nedenleri") != oz.kapanis->end() ? oz.kapanis->at("guvence_nedenleri") : "-") + ")");
         dogrula(!oz.kapanis->count("guvence_on_eki_son_adim"), ad + ": önek yok");
-        // Bulgu 4: `bilinmiyor` yazılan zorunlu üst veri anahtarları güvenceyi sınırlar ve nedeni yazılır.
+        // Zorunlu üst veri anahtarları artık derleme kimliğinden doldurulur: `bilinmiyor` yok, nedene yazılmaz.
         const std::string nedenler = oz.kapanis->find("guvence_nedenleri") != oz.kapanis->end() ? oz.kapanis->at("guvence_nedenleri") : "";
         if (std::string(kademe) != "olaylar") {
-            dogrula(nedenler.find("ust_veri_bilinmiyor:") != std::string::npos && nedenler.find("sim_surumu") != std::string::npos &&
-                        nedenler.find("rng_surumu") != std::string::npos,
-                    ad + ": güvence nedeni bilinmeyen üst veri anahtarlarını da sayar (" + nedenler + ")");
+            bool bilinmiyor = false;
+            for (const char* anahtar : {"sim_surumu", "derleme_bayraklari", "rng_surumu", "dalga_listesi_ozeti"}) {
+                bilinmiyor = bilinmiyor || oz.ust_veri.count(anahtar) == 0u || oz.ust_veri.at(anahtar) == "bilinmiyor";
+            }
+            dogrula(!bilinmiyor && nedenler.find("ust_veri_bilinmiyor:") == std::string::npos,
+                    ad + ": zorunlu sürüm üst verisi bilinir; güvence nedeni üst veri bilinmiyor içermez (" + nedenler + ")");
         }
         const std::string bag = oz.ust_veri.count("bagimliliklar") != 0u ? oz.ust_veri.at("bagimliliklar") : "";
         dogrula(bag.find("eigen=") != std::string::npos && bag.find("mcap=") != std::string::npos, ad + ": bagimliliklar Eigen sürümünü taşır (" + bag + ")");
@@ -573,17 +583,19 @@ int test_a3_acik()
         durum_kosuyor = durum_kosuyor || j.at("durum").get<int>() == static_cast<int>(ida::a3::CalistirmaDurumu::kosuyor);
     }
     dogrula(durum_kosuyor, "A3 açık: çalıştırma durumu `kosuyor` dosyada");
-    // Bulgu 7 (ilk madde): kayıt açıkken `calistirma/durum.tekrar_guvencesi` gerçek düzeyi (izleme = 1) taşır.
-    bool guvence_izleme = !r.yukler["calistirma/durum"].empty();
+    // Bulgu 7 (ilk madde): kayıt açıkken `calistirma/durum.tekrar_guvencesi` gerçek düzeyi taşır (W5-tekrar-fizik: SIL
+    // `telemetri` kaydı `fizik` verir = 2).
+    bool guvence_fizik = !r.yukler["calistirma/durum"].empty();
     for (const nlohmann::json& j : r.yukler["calistirma/durum"]) {
-        guvence_izleme = guvence_izleme && j.at("tekrar_guvencesi").get<int>() == 1;
+        guvence_fizik = guvence_fizik && j.at("tekrar_guvencesi").get<int>() == 2;
     }
-    dogrula(guvence_izleme, "A3 açık: calistirma/durum.tekrar_guvencesi kayıt açıkken izleme (1)");
+    dogrula(guvence_fizik, "A3 açık: calistirma/durum.tekrar_guvencesi kayıt açıkken fizik (2)");
     const std::set<std::string> eksik(k.s.kayit.eksik_kanallar.begin(), k.s.kayit.eksik_kanallar.end());
     dogrula(eksik.count("olay") == 0u && eksik.count("calistirma/durum") == 0u && eksik.count("a3/komut_sonucu") == 0u &&
-                eksik.count("a3/komut") == 1u && eksik.count("ariza/etkin") == 0u,
-            "A3 açık: eksik kanal tablosunda A3 kanalları yok, `a3/komut` var");
-    dogrula(r.o->ozet().guvence == kayit::Guvence::izleme, "A3 açık: güvence izleme (a3/komut ve fizik/adim_sonucu üretilmiyor)");
+                eksik.count("a3/komut") == 0u && eksik.count("a3/gecersiz_istek") == 0u && eksik.count("fizik/adim_sonucu") == 0u &&
+                eksik.count("ariza/etkin") == 0u,
+            "A3 açık: eksik kanal tablosunda A3 kanalları, `a3/komut` ve `fizik/adim_sonucu` yok");
+    dogrula(r.o->ozet().guvence == kayit::Guvence::fizik, "A3 açık: güvence fizik (fizik düzeyinin bütün kanalları üretilir)");
     return g_hata;
 }
 
@@ -797,8 +809,11 @@ int test_hil_sayac()
 
 // ------------------------------------------------------------------------------------------------ inceleme 1
 
-// Erken kapanan dosya (A6-K12 sınırı, ilk 1 Hz taslaktan çok önce): kapanış kaydı, açılışta yazılan tavanlı
-// taslaktan alınır; dosya `fizik` güvencesi yazamaz (W5-K41). Beklenen olaya bağlıdır (sınır ~100 iletide).
+// Erken kapanan dosya (A6-K12 sınırı, ilk 1 Hz taslaktan çok önce): kapanış kaydı açılışta yazılan taslaktan alınır.
+// Dosya, koşunun tamamı için `fizik` güvencesi iddia edemez (W5-K41): A6-K12 ve A6-K33'e göre güvence önek güvencesidir
+// (`guvence_on_eki_son_adim`, dosyada yazılan son adımı aşmaz). W5-tekrar-fizik: `fizik` düzeyinin bütün kanalları
+// üretildiğinden tavan artık kanal eksikliğinden değil, erken kapanıştan gelen önekten doğar. Beklenen olaya bağlıdır
+// (sınır ~100 iletide).
 int test_erken_kapanis()
 {
     Gecici g("erken");
@@ -815,11 +830,18 @@ int test_erken_kapanis()
         return g_hata;
     }
     const kayit::UstVeri& kap = *r.o->ozet().kapanis;
-    const std::string nedenler = kap.count("guvence_nedenleri") != 0u ? kap.at("guvence_nedenleri") : "";
-    dogrula(kap.at("tekrar_guvencesi") == "izleme" && k.s.kayit.guvence == "izleme" && r.o->ozet().guvence == kayit::Guvence::izleme,
-            "erken kapanış: tekrar_guvencesi izleme (kapanış kaydı " + kap.at("tekrar_guvencesi") + ")");
-    dogrula(nedenler.find("kanal_uretilmiyor:") != std::string::npos, "erken kapanış: güvence nedeni üretilmeyen kanalı söyler (" + nedenler + ")");
-    dogrula(!kap.count("guvence_on_eki_son_adim"), "erken kapanış: önek güvencesi yok");
+    const std::uint64_t n_sinir = static_cast<std::uint64_t>(10.0e9) / static_cast<std::uint64_t>(kH);   // 8000
+    std::uint64_t on_ek = 0;
+    const bool on_ek_var = kap.count("guvence_on_eki_son_adim") != 0u;
+    if (on_ek_var) {
+        on_ek = std::strtoull(kap.at("guvence_on_eki_son_adim").c_str(), nullptr, 10);
+    }
+    dogrula(kap.at("tekrar_guvencesi") == "fizik" && k.s.kayit.guvence == "fizik" && r.o->ozet().guvence == kayit::Guvence::fizik,
+            "erken kapanış: tekrar_guvencesi fizik, ama önek güvencesi (kapanış kaydı " + kap.at("tekrar_guvencesi") + ")");
+    dogrula(on_ek_var && on_ek > 0u && on_ek < n_sinir && r.o->ozet().guvence_on_eki_son_adim.has_value() &&
+                *r.o->ozet().guvence_on_eki_son_adim == on_ek,
+            "erken kapanış: önek güvencesi koşunun son adımından önce biter (guvence_on_eki_son_adim " +
+                (on_ek_var ? kap.at("guvence_on_eki_son_adim") : std::string("-")) + ")");
     return g_hata;
 }
 

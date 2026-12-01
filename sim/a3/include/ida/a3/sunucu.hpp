@@ -43,6 +43,8 @@ struct SunucuAyari {
     // uzun yaşamalıdır. Boşsa `/api/v1/arizalar*` uçları 404 `bulunamadi` döner.
     ArizaHizmeti* ariza = nullptr;
     KayitHizmeti* kayit = nullptr;
+    KomutKaydiHedefi* komut_kaydi = nullptr;
+    TekrarHizmeti* tekrar = nullptr;
     // Dünya → A3 halkaları (bayt).
     std::size_t telemetri_halkasi = std::size_t{8} << 20u;
     std::size_t olay_halkasi = std::size_t{2} << 20u;

@@ -95,18 +95,25 @@ void McapYazim::ac(McapCikti& cikti, std::string_view profil, std::uint64_t parc
     ic_->acik = true;
 }
 
-std::uint16_t McapYazim::sema_ekle(std::string_view ad, std::string_view kodlama, std::string_view veri)
+std::uint16_t McapYazim::sema_ekle(std::string_view ad, std::string_view kodlama, std::string_view veri,
+                                   bool veri_bolumune_yaz)
 {
     mcap::Schema s(ad, kodlama, veri);
     ic_->yazici.addSchema(s);
+    if (veri_bolumune_yaz) {
+        mcap::McapWriter::write(*ic_->kopru, s);
+    }
     return s.id;
 }
 
 std::uint16_t McapYazim::kanal_ekle(std::string_view konu, std::string_view ileti_kodlamasi, std::uint16_t sema_id,
-                                    const AnahtarDeger& metadata)
+                                    const AnahtarDeger& metadata, bool veri_bolumune_yaz)
 {
     mcap::Channel c(konu, ileti_kodlamasi, sema_id, esle(metadata));
     ic_->yazici.addChannel(c);
+    if (veri_bolumune_yaz) {
+        mcap::McapWriter::write(*ic_->kopru, c);
+    }
     return c.id;
 }
 

@@ -78,6 +78,8 @@ bool gecis_gecerli(CalistirmaDurumu d, KomutTuru t)
                d == D::durduruldu || d == D::hata;
     // Tablo 4.7a, `senaryo/yukle` sütunu: bos, yuklendi, bitti, durduruldu, hata (bos bu sim'de yoktur).
     case KomutTuru::senaryo_yukle: return d == D::yuklendi || d == D::bitti || d == D::durduruldu || d == D::hata;
+    case KomutTuru::calistirma_yeniden_kostur:
+        return d == D::bos || d == D::yuklendi || d == D::bitti || d == D::durduruldu || d == D::hata;
     default: return false;
     }
 }
@@ -451,6 +453,9 @@ std::optional<AlimSonucu> A3Alici::calistirma_denetle_(const Komut& k, const Anl
     }
     if (!gecis_gecerli(a.durum, k.tur)) {
         return ret("gecersiz_durum", "komut bu çalıştırma durumunda geçersiz (Tablo 4.7a)");
+    }
+    if (k.tur == KomutTuru::calistirma_yeniden_kostur && a.kuruluyor) {
+        return ret("gecersiz_durum", "dünya yeniden kuruluyor (W5-K58)");
     }
     if (k.tur == KomutTuru::calistirma_baslat && a.kuruluyor) {
         // W5-K58: `sifirla`/`senaryo/yukle` kabul edildi, yeni dünya henüz kurulmadı. Durum `yuklendi` görünür
