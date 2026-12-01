@@ -35,14 +35,17 @@ public:
 
     // RK4 aşama zamanı ortak olduğunda ω · t terimini noktalardan bağımsız hesapla.
     // Fazın diğer terimleri, yuvarlama sırasını korumak için nokta sorgusunda eklenir.
+    // `fazlar` bileşen sayısından kısaysa yalnız sığan kadarı yazılır (taşma yok).
     void zaman_fazlarini_hesapla(double t_s, std::span<double> fazlar) const noexcept;
 
-    // Yerel yüzey yüksekliği ζ(x, y, t), ortalama yüzeye göre yukarı pozitif (m).
+    // Yerel yüzey yüksekliği ζ(x, y, t), ortalama yüzeye göre yukarı pozitif (m). `zaman_fazlari` bileşen
+    // sayısından kısaysa (boş dahil) bütün bileşenlerin ω · t değeri `t_s`'den aynı çarpımla hesaplanır.
     double yuzey_yuksekligi(double x_n, double y_n, double t_s,
                             std::span<const double> zaman_fazlari = {}) const noexcept;
 
-    // Basınç yüksekliği (p − p_atm)/(ρ g) = z_n + Σ_i a_i · F_p,i(−z_n) · cos θ_i (m; 04 §2.4).
-    double basinc_yuksekligi(const V& p_n, std::span<const double> zaman_fazlari) const noexcept;
+    // Basınç yüksekliği (p − p_atm)/(ρ g) = z_n + Σ_i a_i · F_p,i(−z_n) · cos θ_i (m; 04 §2.4). Zaman fazı
+    // için `yuzey_yuksekligi` ile aynı kural: `zaman_fazlari` kısaysa ω · t `t_s`'den hesaplanır.
+    double basinc_yuksekligi(const V& p_n, double t_s, std::span<const double> zaman_fazlari) const noexcept;
 
     // Dalga yörünge hızı v_w (NED, m/s; akıntı hariç).
     V yorunge_hizi(const V& p_n, double t_s) const noexcept;

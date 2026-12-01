@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <iterator>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -114,7 +116,10 @@ public:
             onceki.nFileIndexHigh != simdiki.nFileIndexHigh || onceki.nFileIndexLow != simdiki.nFileIndexLow) {
             return false;
         }
-        yol += L'\\';
+        // Çözümlenmiş yol bir sürücü köküyse ("C:\") zaten ters eğik çizgiyle biter (W5 Neon-3 K-3).
+        if (yol.empty() || yol.back() != L'\\') {
+            yol += L'\\';
+        }
         yol.append(ad.begin(), ad.end());
         const DWORD erisim = sil ? DELETE | FILE_READ_ATTRIBUTES : GENERIC_READ;
         h_ = CreateFileW(yol.c_str(), erisim, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -127,6 +132,14 @@ public:
             return false;
         }
         boyut_ = (std::uint64_t{bilgi.nFileSizeHigh} << 32u) | bilgi.nFileSizeLow;
+        {
+            // FILETIME: 1601'den beri 100 ns; Unix dönemine ve ns'ye çevrilir.
+            const std::int64_t ft = (static_cast<std::int64_t>(bilgi.ftLastWriteTime.dwHighDateTime) << 32) |
+                                    static_cast<std::int64_t>(bilgi.ftLastWriteTime.dwLowDateTime);
+            degisim_ns_ = (ft - 116'444'736'000'000'000LL) * 100;
+            kimlik_ = (std::uint64_t{bilgi.nFileIndexHigh} << 32u) ^ bilgi.nFileIndexLow ^
+                      (std::uint64_t{bilgi.dwVolumeSerialNumber} << 48u);
+        }
 #else
         (void)sil;
         const int kok = open(dizin.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -141,6 +154,12 @@ public:
             return false;
         }
         boyut_ = static_cast<std::uint64_t>(bilgi.st_size);
+#if defined(__APPLE__)
+        degisim_ns_ = std::int64_t{bilgi.st_mtimespec.tv_sec} * 1'000'000'000LL + bilgi.st_mtimespec.tv_nsec;
+#else
+        degisim_ns_ = std::int64_t{bilgi.st_mtim.tv_sec} * 1'000'000'000LL + bilgi.st_mtim.tv_nsec;
+#endif
+        kimlik_ = static_cast<std::uint64_t>(bilgi.st_ino) ^ (static_cast<std::uint64_t>(bilgi.st_dev) << 48u);
 #endif
         return true;
     }
@@ -181,6 +200,9 @@ public:
     }
 
     std::uint64_t boyut() const override { return boyut_; }
+    // Liste önbelleği anahtarı (N3): son yazma zamanı (Unix, ns) ve dosya kimliği (i-düğüm / dosya dizini).
+    std::int64_t degisim_ns() const noexcept { return degisim_ns_; }
+    std::uint64_t kimlik() const noexcept { return kimlik_; }
 
     bool oku(std::uint64_t konum, std::span<char> hedef) override
     {
@@ -227,7 +249,21 @@ private:
     int fd_ = -1;
 #endif
     std::uint64_t boyut_ = 0;
+    std::int64_t degisim_ns_ = 0;
+    std::uint64_t kimlik_ = 0;
 };
+
+// Önbelleğe alma kararı: dosya bu süreden daha yakın zamanda değiştiyse hâlâ yazılıyor olabilir ve dosya
+// sistemi zaman damgasının çözünürlüğü (bazı sistemlerde 1–2 s) aynı boyutlu bir değişikliği gizleyebilir.
+constexpr std::int64_t kOnbellekDurulmaNs = 2'000'000'000;
+
+bool onbellege_alinabilir(std::int64_t degisim_ns)
+{
+    const auto simdi = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+    return degisim_ns > 0 && simdi - degisim_ns >= kOnbellekDurulmaNs;
+}
 
 std::string_view alan(const kayit::UstVeri& veri, std::string_view anahtar)
 {
@@ -311,8 +347,32 @@ KayitUclari::EtkinKayit::~EtkinKayit()
 
 void KayitUclari::etkin_kayit(std::string_view run_id)
 {
-    const std::lock_guard kilit(etkin_m_);
+    std::unique_lock kilit(etkin_m_);
+    if (!run_id.empty()) {
+        // Aynı kimliği silen bir istek sürüyorsa bitmesi beklenir; yoksa silme, hemen açılacak yeni dosyayı da
+        // götürebilirdi. Kimlik koşu başına rastgele üretildiğinden bu bekleme pratikte hiç oluşmaz.
+        silme_bitti_.wait(kilit, [&] {
+            return std::none_of(siliniyor_.begin(), siliniyor_.end(),
+                                [&](const std::string& s) { return std::string_view(s) == run_id; });
+        });
+    }
     etkin_run_id_ = run_id;
+}
+
+KayitUclari::IzlenenKayit::IzlenenKayit(KayitUclari& hizmet, std::string_view run_id) : hizmet_(hizmet)
+{
+    hizmet_.izlenen_kayit(run_id);
+}
+
+KayitUclari::IzlenenKayit::~IzlenenKayit()
+{
+    hizmet_.izlenen_kayit({});
+}
+
+void KayitUclari::izlenen_kayit(std::string_view run_id)
+{
+    const std::lock_guard kilit(etkin_m_);
+    izlenen_run_id_ = run_id;
 }
 
 std::unique_ptr<kayit::Okuyucu> KayitUclari::izle(std::string_view run_id, KayitYaniti& hata) const
@@ -356,16 +416,45 @@ KayitYaniti KayitUclari::isle(a3::KayitIslemi islem, std::string_view run_id)
                 return ret("sunucu_hatasi", "kayıt dizini okunamadı");
             }
             std::sort(kimlikler.rbegin(), kimlikler.rend());
+            // N3: boyutu, değişiklik zamanı ve dosya kimliği önbellektekiyle aynı olan dosyanın A6 taraması
+            // (CRC dahil) yinelenmez. Önbellek kilidi yalnız bakma ve yazma anında tutulur; tarama kilit dışındadır.
+            std::map<std::string, ListeGirdisi, std::less<>> yeni;
             for (const auto& kimlik : kimlikler) {
                 auto dosya = std::make_unique<Dosya>();
                 if (!dosya->ac(dizin_, dosya_adi(kimlik))) {
                     continue;
                 }
                 const auto boy = dosya->boyut();
+                const auto degisim = dosya->degisim_ns();
+                const auto dosya_kimligi = dosya->kimlik();
+                std::optional<ListeGirdisi> bulunan;
+                {
+                    const std::lock_guard kilit(onbellek_m_);
+                    const auto it = onbellek_.find(kimlik);
+                    if (it != onbellek_.end() && it->second.boyut == boy && it->second.degisim_ns == degisim &&
+                        it->second.kimlik == dosya_kimligi) {
+                        bulunan = it->second;
+                    }
+                }
+                if (bulunan) {
+                    Json ozet = Json::parse(bulunan->ozet, nullptr, false);
+                    if (!ozet.is_discarded()) {
+                        liste.push_back(std::move(ozet));
+                        yeni.emplace(kimlik, std::move(*bulunan));
+                        continue;
+                    }
+                }
                 kayit::AcmaHatasi neden{};
                 const auto o = kayit::Okuyucu::ac_kaynak(std::move(dosya), neden);
-                liste.push_back(ozet_json(kimlik, boy, o ? &o->ozet() : nullptr));
+                Json ozet = ozet_json(kimlik, boy, o ? &o->ozet() : nullptr);
+                if (onbellege_alinabilir(degisim)) {
+                    yeni.emplace(kimlik, ListeGirdisi{boy, degisim, dosya_kimligi,
+                                                      ozet.dump(-1, ' ', false, Json::error_handler_t::replace)});
+                }
+                liste.push_back(std::move(ozet));
             }
+            const std::lock_guard kilit(onbellek_m_);
+            onbellek_ = std::move(yeni);   // dizinden kalkan dosyaların girdisi de düşer
         }
         return kabul({{"sonuc", "kabul"}, {"kayitlar", std::move(liste)}});
     }
@@ -383,11 +472,30 @@ KayitYaniti KayitUclari::isle(a3::KayitIslemi islem, std::string_view run_id)
         return y;
     }
     if (islem == I::sil) {
-        const std::lock_guard kilit(etkin_m_);
-        if (etkin_run_id_ == run_id) {
-            return ret("gecersiz_durum", "etkin çalıştırmanın kaydı silinemez");
+        {
+            const std::lock_guard kilit(etkin_m_);
+            if (etkin_run_id_ == run_id) {
+                return ret("gecersiz_durum", "etkin çalıştırmanın kaydı silinemez");
+            }
+            if (izlenen_run_id_ == run_id) {
+                // Neon-3 Ö-6: POSIX'te dizin girdisi gider ve izlenen kayıt listeden kaybolur; Windows'ta açık
+                // dosya silinmeyi bekleyen duruma geçer. İzleme bitince silinebilir.
+                return ret("gecersiz_durum", "izlenen kaydın dosyası silinemez; önce izlemeyi bitirin");
+            }
+            siliniyor_.emplace_back(run_id);
         }
-        return Dosya::sil(dizin_, dosya_adi(run_id));
+        // Dosya sistemi işlemi kilit dışında: dünya iş parçacığı kayıt açarken/kapatırken bu disk G/Ç'sini
+        // beklemez (Neon-3 Ö-6). `siliniyor_` işareti, aynı kimlikle yeni açılacak kaydın silinmesini önler.
+        KayitYaniti y = Dosya::sil(dizin_, dosya_adi(run_id));
+        {
+            const std::lock_guard kilit(etkin_m_);
+            const auto it = std::find(siliniyor_.begin(), siliniyor_.end(), run_id);
+            if (it != siliniyor_.end()) {
+                siliniyor_.erase(it);
+            }
+        }
+        silme_bitti_.notify_all();
+        return y;
     }
 
     KayitYaniti hata;

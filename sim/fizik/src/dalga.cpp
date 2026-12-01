@@ -352,7 +352,8 @@ bool DalgaAlani::nokta_modeli_uygun(double d_ust, double l_maks) const noexcept
 
 void DalgaAlani::zaman_fazlarini_hesapla(double t_s, std::span<double> fazlar) const noexcept
 {
-    for (std::size_t i = 0; i < on_.size(); ++i) {
+    const std::size_t n = std::min(on_.size(), fazlar.size());
+    for (std::size_t i = 0; i < n; ++i) {
         fazlar[i] = on_[i].omega * t_s;
     }
 }
@@ -360,23 +361,28 @@ void DalgaAlani::zaman_fazlarini_hesapla(double t_s, std::span<double> fazlar) c
 double DalgaAlani::yuzey_yuksekligi(double x_n, double y_n, double t_s,
                                   std::span<const double> zaman_fazlari) const noexcept
 {
+    // Yeterli uzunlukta önceden hesaplanmış faz yoksa (boş ya da kısa) hepsi `t_s`'den hesaplanır. Koşul döngüden
+    // bağımsızdır: sıcak yolda bileşen başına ek denetim yok.
+    const bool onceden = zaman_fazlari.size() >= on_.size();
     double zeta = 0.0;
     for (std::size_t i = 0; i < on_.size(); ++i) {
         const OnHesap& o = on_[i];
-        const double wt = zaman_fazlari.empty() ? o.omega * t_s : zaman_fazlari[i];
+        const double wt = onceden ? zaman_fazlari[i] : o.omega * t_s;
         const double th = wt - (o.kx * x_n + o.ky * y_n) + o.phi;
         zeta += o.a * std::cos(th);
     }
     return zeta;
 }
 
-double DalgaAlani::basinc_yuksekligi(const V& p_n, std::span<const double> zaman_fazlari) const noexcept
+double DalgaAlani::basinc_yuksekligi(const V& p_n, double t_s, std::span<const double> zaman_fazlari) const noexcept
 {
     const double z_u = std::max(-derinlik_, -p_n.z);
+    const bool onceden = zaman_fazlari.size() >= on_.size();   // yuzey_yuksekligi ile aynı kural
     double dyn = 0.0;
     for (std::size_t i = 0; i < on_.size(); ++i) {
         const OnHesap& o = on_[i];
-        const double th = zaman_fazlari[i] - (o.kx * p_n.x + o.ky * p_n.y) + o.phi;
+        const double wt = onceden ? zaman_fazlari[i] : o.omega * t_s;
+        const double th = wt - (o.kx * p_n.x + o.ky * p_n.y) + o.phi;
         double fp = 0.0;
         if (o.derin) {
             const double kz = std::min(o.k * z_u, 10.0);

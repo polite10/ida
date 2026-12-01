@@ -780,7 +780,9 @@ struct Cekirdek::Ic {
                 return true;
             }
         }
-        return x.hic_dogrulandi && x.bekleyen_cikis() > 0;
+        // İşçide süren istek (asenkron) ve akışlı kayıt indirmesi: parça işçiden beklenirken çıkış tamponu
+        // geçici olarak boştur; yer açmak için kapatılırsa istemciye kesik dosya giderdi (W5 Neon-3 Ö-9).
+        return x.hic_dogrulandi && (x.bekleyen_cikis() > 0 || x.asenkron_bekliyor || x.kayit_indirme != nullptr);
     }
 
     // EMNİYET (W4-K23 2', 2''): yer açmak için kapatılabilecek bağlantı. Kimliği doğrulanmış ve
@@ -3861,7 +3863,7 @@ struct Cekirdek::Ic {
         o->kaynak_kayit = true;
         o->cerceve.resize(kBaslikBayt + yuk.size());
         CerceveBasligi h;
-        h.t_ns = t_ns;
+        h.t_ns = t_ns < 0 ? 0 : t_ns;   // bozuk kayıtta negatif `log_time`: başlık `t_ns` en az 0 (kare_yaz ile aynı)
         h.sira = sira;
         h.kanal_id = k.kanal_id;
         h.kanal_surumu = k.kanal_surumu;
