@@ -46,6 +46,35 @@ target_link_libraries(ida_sunucu PUBLIC ida_kayit)
 ida_sunucu_ayar(ida_sunucu)
 
 # A6 §3.5 ve K38: kayıt ve tekrar ön denetimi aynı derleme kimliğini kullanır.
+#
+# bayraklar.txt'nin içeriği derleme dilinden bağımsız olmalı: file(GENERATE) içeriği `$<COMPILE_LANGUAGE:...>`
+# taşırsa C ve CXX için ayrı değerlendirir ve aynı dosyaya farklı içerik yazılacağından üretimi reddeder.
+# Hedef özellikleri böyle ifadeler taşır (MSVC'de `$<$<COMPILE_LANGUAGE:CXX>:/permissive->`, GCC çözümleyicisinde
+# `$<$<COMPILE_LANGUAGE:C>:-fanalyzer>`; cmake/IdaAyarlar.cmake). `string(GENEX_STRIP)` bunları ve `$<CONFIG:...>`
+# koşullarını da düşürür, yani derleme kimliğinden gerçekten kullanılan bir bayrağı sessizce çıkarır. Bu yüzden
+# yalnız dile bağlı ifadeler dil başına 1/0'a çözülür ve özellik her dil için ayrı satıra yazılır; öteki ifadeler
+# (`$<CONFIG>` dahil) olduğu gibi kalıp file(GENERATE)'te yapılandırma başına değerlendirilir. Dile bağlı ifadesi
+# olmayan özelliklerin satırı eskisiyle aynıdır.
+function(ida_kayit_dil_coz cikti deger dil)
+  string(REGEX MATCHALL "\\$<COMPILE_LANGUAGE:[^>]*>" ifadeler "${deger}")
+  list(REMOVE_DUPLICATES ifadeler)
+  foreach(ifade IN LISTS ifadeler)
+    string(REGEX REPLACE "^\\$<COMPILE_LANGUAGE:(.*)>$" "\\1" diller "${ifade}")
+    string(REPLACE "," ";" diller "${diller}")
+    if(dil IN_LIST diller)
+      set(sonuc 1)
+    else()
+      set(sonuc 0)
+    endif()
+    string(REPLACE "${ifade}" "${sonuc}" deger "${deger}")
+  endforeach()
+  # `$<COMPILE_LANG_AND_ID:...>` gibi çözülmeyen dile bağlı ifade kalırsa üretim yine aynı hatayla düşer; burada açıkça söyle.
+  if(deger MATCHES "COMPILE_LANG")
+    message(FATAL_ERROR "sim/sunucu: derleme kimliği bayrakları dile bağlı çözülemeyen ifade taşıyor: ${deger}")
+  endif()
+  set(${cikti} "${deger}" PARENT_SCOPE)
+endfunction()
+
 find_package(Git QUIET)
 set(kayit_ayar_dizini "${CMAKE_CURRENT_BINARY_DIR}/kayit/$<CONFIG>")
 set(kayit_bayraklar "C=${CMAKE_C_FLAGS}\nCXX=${CMAKE_CXX_FLAGS}\n")
@@ -56,7 +85,12 @@ endforeach()
 foreach(hedef IN ITEMS ida_fizik ida_kopru ida_kopru_karsi ida_sensor ida_core ida_sunucu)
   foreach(ozellik IN ITEMS COMPILE_OPTIONS COMPILE_DEFINITIONS)
     get_target_property(deger ${hedef} ${ozellik})
-    if(deger)
+    if(deger MATCHES "COMPILE_LANG")
+      foreach(dil IN ITEMS C CXX)
+        ida_kayit_dil_coz(dil_degeri "${deger}" ${dil})
+        string(APPEND kayit_bayraklar "${hedef}.${ozellik}[${dil}]=${dil_degeri}\n")
+      endforeach()
+    elseif(deger)
       string(APPEND kayit_bayraklar "${hedef}.${ozellik}=${deger}\n")
     endif()
   endforeach()
