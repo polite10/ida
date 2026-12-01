@@ -34,6 +34,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (-VERTEX.z < liman_uzakligi) {
+		discard;   // su çizgisi geçişi: sanal pencerenin önünde kalan yüzey çizilmez (su_ayrinti.gdshaderinc)
+	}
 	vec3 kam = INV_VIEW_MATRIX[3].xyz;
 	vec3 V = kam - d_konum;
 	float uzaklik = length(V);
@@ -84,10 +87,25 @@ void fragment() {
 	vec3 gecen = arka * exp(-beta_d * (yol + nesne_derinligi));
 	vec3 sacilan = b_sonsuz * isik_olcegi * (1.0 - exp(-beta_b * yol));
 
-	float nv = max(dot(n, V), 0.0);
+	// Gök yansıması orta ve uzak alanda ince pürüzün normaliyle örneklenmez: piksel başına sapan normal bulut
+	// görüntüsünü beneklere böler. Uzaklaştıkça yansıma dalga geometrisinin normaline yaklaşır; ince pürüzün
+	// etkisi `eg.z` (çözülmeyen eğim varyansı) üzerinden yansımanın yükselmesi ve Fresnel olarak kalır.
+	vec3 ny = normalize(mix(n, nd, smoothstep(3.0, 30.0, uzaklik) * 0.88));
+	// Fresnel de aynı normalle: sıyıran bakışta piksel başına sapan normal yansıtmayı pikselden piksele oynatır
+	// (parlak bulut yansımasında kum gibi benek). Çözülmeyen pürüzün ortalama etkisi `su_fresnel`'dedir.
+	float nv = max(dot(ny, V), 0.0);
 	float F = su_fresnel(nv, eg.z);
-	vec3 renk = (gecen + sacilan) * (1.0 - F) + su_yansimasi(n, V, eg.z, 0.5) * F + su_pariltisi(n, V, eg.z);
+	// Güneş parıltısı: santimetre ölçeğindeki dalgacık yüzleri yalnız parıltının normaline eklenir. Parıltı tek
+	// parça leke olmaz, güneşin ayna yönünün çevresine dağılan küçük pırıltılara bölünür (yüz eğimi güneşi göze
+	// yansıtacak kadar olan yerlerde); bakış güneşe dönük değilse parıltı yine görünmez. Uzakta dalgacıklar
+	// çözülmez, varyansa (parıltının genişliğine) eklenir.
+	float wp = 1.0 / (1.0 + uzaklik * uzaklik / (16.0 * 16.0));
+	vec2 ep = _su_katman(ayrinti_2, d_konum.xz, 0.309, 0.951, 3.3, vec2(0.17, 0.11)) * 0.36 * ayrinti_gucu;
+	vec3 np = normalize(vec3(nd.x + eg.x + ep.x * wp, nd.y, nd.z + eg.y + ep.y * wp));
+	float vp_ = eg.z + 0.36 * 0.36 * 0.33 * (1.0 - wp * wp);
+	vec3 renk = (gecen + sacilan) * (1.0 - F) + su_yansimasi(ny, V, eg.z, 0.5) * F + su_pariltisi(np, V, vp_);
 	renk = su_cizgisi(renk, yol0, uzaklik);
+	renk = mix(renk, kopuk_rengi(gunes_gucu), temas_kopugu(yol0, d_konum, uzaklik));
 	ALBEDO = su_pusu(renk, uzaklik, V);
 	ALPHA = 1.0;
 }

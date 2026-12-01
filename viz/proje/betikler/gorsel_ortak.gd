@@ -8,7 +8,7 @@ extends RefCounted
 
 # Her karede değişen değerler. Gök malzemesi bunları almaz: gök malzemesinin her parametre yazımı
 # yansıma haritasının yeniden üretilmesini tetikler (pahalı), gök ise zamana bağlı değildir.
-const ZAMANLI := [&"zaman", &"kostik_zamani"]
+const ZAMANLI := [&"zaman", &"kostik_zamani", &"su_tonu", &"su_tonu_derinligi"]
 
 static var _malzemeler: Array = []    # [WeakRef(ShaderMaterial), zamanlı mı]
 static var _degerler := {}

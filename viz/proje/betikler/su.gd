@@ -19,6 +19,10 @@ var alt: MeshInstance3D
 var ust_malzeme: ShaderMaterial
 var alt_malzeme: ShaderMaterial
 var kademe := 0
+## Sade kademede düz yüzeyin yüksekliği (m). A2 §6 sade kademede düz su ister ve dalga kümesi yine gelir; sim
+## aracı dalgayla kaldırıp indirdiği için D = 0'da sabit duran düzlemde gövde suyun içinden geçer. Düzlem düz
+## kalır, yüksekliği aracın bulunduğu noktadaki sim dalga yüksekliğine eşitlenir (ana.gd; W5-viz-son).
+var duzlem_y := 0.0
 var _deniz_agi: Mesh
 var _havuz_agi: PlaneMesh
 var _havuz_taban_y := -INF
@@ -128,15 +132,31 @@ func su_alaninda(kamera: Vector3) -> bool:
 	return absf(p.x) <= _havuz_agi.size.x * 0.5 and absf(p.z) <= _havuz_agi.size.y * 0.5
 
 
-func kamerayi_izle(kamera: Vector3, su_altinda: bool) -> void:
+## ust_gorunur / alt_gorunur: yüzeyin üstten ve alttan görünüşü. Kamera su çizgisi bandındayken ikisi de açıktır
+## (her pikselde yalnız biri çizilir: yüzler ters yöne bakar).
+func kamerayi_izle(kamera: Vector3, ust_gorunur: bool, alt_gorunur: bool) -> void:
 	if ust == null:
 		return
+	var y := duzlem_y if kademe != 2 else 0.0
 	if _havuz_agi == null:
 		var adim := INCE if kademe == 2 else 50.0
-		ust.position = Vector3(snappedf(kamera.x, adim), 0.0, snappedf(kamera.z, adim))
-		alt.position = ust.position
-	ust.visible = not su_altinda
-	alt.visible = su_altinda
+		ust.position = Vector3(snappedf(kamera.x, adim), y, snappedf(kamera.z, adim))
+	else:
+		ust.position = Vector3(0.0, y, 0.0)
+	alt.position = ust.position
+	ust.visible = ust_gorunur
+	alt.visible = alt_gorunur
+
+
+## Araç–su teması (kopuk.gd): yüzey gölgelendiricisine aracın yeri, yönü ve temas gücü.
+func temas(merkez: Vector3, ileri: Vector2, hiz_yonu: Vector2, yari: Vector2, guc: float) -> void:
+	if ust_malzeme == null:
+		return
+	ust_malzeme.set_shader_parameter("temas_gucu", guc)
+	if guc > 0.0:
+		ust_malzeme.set_shader_parameter("temas_merkezi", merkez)
+		ust_malzeme.set_shader_parameter("temas_ekseni", Vector4(ileri.x, ileri.y, hiz_yonu.x, hiz_yonu.y))
+		ust_malzeme.set_shader_parameter("temas_yari", yari)
 
 
 static func _v3(a) -> Vector3:

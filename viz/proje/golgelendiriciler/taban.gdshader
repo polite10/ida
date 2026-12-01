@@ -16,6 +16,11 @@ uniform float puruz = 0.95;
 uniform sampler2D ruzgar_dokusu : filter_linear_mipmap, repeat_enable;   // büyük ölçekli gürültü (ortak)
 uniform sampler2D ayrinti_1 : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float kostik_gucu = 0.0;
+// Sade kademe (W5-viz-son): derinlikle renk süzülmesi. `su_tonu` = β_d − min(β_d) (1/m; tamda 0);
+// `su_tonu_derinligi`: güneş ışığının zaten soğurulmuş sayıldığı derinlik (kamera su altındayken kameranınki).
+// Yol: yüzeyden cisme inen ışık + göze dönen yolun kabası (× 1,5). Doku okumaz.
+uniform vec3 su_tonu = vec3(0.0);
+uniform float su_tonu_derinligi = 0.0;
 
 varying vec3 d_konum;
 varying vec3 d_normal;
@@ -57,7 +62,7 @@ void fragment() {
 		a *= mix(0.62, 1.22, leke);
 		a = mix(a, a * vec3(0.72, 0.86, 0.62) + vec3(0.02, 0.035, 0.02), smoothstep(0.45, 0.72, leke) * clamp(n.y, 0.0, 1.0) * 0.6);
 	}
-	ALBEDO = a;
+	ALBEDO = a * exp(-su_tonu * max(0.0, -d_konum.y - su_tonu_derinligi) * 1.5);
 	ROUGHNESS = puruz;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * n);
 	kostik_degeri = kostik_gucu > 0.0 ? kostik(d_konum) : 0.32;

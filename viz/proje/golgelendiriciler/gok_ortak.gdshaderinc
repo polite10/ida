@@ -56,3 +56,14 @@ vec3 gok_rengi(vec3 d, vec3 gunes, float disk, float bulut) {
 	}
 	return c;
 }
+
+// Köpüğün rengi (temas köpüğü, iz, dalış halkası): gök ışığı ve güneşle aydınlanan beyaz. Yalnız çizim.
+vec3 kopuk_rengi(float gunes) {
+	return (gok_ufuk * 0.38 + vec3(0.56)) * gok_parlakligi * (0.55 + 0.30 * gunes);
+}
+
+// Köpük dokusu: iki ölçekte gürültü (≈8 cm ve ≈3 cm). Açık LOD: dallanma içinde çağrılabilir (türev gerekmez).
+float kopuk_gurultusu(sampler2D d, vec2 p, float uzaklik) {
+	float lod = clamp(log2(max(uzaklik, 1.0)) - 0.5, 0.0, 6.0);
+	return textureLod(d, p * 4.3, lod).r * 0.55 + textureLod(d, p * 12.7 + vec2(0.37, 0.11), lod + 1.5).r * 0.45;
+}

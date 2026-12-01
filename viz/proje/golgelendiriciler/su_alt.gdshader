@@ -28,6 +28,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (-VERTEX.z < liman_uzakligi) {
+		discard;   // su çizgisi geçişi (su_ayrinti.gdshaderinc)
+	}
 	vec3 kam = INV_VIEW_MATRIX[3].xyz;
 	vec3 isin = d_konum - kam;                     // yukarı doğru giden bakış ışını
 	float uzaklik = length(isin);

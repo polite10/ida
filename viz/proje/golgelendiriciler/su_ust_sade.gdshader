@@ -21,6 +21,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (-VERTEX.z < liman_uzakligi) {
+		discard;   // su çizgisi geçişi (su_ayrinti.gdshaderinc)
+	}
 	vec3 kam = INV_VIEW_MATRIX[3].xyz;
 	vec3 V = kam - d_konum;
 	float uzaklik = length(V);
@@ -35,7 +38,7 @@ void fragment() {
 		vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, zd, 1.0);
 		vp.xyz /= vp.w;
 		yol = length(vp.xyz - VERTEX);
-		nesne_derinligi = max(0.0, -(INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).y);
+		nesne_derinligi = max(0.0, d_konum.y - (INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).y);
 	}
 	float nv = max(dot(n, V), 0.0);
 	float F = su_fresnel(nv, eg.z);
@@ -46,9 +49,13 @@ void fragment() {
 	vec3 cizgili = su_cizgisi(renk, yol, uzaklik);
 	float cizgi = clamp(dot(cizgili - renk, vec3(1.0)) * 4.0, 0.0, 1.0);
 	renk = cizgili;
+	// Temas köpüğü (araç hareket ederken; yalnız aracın yakınında doku okur).
+	float kopuk = temas_kopugu(yol, d_konum, uzaklik);
+	renk = mix(renk, kopuk_rengi(gunes_gucu), kopuk);
+	cizgi = max(cizgi, kopuk);
 	// Uzakta saydamlık kalmaz; pus rengi doğrudan yazılır.
 	float pus = 1.0 - exp(-uzaklik * pus_yogunlugu);
-	gecirgenlik *= (1.0 - pus) * (1.0 - cizgi * 0.5);
+	gecirgenlik *= (1.0 - pus) * (1.0 - cizgi * 0.5) * (1.0 - kopuk);
 	float alfa = clamp(1.0 - gecirgenlik, 0.0, 1.0);
 	ALBEDO = su_pusu(renk, uzaklik, V) / max(alfa, 0.02);
 	ALPHA = alfa;

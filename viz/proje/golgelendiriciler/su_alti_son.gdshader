@@ -20,6 +20,8 @@ uniform float isik_olcegi = 1.0;
 uniform float kamera_derinligi = 0.0;
 uniform float kostik_son = 0.9;
 uniform float huzme_gucu = 1.0;
+uniform float liman_uzakligi = 0.12;   // sanal pencere düzlemi (su_ayrinti.gdshaderinc ile aynı değer)
+uniform vec2 yuzey_egimi = vec2(0.0);  // kameranın bulunduğu yerde ∂ζ/∂x, ∂ζ/∂z (A2 dalga kümesi; yalnız su çizgisi bandında)
 
 const int HUZME_ADIM = 14;
 const float HUZME_MENZIL = 16.0;
@@ -34,13 +36,28 @@ float titret(vec2 p) {
 }
 
 void fragment() {
+	// Su çizgisi geçişi (W5-viz-son): piksel, bakış ışınının sanal pencere düzlemini kestiği nokta su altındaysa
+	// su altı görüntüsünü alır; değilse bu geçiş o piksele dokunmaz (su üstü görüntüsü kalır). Kamera yüzeyden
+	// uzaktayken bütün pikseller aynı yandadır. `kamera_derinligi` kamera su üstündeyken negatiftir.
+	vec4 yakin = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, 1.0, 1.0);
+	yakin.xyz /= yakin.w;
+	vec3 liman = yakin.xyz * (liman_uzakligi / max(-yakin.z, 1e-5));
+	// Yüzey pencere noktasında kameranın altındakinden birkaç milimetre farklıdır (dalga eğimi); yüzey ağıyla
+	// aynı çizgide buluşmak için yükseklik eğimle pencere noktasına taşınır.
+	vec3 liman_d = (INV_VIEW_MATRIX * vec4(liman, 1.0)).xyz;
+	float liman_fark = liman_d.y - (INV_VIEW_MATRIX[3].y + kamera_derinligi
+			+ dot(yuzey_egimi, liman_d.xz - INV_VIEW_MATRIX[3].xz));
+	if (liman_fark > 0.0) {
+		discard;
+	}
+	float kd = max(kamera_derinligi, 0.0);
 	vec3 c = texture(ekran, SCREEN_UV).rgb;
 	float zd = texture(derinlik_dokusu, SCREEN_UV).r;
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, zd, 1.0);
 	vp.xyz /= vp.w;
 	vec3 dunya = (INV_VIEW_MATRIX * vec4(vp.xyz, 1.0)).xyz;
 	// Geri saçılan ışık da derinlikle azalır (kameranın derinliğindeki aşağı inen ışık).
-	vec3 bs = b_sonsuz * isik_olcegi * exp(-beta_d * kamera_derinligi * 0.6);
+	vec3 bs = b_sonsuz * isik_olcegi * exp(-beta_d * kd * 0.6);
 	// Yakın kırpma düzlemi yüzeyi keserken bazı ışınlar havadaki gövdeye veya
 	// doğrudan göğe değer. Sadece su içindeki yol için soğurma ve saçılım uygula.
 	// Geometri için yakın kırpma koşulu aranır; böylece dalga tepeleri (y > 0) yanlışlıkla kesilmez.
@@ -49,8 +66,6 @@ void fragment() {
 	vec3 kam = INV_VIEW_MATRIX[3].xyz;
 	float yuzey_y = kam.y + kamera_derinligi;
 	float yuzeye_yol = kamera_derinligi / max(yon.y, 0.00001);
-	vec4 yakin = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, 1.0, 1.0);
-	yakin.xyz /= yakin.w;
 	float yakin_yol = length(yakin.xyz);
 	bool arka_plan = zd <= 1e-7;
 	bool havaya_cikar = yon.y > 0.0 && (arka_plan || (dunya.y > yuzey_y && yuzeye_yol <= yakin_yol * 1.5));
@@ -97,5 +112,9 @@ void fragment() {
 		vec3 huzme_rengi = mix(b_sonsuz * 5.0, vec3(0.75, 0.95, 1.0), 0.35) * isik_olcegi;
 		sonuc += huzme_rengi * toplam * adim * faz * huzme_gucu * 0.11;
 	}
+	// Su çizgisinin hemen altı: pencereye tırmanan suyun (menisküs) koyu bandı ve üstünde ince parlak kenar.
+	float menisk = smoothstep(-0.0042, 0.0, liman_fark);
+	sonuc = mix(sonuc, sonuc * 0.42 + bs * 0.18, menisk * 0.85);
+	sonuc += vec3(0.55, 0.66, 0.70) * isik_olcegi * smoothstep(-0.0007, 0.0, liman_fark) * 0.55;
 	ALBEDO = sonuc;
 }

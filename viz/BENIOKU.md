@@ -81,8 +81,25 @@ yüzey geometrisi bugün sahte kaynakla görülür (`viz/calistir.sh`).
   kullanılır; kostiği yalnız taban malzemesi hesaplar, huzme yoktur. İki kademede askıda parçacıklar
   (`parcacik.gdshader`; sadede daha az) ve yüzeyin alttan görünüşü (`su_alt.gdshader`: Snell penceresi, dışında
   tam iç yansıma) vardır.
-- *Su çizgisi:* kamera yüzeye 4 cm'den yakın tutulmaz (`operator_kamerasi.gd` `su_cizgisinden_uzaklastir`):
-  yakın kırpma düzlemi yüzeyi keserse karenin bir kısmında su çizilmez. Geçiş tek karede olur.
+- *Su çizgisi geçişi (W5-viz-son):* kamera yüzeye 17 cm'den yakınken kare ikiye bölünür (yarı su üstü, yarı su
+  altı). Kameranın 12 cm önündeki sanal pencere düzlemi ölçüdür: bakış ışınının bu düzlemi kestiği nokta su
+  altındaysa piksel su altı görüntüsünü alır (tamda `su_alti_son.gdshader`, sadede derinlik dokusundan sis
+  bindiren `su_cizgisi_sade.gdshader`), değilse su üstü görüntüsü kalır; yüzeyin pencereden yakın parçası
+  çizilmez (`liman_uzakligi`, `ana.gd` `LIMAN`/`BANT`). Çizginin altında koyu menisküs bandı ve ince parlak kenar
+  vardır. Kamera artık yüzeyden uzaklaştırılmaz.
+- *Dalgalı yüzey:* tam kademede yüzey geometrisi A2 dalga kümesini izler (eklenti). Sade kademede yüzey düz
+  kalır (A2 §6), ama yüksekliği aracın bulunduğu noktadaki sim dalga yüksekliğine eşitlenir (`su.gd` `duzlem_y`):
+  sim aracı dalgayla kaldırıp indirdiği için D = 0'da sabit duran düzlemde gövde suyun içinden geçerdi. Bu,
+  A2 §6'daki "D = 0 düzlemi" ifadesinden bilinçli bir sapmadır (rapor: `docs/gorevler/inceleme/W5-viz-son-rapor.md`).
+- *Araç–su teması (W5-viz-son; `kopuk.gd`):* yalnız aracın A2'den gelen pozundan (konum, baş yönü; hız pozun sim
+  zamanına göre farkıdır) ve su çizgisine göre batıklığından türeyen görsel etki; fizikte karşılığı yoktur.
+  Gövde su çizgisini keserken ve hareket ederken çevresinde temas köpüğü (`su_isik.gdshaderinc` `temas_kopugu`),
+  arkasında hız × 3,5 s uzunluğunda, yaşlandıkça parçalanan iz şeridi (`iz.gdshader`), gövdenin üstü su
+  çizgisinden geçtiği anda (dalış, çıkış) 3 s süren halka (`halka.gdshader`). Zamanlar sim zamanıdır. İki
+  kademede de açıktır (şerit ve halka küçük ağlardır; temas köpüğü yalnız aracın 1,2 m çevresinde doku okur).
+- *Güneş parıltısı:* tam kademede santimetre ölçeğindeki dalgacık yüzleri parıltının normaline eklenir; parıltı
+  güneşin ayna yönünün çevresine dağılan pırıltılar olarak görünür. Bakış güneşe dönük değilse görünmez
+  (fizik gereği); açık deniz senaryosunda açılış kadrajı güneşi arkasına alır.
 - *Deniz tabanı:* `deniz_tabani` varlığının kum, kaya ve deniz çayırı malzemeleri `taban.gdshader` ve
   `cayir.gdshader` ile çizilir (`varlik_yukleyici.gd` `KAPLAMALAR`): büyük ölçekli ton değişimi, kum dalgası
   normali, kostik, yaprak salınımı. A7 taban rengi ve glTF dokusu korunur; A7-K30 geçersiz kılması
@@ -143,7 +160,9 @@ uzaklık m; isteğe bağlı `dx:dy:dz` bakış noktasının araçtan kayması, G
 değiştirilmez ve varsayılan takip kadrajı çekilir; t'ye göre sıralanır, bozuk öğe atlanır ve uyarı yazılır; en büyük t'den 1 s sonra çıkar;
 `--ekran-goruntusu` olmadan görüntü alınmaz; verilmezse yukarıdaki sahte senaryo çizelgesi),
 `--max-fps=<n>` (kare sınırı; 0 = sınırsız. Proje 120 fps ile sınırlıdır ve ölçümde bu sınır kare süresini
-maskeler; Godot'ya doğrudan `--max-fps 0` de verilebilir). Örnek:
+maskeler; Godot'ya doğrudan `--max-fps 0` de verilebilir),
+`--dalga-denetim` (yarım sim saniyesinde bir günlüğe: aracın derinliği, bulunduğu noktadaki yüzey yüksekliği,
+su çizgisine göre batıklık, yatay hız, temas gücü; görsel yüzeyin sim'le tutarlılığını sayıyla görmek için). Örnek:
 `viz/calistir.sh --sim scenarios/gorev-havuz-3b.toml -- --ekran-goruntusu=/tmp/ekran --ekran-plani="6:yuzey:-38:13:1.55;36:gecis:30:-10:1.6;52:alt:-125:24:2.6"`.
 
 ## Windows (x64, MSVC)

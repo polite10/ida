@@ -17,15 +17,23 @@ extends Node
 ##                               atlanır ve uyarı yazılır; en büyük t'den 1 s sonra çıkılır (--ekran-goruntusu yoksa görüntü alınmaz).
 ##   --olcum=<dosya.json>        kare süresi ölçümünü yaz ve senaryo bitince çık
 ##   --max-fps=<n>               kare sınırı (0 = sınırsız; ölçümde 120 fps sınırı kare süresini maskeler)
+##   --dalga-denetim             yarım sim saniyesinde bir günlüğe: aracın derinliği, bulunduğu noktadaki yüzey
+##                               yüksekliği (A2 dalga kümesi), su çizgisine göre batıklık, yatay hız, temas gücü
 
 # Gök renkleri (doğrusal RGB; görsel seçim, sim verisi değil): ufukta açık pus, tepede koyu mavi.
 const GOK_UFUK := Vector3(0.40, 0.57, 0.78)
 const GOK_TEPE := Vector3(0.045, 0.16, 0.48)
 const GUNES_RENGI := Vector3(1.0, 0.95, 0.86)
-const SU_CIZGISI_BANDI := 0.04    # m; kamera yüzeye bundan yakın tutulmaz (yakın kırpma düzlemi yüzeyi kesmesin)
+# Su çizgisi geçişi (W5-viz-son): kameranın LIMAN m önündeki sanal pencere düzlemi yüzeyle kesişiyorsa kare ikiye
+# bölünür (pencere noktası su altında kalan pikseller su altı görüntüsünü alır). BANT: kameranın yüzeye bu kadar
+# yakın olduğu aralık; pencere düzlemi her bakış eğiminde bunun içinde kalır (LIMAN × 1,4). LIMAN, gölgelendiricilerdeki
+# `liman_uzakligi` ile aynı olmalıdır ve yakın kırpma düzleminden (0,02 m) büyüktür.
+const LIMAN := 0.12
+const BANT := 0.17
 const PUS_YOGUNLUGU := 0.0022     # 1/m; su yüzeyi ve Godot sisi aynı değeri kullanır (ufuk çizgisi yumuşar)
 const Yukleyici := preload("res://betikler/varlik_yukleyici.gd")
 const Ortak := preload("res://betikler/gorsel_ortak.gd")
+const Kopuk := preload("res://betikler/kopuk.gd")
 # Görsel varsayılanlar (yalnız çizim; A5-K101: senaryo su optiğini/ortam ışığını vermemişse): kıyı suyu.
 const ARAC_ISIK_CARPANI := 0.35   # aracın ön ışıkları (A7 KHR_lights_punctual) su altında beyaza taşmasın
 const GORSEL_BETA_D := [0.42, 0.085, 0.07]
@@ -65,6 +73,12 @@ var gok_malzemesi: ShaderMaterial
 var parcaciklar: GPUParticles3D
 var parcacik_malzemesi: ShaderMaterial
 var _baslangic_ms := 0
+var kopuk: Node3D                # araç–su teması: köpük gücü, iz şeridi, dalış halkası (kopuk.gd)
+var bant_malzemesi: ShaderMaterial   # sade kademe: su çizgisi geçişi (su_cizgisi_sade.gdshader)
+var _govde_kutulari := {}        # kimlik → A7 sınır kutusu
+var _kopuk_araci := -1
+var _dalga_denetim := false
+var _denetim_t := -1.0
 
 # Otomasyon (ekran görüntüsü ve ölçüm)
 var _goruntu_dizini := ""
@@ -93,6 +107,11 @@ func _ready() -> void:
 			_olcum_dosyasi = a.get_slice("=", 1)
 		elif a.begins_with("--max-fps="):
 			Engine.max_fps = maxi(0, int(a.get_slice("=", 1)))
+		elif a == "--dalga-denetim":
+			_dalga_denetim = true
+	kopuk = Kopuk.new()
+	kopuk.name = "Köpük"
+	add_child(kopuk)
 	kamera.konum_guncellendi.connect(_su_alti_guncelle)
 	hud.sahte(sahte)
 	su.kur(a2, kademe)
@@ -101,7 +120,9 @@ func _ready() -> void:
 	a2.govde_olustur.connect(_govde_olustur)
 	a2.govde_kaldir.connect(_govde_kaldir)
 	a2.ortam_degisti.connect(_ortam_uygula)
-	a2.sifirlandi.connect(func(_n): gostergeler.izi_temizle())
+	a2.sifirlandi.connect(func(_n):
+		gostergeler.izi_temizle()
+		kopuk.sifirla())
 	a2.malzeme_degisti.connect(_malzeme_degisti)
 	a2.baglanti_degisti.connect(func(d, ayr): print("ida-viz: bağlantı: ", d, " ", ayr))
 	_kademe_uygula()
@@ -184,6 +205,9 @@ func _ortami_hazirla() -> void:
 	Ortak.kaydet(son_islem_malzeme)
 	son_islem.material_override = son_islem_malzeme
 	son_islem.visible = false
+	bant_malzemesi = ShaderMaterial.new()
+	bant_malzemesi.shader = load("res://golgelendiriciler/su_cizgisi_sade.gdshader")
+	bant_malzemesi.render_priority = 100
 	kamera.add_child(son_islem)
 	_parcaciklari_kur()
 	_baslangic_ms = Time.get_ticks_msec()
@@ -254,6 +278,11 @@ func _kademe_uygula() -> void:
 	env_alt.glow_intensity = 0.7
 	env_alt.glow_bloom = 0.08
 	env_alt.fog_enabled = not tam   # sade: Godot sisi; tam: son işlem
+	# Sade su altı: güneşe doğru bakışta su sütunu aydınlanır (ileri saçılım; Godot sisinin kendi terimi, ek geçiş yok).
+	env_alt.fog_sun_scatter = 0.0 if tam else 0.22
+	# Kameraya bağlı dörtgen: tamda su altı son işlemi, sadede yalnız su çizgisi bandında görünen bindirme.
+	son_islem.material_override = son_islem_malzeme if tam else bant_malzemesi
+	_su_tonu_uygula()
 	gorus.msaa_3d = Viewport.MSAA_4X if tam else Viewport.MSAA_DISABLED
 	gorus.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	for l in _isiklar(dunya):
@@ -351,6 +380,7 @@ func _ortam_uygula(o: Dictionary) -> void:
 			0.28 * exp(-bd0.z * 2.0 * taban_d)) * isik_olcegi * 0.35
 	su.alt_malzeme.set_shader_parameter("taban_yansimasi", taban_isik)
 	parcacik_malzemesi.set_shader_parameter("parcacik_rengi", Vector3(0.35, 0.55, 0.55) * isik_olcegi + bs * isik_olcegi)
+	_su_tonu_uygula()
 	if son_islem_malzeme:
 		son_islem_malzeme.set_shader_parameter("beta_d", su._v3(e.get("beta_d", GORSEL_BETA_D)))
 		son_islem_malzeme.set_shader_parameter("beta_b", bb)
@@ -359,44 +389,103 @@ func _ortam_uygula(o: Dictionary) -> void:
 	_statik_kur()
 
 
+## Sade kademe: taban ve kayalar derinlikle renk kazanır (W5-viz-son). Sade su yüzeyi arkasındaki cismi tek bir
+## saydamlıkla (β_d ortalaması) soldurur, ekran dokusu okumadığı için rengi süzemez. Kanallar arası fark taban
+## gölgelendiricisinde cismin kendi derinliğiyle uygulanır: `su_tonu` = β_d − β_ref. Kamera su üstündeyken
+## β_ref ortalamadır (yüzeyin tek saydamlığıyla çarpılınca kanal başına doğru soğurma çıkar); su altındayken
+## en küçük β_d'dir (yol soğurmasını orada Godot sisi üstlenir, taban yalnız renk kaybeder). `ust_orani` su
+## çizgisi bandında ikisi arasında yumuşak geçer. Tamda sıfırdır (orada son işlem ve yüzey kanal başına yapar).
+func _su_tonu_uygula(ust_orani: float = 1.0) -> void:
+	var ton := Vector3.ZERO
+	if kademe != 2:
+		var bd: Vector3 = su._v3(etkin.get("beta_d", GORSEL_BETA_D))
+		var ref := lerpf(minf(bd.x, minf(bd.y, bd.z)), (bd.x + bd.y + bd.z) / 3.0, ust_orani)
+		ton = bd - Vector3.ONE * ref
+	Ortak.ayarla(&"su_tonu", ton)
+
+
+## Her karede, kamera yerini aldıktan sonra (A2 pozları bu karede uygulanmıştır): yüzey yüksekliği, araç–su
+## teması, kameranın yüzeye göre yeri (su üstü / su çizgisi bandı / su altı) ve buna bağlı görünürlükler.
 func _su_alti_guncelle() -> void:
 	var k: Vector3 = kamera.global_position
-	var yuzey := a2.su_yuksekligi(k.x, k.z) if kademe == 2 else 0.0
-	if su.su_alaninda(k):
-		kamera.su_cizgisinden_uzaklastir(yuzey, SU_CIZGISI_BANDI)
-		k = kamera.global_position
-	var alt: bool = k.y < yuzey and su.su_alaninda(k)
-	if alt != su_altinda:
-		su_altinda = alt
-		kamera.environment = env_alt if alt else env_ust
-	son_islem.visible = alt and kademe == 2
+	var arac := a2.arac_kimligi()
+	var arac_dugumu: Node3D = null
+	if arac >= 0 and govdeler.has(arac) and is_instance_valid(govdeler[arac]):
+		arac_dugumu = govdeler[arac]
+	if kademe != 2:
+		# Sade: yüzey düz kalır, yüksekliği aracın bulunduğu noktadaki sim dalga yüksekliğidir (su.gd `duzlem_y`).
+		var o: Vector3 = arac_dugumu.global_position if arac_dugumu != null else k
+		su.duzlem_y = a2.su_yuksekligi(o.x, o.z)
+	var yuzey: float = a2.su_yuksekligi(k.x, k.z) if kademe == 2 else su.duzlem_y
+	var alanda: bool = su.su_alaninda(k)
+	var r := k.y - yuzey
+	var alt: bool = r < 0.0 and alanda
+	var bantta: bool = absf(r) < BANT and alanda
+	# Bantta su üstü ortamı kalır; su altında kalan pikselleri son işlem (tam) ya da bant bindirmesi (sade) boyar.
+	var alt_ortam := alt and not bantta
+	su_altinda = alt
+	kamera.environment = env_alt if alt_ortam else env_ust
+	son_islem.visible = (alt or bantta) if kademe == 2 else bantta
 	parcaciklar.visible = alt
 	parcaciklar.emitting = alt
 	parcacik_malzemesi.set_shader_parameter("yuzey_y", yuzey)
+	gostergeler.iz_soluklugu(0.4 if alt else 1.0)
 	var d := maxf(0.0, yuzey - k.y)
-	su.kamerayi_izle(k, su_altinda)
-	if su_altinda:
-		son_islem_malzeme.set_shader_parameter("kamera_derinligi", d)
-		if kademe != 2:
+	su.kamerayi_izle(k, not alt or bantta, alt or bantta)
+	_kopugu_guncelle(arac, arac_dugumu, alt)
+	var sade_derinlik := 0.0
+	if kademe == 2:
+		son_islem_malzeme.set_shader_parameter("kamera_derinligi", yuzey - k.y)
+		if bantta:
+			var e := 0.2
+			son_islem_malzeme.set_shader_parameter("yuzey_egimi", Vector2(
+				(a2.su_yuksekligi(k.x + e, k.z) - a2.su_yuksekligi(k.x - e, k.z)) / (2.0 * e),
+				(a2.su_yuksekligi(k.x, k.z + e) - a2.su_yuksekligi(k.x, k.z - e)) / (2.0 * e)))
+		gunes.light_color = _gunes_rengi()
+	else:
+		var bd: Vector3 = su._v3(etkin.get("beta_d", GORSEL_BETA_D))
+		var bs: Vector3 = su._v3(etkin.get("b_sonsuz", GORSEL_B_SONSUZ))
+		var sis := Vector3(bs.x * isik_olcegi * exp(-bd.x * d * 0.6), bs.y * isik_olcegi * exp(-bd.y * d * 0.6),
+			bs.z * isik_olcegi * exp(-bd.z * d * 0.6))
+		if bantta:
+			bant_malzemesi.set_shader_parameter("kamera_derinligi", yuzey - k.y)
+			bant_malzemesi.set_shader_parameter("sis_rengi", sis)
+			bant_malzemesi.set_shader_parameter("sis_yogunlugu", _sis_yogunlugu)
+		if alt:
 			# Sade: aşağı inen güneş ışığının soğurulması kameranın derinliğiyle (yaklaşım).
-			var bd: Vector3 = su._v3(etkin.get("beta_d", GORSEL_BETA_D))
-			var bs: Vector3 = su._v3(etkin.get("b_sonsuz", GORSEL_B_SONSUZ))
-			# Yakın kırpma aralığında ufuk ve sis süreklidir. Uzakta su rengi baskın olur.
-			var oran: float = smoothstep(0.0, kamera.near, d)
-			env_alt.fog_sky_affect = oran
-			env_alt.fog_density = lerpf(env_ust.fog_density, _sis_yogunlugu, oran)
-			env_alt.fog_light_color = Color(
-				bs.x * isik_olcegi * exp(-bd.x * d * 0.6),
-				bs.y * isik_olcegi * exp(-bd.y * d * 0.6),
-				bs.z * isik_olcegi * exp(-bd.z * d * 0.6)
-			).linear_to_srgb()
+			sade_derinlik = d
+			env_alt.fog_sky_affect = 1.0
+			env_alt.fog_density = _sis_yogunlugu
+			env_alt.fog_light_color = Color(sis.x, sis.y, sis.z).linear_to_srgb()
 			var gecis := Vector3(exp(-bd.x * d), exp(-bd.y * d), exp(-bd.z * d))
 			gunes.light_color = _gunes_rengi(gecis * GUNES_RENGI)
 			su.alt_malzeme.set_shader_parameter("sonum_rengi", gecis)
 		else:
 			gunes.light_color = _gunes_rengi()
-	else:
-		gunes.light_color = _gunes_rengi()
+		_su_tonu_uygula(smoothstep(-BANT, BANT, r) if alanda else 1.0)
+	Ortak.ayarla(&"su_tonu_derinligi", sade_derinlik)
+
+
+func _kopugu_guncelle(arac: int, dugum: Node3D, kamera_altta: bool) -> void:
+	if dugum == null or not a2.bagli():
+		su.temas(Vector3.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, 0.0)
+		return
+	if arac != _kopuk_araci:
+		_kopuk_araci = arac
+		kopuk.sifirla()
+		var sk: Dictionary = _govde_kutulari.get(arac, {})
+		if sk.has("en_kucuk") and sk.has("en_buyuk"):
+			kopuk.olculer(sk["en_kucuk"], sk["en_buyuk"])
+	var yuzey_fn: Callable = a2.su_yuksekligi if kademe == 2 else (func(_x: float, _z: float) -> float: return su.duzlem_y)
+	var p: Vector3 = dugum.global_position
+	kopuk.guncelle(a2.t_op_s(), p, -dugum.global_transform.basis.z, yuzey_fn, not kamera_altta)
+	su.temas(kopuk.merkez, kopuk.ileri_xz, kopuk.hiz_yonu_xz, kopuk.yari, kopuk.temas_gucu)
+	if _dalga_denetim and absf(a2.t_op_s() - _denetim_t) >= 0.5:
+		_denetim_t = a2.t_op_s()
+		var ned := a2.govde_ned(arac)
+		print("ida-viz: dalga denetimi: t %.2f s, araç D %.3f m, yüzey ζ %+.3f m (yukarı +), su çizgisine göre batıklık %.3f m, yatay hız %.2f m/s, temas gücü %.2f" % [
+			_denetim_t, ned[2] if ned.size() == 3 else NAN, float(yuzey_fn.call(p.x, p.z)), kopuk.batiklik,
+			kopuk.yatay_hiz, kopuk.temas_gucu])
 
 
 # ------------------------------------------------------------------------------------
@@ -423,6 +512,8 @@ func _sahne_kur(bilgi: Dictionary) -> void:
 	print("ida-viz: sahne kuruldu: durum %d, %d varlık, %d ms, manifest %s" % [durum, yukleyici.varliklar.size(),
 		Time.get_ticks_msec() - t0, yukleyici.manifest_ozeti])
 	gostergeler.izi_temizle()
+	kopuk.sifirla()
+	_kopuk_araci = -1
 	if durum == 0:
 		var oo: Dictionary = bilgi.get("ortam", {})
 		print("ida-viz: ortam (A2): tür %s, güneş ışınımı %s W/m², ortam ışığı %s, β_d %s, β_b %s, B∞ %s" % [
@@ -453,6 +544,7 @@ func _govde_olustur(kimlik: int, varlik: int, _tur: int) -> void:
 		l.shadow_enabled = false
 		l.light_energy *= ARAC_ISIK_CARPANI
 	govdeler[kimlik] = kok
+	_govde_kutulari[kimlik] = yukleyici.varliklar[varlik].get("sinir_kutusu", {})
 	a2.govde_kaydet(kimlik, kok, o["kosullu"])
 
 
@@ -462,6 +554,7 @@ func _govde_kaldir(kimlik: int) -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 		govdeler.erase(kimlik)
+		_govde_kutulari.erase(kimlik)
 
 
 func _statik_kur() -> void:

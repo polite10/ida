@@ -20,7 +20,6 @@ var mesafe := 1.5
 var hedef_kaymasi := Vector3.ZERO        # bakış noktasının araçtan kayması (Godot dünyası, m; otomasyon)
 var otomatik_egim := true                # dalışta eğimi kendiliğinden azalt (kullanıcı sürükleyince kapanır)
 var _dalis := 0.0
-var _su_yani := 1.0                      # kamera son olarak yüzeyin hangi yanındaydı (+1 üst, −1 alt)
 var _yumusak_hedef := Vector3.ZERO
 var _yumusak_sapma := 0.0
 var _ilk := true
@@ -34,18 +33,6 @@ func takip_et(konum: Vector3, sapma: float) -> void:
 	hedef = konum
 	hedef_sapma = sapma
 	hedef_var = true
-
-
-## Su çizgisi bandı: kamera yüzeye `bant` metreden yakınsa yakın kırpma düzlemi yüzeyi keser; karenin bir
-## kısmında su yüzeyi kırpılır ve taban susuz görünür. Kamera bandın dışına alınır: takipte doğal konumunun
-## bulunduğu yana, serbest kipte geldiği yönün karşısına (yüzeyden geçiş tek karede olur).
-func su_cizgisinden_uzaklastir(yuzey_y: float, bant: float) -> void:
-	var r := global_position.y - yuzey_y
-	if absf(r) >= bant:
-		_su_yani = 1.0 if r >= 0.0 else -1.0
-		return
-	var yan := (1.0 if r >= 0.0 else -1.0) if kip == Kip.TAKIP else -_su_yani
-	global_position.y = yuzey_y + yan * bant * 1.05
 
 
 func kip_adi() -> String:

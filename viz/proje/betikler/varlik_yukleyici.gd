@@ -531,7 +531,8 @@ func _varlik_yukle(dizin: String, g: Dictionary, baytlar: PackedByteArray, m: Di
 	var j: Dictionary = glb["json"]
 	var ref := int(g["referans"]["dugum"])
 	var rd: Dictionary = j["nodes"][ref]
-	var sonuc := {"sablon": kok, "kosul1": [], "kosul2": [], "t_ref": _dugum_matrisi(rd).origin}
+	var sonuc := {"sablon": kok, "kosul1": [], "kosul2": [], "t_ref": _dugum_matrisi(rd).origin,
+		"sinir_kutusu": g["sinir_kutusu_govde_m"]}   # A7; temas köpüğü ve iz gövde ölçüsünü buradan alır
 	var tum := [[ref, "REF", "referans", ""]]
 	for e in g.get("gorsel", []):
 		tum.append([int(e["dugum"]), str(e["ad"]), "gorsel", str(e["kosul"])])
