@@ -23,7 +23,9 @@ find_package(Eigen3 CONFIG REQUIRED)   # yalnız sürüm makroları: kayıt üst
 find_package(nlohmann_json CONFIG REQUIRED)   # A3 yer istasyonu komutlarının parametreleri (W4-bagla-a3)
 
 add_library(ida_sunucu STATIC src/sunucu.cpp src/senaryo_plani.cpp src/yardimci.cpp src/a3_baglanti.cpp src/a2_baglanti.cpp src/baglanti_emulatoru.cpp
-  src/kayit_baglanti.cpp src/sinyal.cpp src/senaryo_hizmeti.cpp src/gorev_izleyici.cpp src/ariza_dagitici.cpp)
+  src/kayit_baglanti.cpp src/sinyal.cpp src/senaryo_hizmeti.cpp src/gorev_izleyici.cpp src/ariza_dagitici.cpp
+  src/bilesik_komut.cpp)
+target_sources(ida_sunucu PRIVATE src/kayit_uclari.cpp src/izleme_surucu.cpp)
 target_include_directories(ida_sunucu
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

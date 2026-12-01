@@ -404,6 +404,7 @@ private:
         }
         d.tur = Tur::sayi;
         d.sayi = v;
+        d.metin.assign(s_.substr(bas, i_ - bas));
         return true;
     }
 

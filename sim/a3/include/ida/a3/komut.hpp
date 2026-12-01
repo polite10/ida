@@ -72,7 +72,18 @@ enum class KomutTuru : std::uint8_t {
     yer_istasyonu_komut,
     ariza_ekle,          // A3-K81…K88: elle arıza enjeksiyonu
     ariza_kaldir,        // A3-K87: etkin arızayı kaldırma
+    izleme_baslat,
+    izleme_oynat,
+    izleme_duraklat,
+    izleme_ara,
+    izleme_hiz,
+    izleme_bitir,
 };
+
+constexpr bool izleme_mi(KomutTuru t) noexcept
+{
+    return t >= KomutTuru::izleme_baslat && t <= KomutTuru::izleme_bitir;
+}
 
 enum class EmniyetGirdisi : std::uint8_t { acil_durdurma, silahlandirma_fisi, emniyet_pimi };
 enum class GirdiDurumu : std::uint8_t { serbest, basili, takili, cikarilmis };
@@ -107,6 +118,9 @@ struct Komut {
     double carpan = 0.0;
     // senaryo/yukle: `SenaryoHizmeti::hazirla`nın verdiği aday (senaryo içeriği dünyaya taşınmaz).
     std::uint64_t senaryo_aday = 0;
+    // izleme: kaynak kaydı ve arama konumu (ns).
+    std::string izleme_run_id;
+    std::int64_t izleme_t_ns = 0;
 
     // arizalar (A3-K81…K88): ekle için `ArizaHizmeti::hazirla`nın adayı ve kimliği (E<n>);
     // kaldir için kaldırılacak fault_id.

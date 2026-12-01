@@ -8,6 +8,7 @@
 #pragma once
 
 #include "ida/a3/ariza.hpp"
+#include "ida/a3/kayit.hpp"
 #include "ida/a3/kaynak.hpp"
 #include "ida/a3/komut.hpp"
 #include "ida/a3/senaryo.hpp"
@@ -41,6 +42,7 @@ struct SunucuAyari {
     // Arıza kataloğu, etkin liste ve elle arıza enjeksiyonu hizmeti (W5-ariza-enjeksiyon); sunucudan
     // uzun yaşamalıdır. Boşsa `/api/v1/arizalar*` uçları 404 `bulunamadi` döner.
     ArizaHizmeti* ariza = nullptr;
+    KayitHizmeti* kayit = nullptr;
     // Dünya → A3 halkaları (bayt).
     std::size_t telemetri_halkasi = std::size_t{8} << 20u;
     std::size_t olay_halkasi = std::size_t{2} << 20u;

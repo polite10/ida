@@ -22,6 +22,7 @@
 #pragma once
 
 #include "ida/a3/komut.hpp"
+#include "bilesik_komut.hpp"
 
 #include <array>
 #include <atomic>
@@ -81,7 +82,11 @@ enum class YiTur : std::uint8_t {
     basit,        // IDA_CMD_SIMPLE (tur, arg)
     guided,       // IDA_CMD_GUIDED
     fc,           // IDA_CMD_FC (op, tube)
-    desteklenmiyor,   // köprüde karşılığı yok (manual) ya da bileşik (bu dilimde yürütülmez)
+    manual,       // IDA_CMD_MANUAL
+    gorev_ogesi,  // IDA_CMD_MISSION_ITEM
+    param_set,    // IDA_CMD_PARAM_SET
+    bilesik,      // panel isteği; A1 karşılığı adım adım üretilir
+    desteklenmiyor,
 };
 struct YiKarsilik {
     YiTur tur = YiTur::desteklenmiyor;
@@ -92,9 +97,14 @@ struct YiKarsilik {
     std::array<float, 2> pos_ne{};
     float depth = 0.0F, altitude = 0.0F, yaw = 0.0F, yaw_rate = 0.0F;
     std::array<float, 3> vel_ned{};
+    std::array<float, 6> eksenler{};
+    kopru::GorevOgesi gorev;
+    ParametreAdimi param;
+    bool bilesik_adim = false;
 };
 // Kataloğun adı ve kanonik parametrelerinden A1 karşılığı; parametre çözülemezse false.
-bool yi_karsilik(const std::string& komut, const std::string& parametreler_json, YiKarsilik& k);
+bool yi_karsilik(const std::string& komut, const std::string& parametreler_json, YiKarsilik& k,
+                  std::optional<BilesikIstek>& bilesik);
 
 // IDAW_ACK adı (önek olmadan); bilinmiyorsa boş.
 std::string_view ack_adi(std::uint8_t ack);
@@ -112,6 +122,7 @@ struct A3Giris {
     std::uint64_t sira = 0;        // G/Ç'nin verdiği teslim sırası (1'den, artan)
     a3::Komut k;
     a3b::YiKarsilik yi;            // yer istasyonu komutunun A1 karşılığı (G/Ç'de çözüldü)
+    std::optional<a3b::BilesikIstek> bilesik = std::nullopt;
 };
 
 // Çalıştırmanın anlık görüntüsü (dünya → G/Ç; bellek ayırmayan düz yapı).
@@ -141,6 +152,7 @@ struct AnlikPod {
     std::array<std::int64_t, 5> sayac{};
     std::uint8_t kademe_sonar = 0;   // W4-bagla-sonar: 0 kapali, 1 sade
     std::uint8_t kademe_gorunum = 0; // W5-bagla-a2: 0 kapali (A2 açılmadı), 1 sade, 2 tam
+    std::uint8_t kademe_kayit = 0;
 };
 
 class A3Alici final : public a3::KomutAlicisi {
@@ -174,6 +186,8 @@ public:
 
     // ---- Dünya iş parçacığı (kilitsiz, bellek ayırmaz; vektörler çağıranın ayırdığı kapasitede) ----
     void anlik_yaz(const AnlikPod& p);
+    void izleme_bekleme_ayarla(bool etkin) noexcept { izleme_bekliyor_.store(etkin, std::memory_order_release); }
+    bool izleme_bekliyor() const noexcept { return izleme_bekliyor_.load(std::memory_order_acquire); }
     // Tutarlı kesimle alır (W4-K27 (2)): kesim, kısıtlayan yuvalar (`atla` maskesindekiler hariç;
     // sıra numarasıyla), sonra genel halka kesime kadar (en çok `genel_azami` istek); ardından
     // çalıştırma denetimi yolları `genel`e eklenir (önce durdur; en çok 2 · kDenetimYolu). W5-K64: denetim
@@ -188,6 +202,8 @@ public:
     // `maske`deki dolu kısıtlayan yuvalardaki isteklerin en küçük sıra numarası (yoksa 0).
     std::uint64_t bekleyen_kisit_en_kucuk(std::uint16_t maske) const;
     std::size_t genel_dolu() const;
+    bool manual_var() const { return (manual_orta_.load(std::memory_order_acquire) & 4u) != 0u; }
+    bool manual_cek(A3Giris& g);
     // Yalnız sınama: `cek`in evreleri arasında (1: kesimden sonra, 2: yuvalardan sonra) çağrılır.
     std::function<void(int evre)> cek_kancasi;
     // EMNİYET (W4-K28 (3)): `al` anlık görüntüyü okumaktan kuyruğa koymaya dek üretici kilidini
@@ -201,11 +217,13 @@ public:
 
 private:
     static int etki_yuvasi(const a3::Komut& k);
-    a3::AlimSonucu kuyruga(const a3::Komut& k, const a3b::YiKarsilik& yi);   // uretici_m_ tutulurken
+    a3::AlimSonucu kuyruga(const a3::Komut& k, const a3b::YiKarsilik& yi,
+                          const std::optional<a3b::BilesikIstek>& bilesik = std::nullopt);   // uretici_m_ tutulurken
     // Çalıştırma denetimi komutunun giriş denetimi (`al` ve `on_denetim` ortak; uretici_m_ tutulurken).
     std::optional<a3::AlimSonucu> calistirma_denetle_(const a3::Komut& k, const a3::AnlikDurum& a) const;
 
     bool hil_ = false;
+    std::atomic<bool> izleme_bekliyor_{false};
     // Üçlü tampon: dünya `arka_`'ya yazar ve `orta_` ile değiştirir; okuyucu `on_`'u okur.
     std::array<AnlikPod, 3> tampon_{};
     std::atomic<unsigned> orta_{1u};
@@ -223,6 +241,10 @@ private:
     std::vector<A3Giris> halka_;
     std::atomic<std::size_t> bas_{0};   // tüketici
     std::atomic<std::size_t> son_{0};   // üretici
+    // G/Ç → dünya: yalnız son MANUAL isteği; üçlü tamponun 4 biti yeni örneği belirtir.
+    std::array<A3Giris, 3> manual_{};
+    std::atomic<unsigned> manual_orta_{1u};
+    unsigned manual_yazan_ = 0u, manual_okuyan_ = 2u;
     // Çalıştırma denetimi yolları (tek üretici kilit altında, tek tüketici kilitsiz).
     struct DenetimYolu {
         std::array<A3Giris, kDenetimYolu + 1u> g{};

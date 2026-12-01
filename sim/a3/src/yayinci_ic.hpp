@@ -18,6 +18,7 @@
 namespace ida::a3 {
 
 inline constexpr std::size_t kTelemetriBaslik = 24;
+inline constexpr std::uint16_t kIzlemeIsareti = 0xFFFFu;
 inline constexpr std::size_t kOlayBaslik = 16;
 inline constexpr std::size_t kSonucBaslik = 40;
 

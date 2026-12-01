@@ -56,15 +56,7 @@ enum : std::uint8_t {
 };
 
 // ---- bayt kaynağı ----
-class Kaynak {
-public:
-    virtual ~Kaynak() = default;
-    virtual std::uint64_t boyut() const = 0;
-    // [konum, konum + n) aralığını okur; aralık dosyanın içinde değilse ya da okunamıyorsa false.
-    virtual bool oku(std::uint64_t konum, std::uint8_t* hedef, std::size_t n) = 0;
-};
-
-class BellekKaynagi final : public Kaynak {
+class BellekKaynagi final : public OkumaKaynagi {
 public:
     explicit BellekKaynagi(std::span<const std::uint8_t> v) : v_(v) {}
     std::uint64_t boyut() const override { return v_.size(); }
@@ -83,7 +75,7 @@ private:
     std::span<const std::uint8_t> v_;
 };
 
-class DosyaKaynagi final : public Kaynak {
+class DosyaKaynagi final : public OkumaKaynagi {
 public:
     bool ac(const std::filesystem::path& yol)
     {
@@ -290,7 +282,7 @@ struct AcikParca {
 
 struct OkuyucuIc {
     OkumaAyari ayar;
-    std::unique_ptr<Kaynak> kaynak;
+    std::unique_ptr<OkumaKaynagi> kaynak;
     DosyaOzeti ozet;
     ZSTD_DCtx* zstd = nullptr;
 
@@ -1450,6 +1442,16 @@ std::unique_ptr<Okuyucu> Okuyucu::ac(const std::filesystem::path& yol, AcmaHatas
         hata = AcmaHatasi::dosya_acilamadi;
         return nullptr;
     }
+    return ac_kaynak(std::move(kaynak), hata, ayar);
+}
+
+std::unique_ptr<Okuyucu> Okuyucu::ac_kaynak(std::unique_ptr<OkumaKaynagi> kaynak, AcmaHatasi& hata,
+                                           const OkumaAyari& ayar)
+{
+    if (!kaynak) {
+        hata = AcmaHatasi::dosya_acilamadi;
+        return nullptr;
+    }
     std::unique_ptr<Okuyucu> o(new Okuyucu());
     o->ic_->ayar = ayar;
     o->ic_->kaynak = std::move(kaynak);
@@ -1462,14 +1464,7 @@ std::unique_ptr<Okuyucu> Okuyucu::ac(const std::filesystem::path& yol, AcmaHatas
 
 std::unique_ptr<Okuyucu> Okuyucu::ac_bellek(std::span<const std::uint8_t> veri, AcmaHatasi& hata, const OkumaAyari& ayar)
 {
-    std::unique_ptr<Okuyucu> o(new Okuyucu());
-    o->ic_->ayar = ayar;
-    o->ic_->kaynak = std::make_unique<ic::BellekKaynagi>(veri);
-    hata = o->ic_->tara();
-    if (hata != AcmaHatasi::yok) {
-        return nullptr;
-    }
-    return o;
+    return ac_kaynak(std::make_unique<ic::BellekKaynagi>(veri), hata, ayar);
 }
 
 const DosyaOzeti& Okuyucu::ozet() const noexcept

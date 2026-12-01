@@ -333,8 +333,18 @@ std::string durum_metni(int durum)
 std::string yanit(int durum, std::string_view icerik_turu, std::string_view govde, bool kapat,
                   const std::vector<std::pair<std::string, std::string>>& ek, bool govdesiz)
 {
+    std::string s = yanit_basligi(durum, icerik_turu, govde.size(), kapat, ek);
+    if (!govdesiz) {
+        s += govde;
+    }
+    return s;
+}
+
+std::string yanit_basligi(int durum, std::string_view icerik_turu, std::uint64_t govde_boyu, bool kapat,
+                          const std::vector<std::pair<std::string, std::string>>& ek)
+{
     std::string s;
-    s.reserve(256 + govde.size());
+    s.reserve(256);
     s += "HTTP/1.1 ";
     s += std::to_string(durum);
     s += ' ';
@@ -346,7 +356,7 @@ std::string yanit(int durum, std::string_view icerik_turu, std::string_view govd
         s += "\r\n";
     }
     s += "Content-Length: ";
-    s += std::to_string(govde.size());
+    s += std::to_string(govde_boyu);
     s += "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n";
     for (const auto& [k, v] : ek) {
         s += k;
@@ -358,9 +368,6 @@ std::string yanit(int durum, std::string_view icerik_turu, std::string_view govd
         s += "Connection: close\r\n";
     }
     s += "\r\n";
-    if (!govdesiz) {
-        s += govde;
-    }
     return s;
 }
 
