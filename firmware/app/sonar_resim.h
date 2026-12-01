@@ -41,6 +41,11 @@ extern "C" {
 #define IDA_EKRAN_GOLGE_SATIR 335u
 #define IDA_EKRAN_GOLGE_SAYI  88629u
 
+/* Bölünemeyen en büyük hazırlık adımının iş birimi (satır başlangıcı, bant metinleri). Çağrı
+   bütçesi bundan küçük değilse `ida_ekran_resim_adim` verilen bütçeyi hiçbir yolda aşmaz:
+   kalan bütçeye sığmayan bölünemez adım o çağrıda başlatılmaz, sonraki çağrıya kalır. */
+#define IDA_EKRAN_ASGARI_BUTCE 32u
+
 /* Üst ve alt bantlarda gösterilen durum (main doldurur; modül yalnız okur). */
 typedef struct {
     uint8_t  baglanti;   /* 0: oturum yok, 1: IDLE, 2: RUNNING                     */
@@ -128,6 +133,10 @@ typedef struct {
     uint32_t cizilen;          /* tamamı çizilen satır                                    */
     uint32_t gecersiz;
     uint32_t harcanan_piksel;  /* harcanan iş birimi (ölçüm; ad dış arayüz için korundu)  */
+    uint32_t fazla;            /* süren çağrıda bütçenin üstünde yapılan iş (yalnız bütçe <
+                                  IDA_EKRAN_ASGARI_BUTCE iken; `harcanan_piksel`e eklenir)   */
+    bool     ertelendi;        /* süren çağrıda bölünemeyen bir adım bütçeye sığmadı       */
+    bool     zorla;            /* çağrının bütün bütçesi adımdan küçük: adım yine de koşar  */
 
     /* Çizilmekte olan / son çizilen satır ve hazırlık durumu (kaldığı yerden sürer). */
     ida_ekran_satir_t son_satir;
@@ -199,7 +208,9 @@ typedef struct {
     /* Harita gölgesi ve yeniden kurma taramaları. */
     uint8_t  disk_x[IDA_EKRAN_HARITA_R];        /* |y| satırında dairenin yarı genişliği  */
     uint32_t golge_ofs[IDA_EKRAN_GOLGE_SATIR];
-    bool     golge_temiz;      /* gölge sıfır ve hiçbir pikselin sahibi yok               */
+    bool     golge_temiz;      /* gölge sıfır ve hiçbir pikselin sahibi yok. Sıfırlama bitince
+                                  kurulur; gölgeye yazan her yol (kama, sahipli piksel, çizgi)
+                                  yazarken düşürür                                         */
     bool     golge_sil_aktif;
     uint32_t golge_sil_i;
     bool     kur_aktif;        /* harita gölgeden yeniden boyanıyor (satırlarla dönüşümlü) */
@@ -322,6 +333,10 @@ void ida_ekran_resim_durum(ida_ekran_resim_t *r, const ida_ekran_durum_t *d);
 
 /* Artımlı çizim: en çok `butce_piksel` iş birimi harcar (bir birim: bir harita pikseli ya da
    onunla aynı mertebede sabit sınırlı hazırlık işi; ayrıntı sonar_resim.c başında).
+   Bütçe ≥ IDA_EKRAN_ASGARI_BUTCE ise yapılan iş bütçeyi hiçbir yolda aşmaz: kalan bütçeye
+   sığmayan bölünemez adım başlatılmaz ve çağrı kalan bütçeyi harcamadan döner (dönüş 1).
+   Bütçe bundan küçükse çizim yine ilerler: çağrının bütün bütçesi sıradaki bölünemez adımdan
+   küçükse o tek adım koşar (çağrı başına en çok IDA_EKRAN_ASGARI_BUTCE birim).
    Dönüş: 1 = bekleyen iş var, 0 = boşta. Sıfır bütçeyle çağrı iş yapmaz. */
 uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint64_t simdi_us);
 
