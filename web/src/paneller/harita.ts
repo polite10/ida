@@ -15,6 +15,7 @@ import { siraYeni } from '../a3/sira';
 import { aracNedHizi, euler, sayi, simZamani, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kanvasBoyutla, kart, okuma, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
+import { gorevKumandaPaneli } from './gorev-kumanda-paneli';
 
 interface YolNoktasi {
   no: number;
@@ -146,7 +147,7 @@ function lejantSvg(tur: 'gercek' | 'kestirim' | 'yol' | 'hedef'): SVGSVGElement 
 
 panelBaslat(
   'harita',
-  ({ baglanti: b, icerik }) => {
+  ({ baglanti: b, komutlar, emniyet, icerik }) => {
     const gorevOzeti = el('div', { class: 'harita-gorev-ozeti', role: 'status' }, 'Görev planı · Bağlantı yok');
     const kanvas = el('canvas', { class: 'harita-kanvas', 'aria-label': 'NED yerel düzlem haritası' });
     const kok = el('div', { class: 'harita-kok' }, kanvas);
@@ -191,6 +192,8 @@ panelBaslat(
     );
     const imlec = el('div', { class: 'harita-imlec yuzen sabit' }, 'K —  D —');
     kok.append(lejant, imlec);
+    // W5-gorev-yukleme: görev yükleme ve elle kumanda (yer istasyonu `mission_upload`, `manual`).
+    kok.append(gorevKumandaPaneli({ baglanti: b, komutlar, emniyet }));
 
     // ---- Durum ----
     const gercekIz = new Iz();

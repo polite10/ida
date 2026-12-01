@@ -1449,6 +1449,14 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     olayiIsle({ tur: 5, onem: 0, kaynak: 1, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti });
     if (!emn && ayrinti.sonuc === 'uygulandi') {
       olayiIsle({ tur: 11, onem: 0, kaynak: 6, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti: { komut_no: k.no, komut: b.komut, durum: 'karta_iletildi' } });
+      // Bileşik komutun (mission_upload, param_apply, param_save) en yalın SAHTE karşılığı: kart her
+      // iletiyi kabul etti. Gerçek ağ geçidi iletileri sırayla yürütür ve ilk başarısızda `adim` bildirir
+      // (A1-K125); sahte sunucu hiçbir adımı reddetmez. `save_*` değerleri uydurmadır.
+      if (t !== null && t.bilesik) {
+        const veri: Record<string, unknown> = { ack: 'ACCEPTED', reason: 0, adim: null };
+        if (b.komut === 'param_save') Object.assign(veri, { save_gen: 1, save_len: 0, save_crc: 0 });
+        olayiIsle({ tur: 12, onem: 0, kaynak: 6, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti: { komut_no: k.no, komut: b.komut, sonuc: 'kabul', veri } });
+      }
     }
   }
 
