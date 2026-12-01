@@ -149,7 +149,7 @@ func kamerayi_izle(kamera: Vector3, ust_gorunur: bool, alt_gorunur: bool) -> voi
 
 
 ## Araç–su teması (kopuk.gd): yüzey gölgelendiricisine aracın yeri, yönü ve temas gücü.
-func temas(merkez: Vector3, ileri: Vector2, hiz_yonu: Vector2, yari: Vector2, guc: float) -> void:
+func temas(merkez: Vector3, ileri: Vector2, hiz_yonu: Vector2, yari: Vector2, guc: float, hale: float = 1.0) -> void:
 	if ust_malzeme == null:
 		return
 	ust_malzeme.set_shader_parameter("temas_gucu", guc)
@@ -157,6 +157,7 @@ func temas(merkez: Vector3, ileri: Vector2, hiz_yonu: Vector2, yari: Vector2, gu
 		ust_malzeme.set_shader_parameter("temas_merkezi", merkez)
 		ust_malzeme.set_shader_parameter("temas_ekseni", Vector4(ileri.x, ileri.y, hiz_yonu.x, hiz_yonu.y))
 		ust_malzeme.set_shader_parameter("temas_yari", yari)
+		ust_malzeme.set_shader_parameter("temas_hale", hale)
 
 
 static func _v3(a) -> Vector3:

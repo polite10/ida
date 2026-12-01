@@ -55,6 +55,10 @@ uniform vec3 temas_merkezi = vec3(0.0, -1000.0, 0.0);   // aracın REF noktası 
 uniform vec4 temas_ekseni = vec4(0.0, -1.0, 0.0, 0.0);  // xy: gövde ileri yönü (xz, birim); zw: hız yönü (xz)
 uniform vec2 temas_yari = vec2(0.235, 0.29);            // ayak izinin yarı boyu ve yarı eni (m)
 uniform float temas_gucu = 0.0;                         // 0 … ~1,3
+// Halenin payı (0 … 1). Ayak izi gövdenin en geniş kesitidir ve yalnız araç yüzerken su çizgisine denk gelir; gövde
+// suya gömüldükçe (üstü su çizgisinde) su çizgisi kesiti daralır, hale gövdeden açıkta kalırdı. O durumda hale
+// söner ve köpük yalnız (2)'den, gövdenin yüzeyle gerçekten kesiştiği yerden gelir.
+uniform float temas_hale = 1.0;
 
 float temas_kopugu(float yol, vec3 konum, float uzaklik) {
 	vec2 d = konum.xz - temas_merkezi.xz;
@@ -68,12 +72,12 @@ float temas_kopugu(float yol, vec3 konum, float uzaklik) {
 	float guc = min(temas_gucu, 1.0);
 	float gen = 0.012 + 0.07 * guc;
 	float on = 0.35 + 0.65 * smoothstep(-0.35, 0.35, dot(normalize(d + vec2(1e-5)), temas_ekseni.zw));
-	float hale = (1.0 - smoothstep(0.0, gen, sdf)) * smoothstep(-0.05, -0.01, sdf) * on;
+	float hale = (1.0 - smoothstep(0.0, gen, sdf)) * smoothstep(-0.05, -0.01, sdf) * on * temas_hale;
 	// Yüzeyin hemen arkasındaki gövde: yalnız birkaç milimetre–santimetrelik su tabakası köpürür.
 	float genb = 0.006 + 0.016 * guc;
 	float bant = 1.0 - smoothstep(genb * 0.3, genb, yol);
 	float g = kopuk_gurultusu(ruzgar_dokusu, konum.xz, uzaklik);
-	float ortu = max(hale * smoothstep(0.47, 0.61, g + hale * 0.16), bant * smoothstep(0.48, 0.62, g + bant * 0.2) * 0.18);
+	float ortu = max(hale * smoothstep(0.47, 0.61, g + hale * 0.16), bant * smoothstep(0.48, 0.62, g + bant * 0.2) * mix(0.6, 0.18, temas_hale));
 	return ortu * min(guc * 1.2, 0.8);
 }
 

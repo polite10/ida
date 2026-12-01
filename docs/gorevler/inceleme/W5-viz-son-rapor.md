@@ -8,8 +8,8 @@ dosyaları değişmedi (varlık kümesi aynı, `manifest_ozeti` satırlarına do
 (`viz/eklenti`, `viz/a2`) dokunulmadı. Kamera sensörü hattıyla ilgili hiçbir şey yazılmadı.
 
 Bütün kareler gerçek `ida_sim` ile alındı (`viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml`, SIL, 1x):
-önceki durum için 2, değişikliklerden sonra 8 yakalama koşusu (tam 5, sade 3) ve bir havuz koşusu
-(`scenarios/gorev-havuz-3b.toml`, sade). Sade açık deniz için senaryonun `kalite.gorunum = "sade"` yazılmış geçici
+önceki durum için 2, değişikliklerden sonra 11 yakalama koşusu (tam 8, sade 3) ve bir havuz koşusu
+(`scenarios/gorev-havuz-3b.toml`, sade); ayrıca sahte A2 kaynağıyla bir tam kademe koşusu. Sade açık deniz için senaryonun `kalite.gorunum = "sade"` yazılmış geçici
 bir kopyası kullanıldı (`tools/canli.sh --kademe sade`'nin yaptığı şey); kopya iş bitince silindi.
 
 ## 1. Madde başına sonuç
@@ -45,12 +45,17 @@ karşılığı yok, aracı etkilemez.
   sıfır. Kare: `tam-temas-sonra.jpg`.
 - *İz* (`iz.gdshader`): aracın geçtiği noktalardan kurulan şerit; uzunluk = hız × 3,5 s, güç hızla doğrusal
   (0,4 m/s'de ≈ 0,55), dönüşte eğrilir, yaşlandıkça parçalanır. Kareler: `tam-iz-sonra.jpg`, `sade-iz-sonra.jpg`.
-- *Dalış/çıkış bozulması* (`halka.gdshader`): gövdenin üstü su çizgisinden geçtiği anda 3 s süren yayılan halka ve
-  ortada dağılan köpük. Kare: `tam-dalis-halka-sonra.jpg` (dalış, t = 43,4 s).
+- *Dalış/çıkış bozulması* (`halka.gdshader`): gövdenin üstü su çizgisinden geçtiğinde 3 s süren yayılan halka ve
+  ortada dağılan köpük. Kareler: `tam-dalis-halka-sonra.jpg` (dalış, t = 44,4 s), `tam-cikis-halka-sonra.jpg`
+  (yüzeye çıkış, t = 81 s). Tetik iki eşiklidir (ikinci commit): bu senaryoda araç çıkıştan sonra durgun sudaki
+  0,045 m'ye dönmüyor, gövdesinin üstü su çizgisinde kalıyor (batıklık 0,11–0,23 m; sim'in davranışı, görselleştirici
+  değil) ve dalgayla tek eşiğin iki yanına gidip geliyor; ilk sürümde halka her dalgada yeniden doğuyordu (110 s'lik
+  koşuda görüldü, düzeltildi; `tam-cikis-sonrasi.jpg`, t = 92 s: halka yok). Aynı durumda ayak izi halesi gövdeden
+  açıkta kalıyordu; gövde gömüldükçe hale söner, köpük yalnız gövdenin yüzeyle kesiştiği yerden gelir.
 
 Maliyet: şerit en çok ≈ 180 köşe, halka tek dörtgen; temas köpüğü yalnız aracın 1,2 m çevresindeki su piksellerinde
-iki doku okur (açık LOD). Sade kademede ayrıca kapatılmadı. Yüzeye çıkış anı bu koşularda **görülmedi** (koşular 73.
-saniyede bitti, araç o sırada 1,5 m derindeydi); kodda aynı eşik iki yönde de tetikler.
+iki doku okur (açık LOD). Sade kademede ayrıca kapatılmadı. Yüzeye çıkış tam kademede görüldü (t ≈ 80 s); sadede
+çıkış anına kadar koşulmadı.
 
 ### 3. Su çizgisi geçişi
 
@@ -157,6 +162,7 @@ değildir. Bir önceki ekran görüntüsünden 1–1,5 s sonra alınan karelerde
 | tam, güneşe dönük | — | `tam-gunes-sonra.jpg` |
 | tam, orta/uzak alan | `tam-uzak-once.jpg` | `tam-uzak-sonra.jpg` |
 | tam, dalış halkası | — | `tam-dalis-halka-sonra.jpg` |
+| tam, yüzeye çıkış halkası ve sonrası | — | `tam-cikis-halka-sonra.jpg`, `tam-cikis-sonrasi.jpg` |
 | tam, su altı | — | `tam-su-alti-sonra.jpg` |
 | sade, yüzey | `sade-yuzey-once.jpg` | `sade-yuzey-sonra.jpg` |
 | sade, su çizgisi tutarlılığı (t = 23 s) | `sade-su-cizgisi-once.jpg` | `sade-su-cizgisi-sonra.jpg` |
@@ -187,14 +193,21 @@ Yeniden üretim: `viz/calistir.sh --sim scenarios/gorev-acik-su-3b.toml -- --dal
   ek tam ekran kopyası yok. Sade kademeye eklenen maliyet: su yüzeyinde iki doku örneği yalnız aracın 1,2 m
   çevresinde; su çizgisi bandındayken (kamera yüzeye 17 cm'den yakın) bir tam ekran saydam dörtgen (tek derinlik
   örneği) ve yüzeyin iki yüzünün birlikte çizilmesi. Bunların dahili ekran kartındaki süresi bilinmiyor.
-- Yüzeye çıkış anındaki halka ve köpük (koşular 73. saniyede bitti).
-- Sahte A2 kaynağıyla (8 bileşenli, daha büyük dalga) ve tam kademe havuzla çalıştırılmadı.
+- Sade kademede yüzeye çıkış anı (sade koşular 73. saniyede bitti; tamda görüldü).
+- Tam kademe havuzla çalıştırılmadı. Sahte A2 kaynağıyla (8 bileşenli, ±10 cm dalga) tam kademede bir kez
+  çalıştırıldı: günlükte hata yok, su çizgisi bandı dalga eğimini izliyor; sahte araç durduğu için köpük ve iz
+  doğmadı (beklenen), dalış halkası karede seçilemedi.
 - Tekrar izleme kipi, duraklatma ve sıfırlamada iz/halka davranışı (kod sim zamanı durunca dondurur, geri gidince
   temizler; denenmedi).
 - HIL (kartlı) çalışmada denenmedi; görselleştirici yalnız A2 okur, fark beklenmez.
 - Testler koşturulmadı (K35); `viz/test/` altına dokunulmadı.
 
 ## 8. Mimara notlar
+
+- **Gönderim:** ilk commit (`c28c998`) 14:19'da gönderildi; "gönderme" talimatı ondan sonra geldi. Sonraki commit
+  (halka histerezisi, hale, bu raporun güncellemesi) yalnız yereldedir, **gönderilmedi**.
+- Çıkıştan sonra aracın 0,11–0,23 m batık kalması (yukarıda) sim/kontrol tarafının konusudur; görselleştiricide
+  yalnız gözlendi.
 
 - **A2 §6 sapması** (madde 1, sade düzlemin yüksekliği) karar bekliyor.
 - **Açılış kadrajı ve güneş** (madde 4): parıltının açılışta görünmesi isteniyorsa kadraj ya da senaryo kararı gerekir.

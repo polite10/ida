@@ -479,7 +479,7 @@ func _kopugu_guncelle(arac: int, dugum: Node3D, kamera_altta: bool) -> void:
 	var yuzey_fn: Callable = a2.su_yuksekligi if kademe == 2 else (func(_x: float, _z: float) -> float: return su.duzlem_y)
 	var p: Vector3 = dugum.global_position
 	kopuk.guncelle(a2.t_op_s(), p, -dugum.global_transform.basis.z, yuzey_fn, not kamera_altta)
-	su.temas(kopuk.merkez, kopuk.ileri_xz, kopuk.hiz_yonu_xz, kopuk.yari, kopuk.temas_gucu)
+	su.temas(kopuk.merkez, kopuk.ileri_xz, kopuk.hiz_yonu_xz, kopuk.yari, kopuk.temas_gucu, kopuk.temas_hale)
 	if _dalga_denetim and absf(a2.t_op_s() - _denetim_t) >= 0.5:
 		_denetim_t = a2.t_op_s()
 		var ned := a2.govde_ned(arac)

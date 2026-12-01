@@ -31,9 +31,9 @@ void fragment() {
 	float uzaklik = length(d_konum - INV_VIEW_MATRIX[3].xyz);
 	float g = kopuk_gurultusu(ruzgar_dokusu, d_konum.xz, uzaklik);
 	float halkalar = max(halka_bandi(r, t), halka_bandi(r, t - 0.8) * 0.6);
-	float orta = (1.0 - smoothstep(0.18, 0.50, r)) * (1.0 - smoothstep(0.0, 0.45, yas));
+	float orta = (1.0 - smoothstep(0.15, 0.42, r)) * (1.0 - smoothstep(0.0, 0.45, yas));
 	// Halkalar köpük değil, yayılan dalgacığın sırtındaki ince aydınlık çizgidir (soluk); köpük yalnız ortadadır.
-	float kopuk = halkalar * (0.22 + 0.2 * g) + orta * smoothstep(0.50, 0.66, g + orta * 0.08) * 0.4;
+	float kopuk = halkalar * (0.22 + 0.2 * g) + orta * smoothstep(0.50, 0.66, g + orta * 0.08) * 0.3;
 	float sonum = (1.0 - yas) * (1.0 - yas);
 	ALBEDO = kopuk_rengi(gunes_gucu);
 	ALPHA = clamp(guc * kopuk * sonum, 0.0, 1.0) * (1.0 - smoothstep(yaricap * 0.85, yaricap, r));

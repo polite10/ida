@@ -10,7 +10,8 @@ extends Node3D
 ##   (`su_isik.gdshaderinc` `temas_kopugu`) bununla gövdenin çevresine köpük çizer.
 ## - İz: aracın geçtiği noktalar (sim zamanı damgalı) şerit olarak yüzeye serilir; uzunluğu hız × ömür kadardır,
 ##   dönüşte eğrilir, yaşlandıkça genişler ve solar.
-## - Halka: gövdenin üstü su çizgisinden geçtiği anda (dalış ya da çıkış) o noktada kısa süreli yüzey bozulması.
+## - Halka: gövdenin üstü su çizgisinden geçtiğinde (dalış ya da çıkış) o noktada kısa süreli yüzey bozulması;
+##   dalgayla su çizgisinde gidip gelen gövde halkayı yeniden doğurmaz (iki eşikli durum).
 ## Zamanlar sim zamanıdır: duraklatmada donar, sıfırlamada ya da zaman geri gidince temizlenir.
 
 const Ortak := preload("res://betikler/gorsel_ortak.gd")
@@ -22,6 +23,7 @@ const HALKA_YARICAPI := 2.0   # m
 const YUKSELTI := 0.012       # m; şerit ve halka yüzeyin bu kadar üstünde (yüzeyle çakışıp titremesin)
 
 var temas_gucu := 0.0
+var temas_hale := 1.0              # ayak izi halesinin payı: araç yüzerken 1, gövdenin üstü su çizgisine indikçe 0
 var ileri_xz := Vector2(0.0, -1.0)
 var hiz_yonu_xz := Vector2.ZERO
 var merkez := Vector3(0.0, -1000.0, 0.0)
@@ -43,6 +45,7 @@ var _son_konum := Vector3.ZERO
 var _hiz := Vector3.ZERO
 var _batma_hizi := 0.0
 var _hazir := false
+var _yuzey_durumu := 0             # +1 yüzeyde, −1 dalmış, 0 belirsiz (başlangıç ya da çıkış halkası doğduktan sonra)
 
 
 func _ready() -> void:
@@ -90,6 +93,7 @@ func sifirla() -> void:
 	_halka.visible = false
 	_halka_t0 = -1e9
 	_hazir = false
+	_yuzey_durumu = 0
 	temas_gucu = 0.0
 	_hiz = Vector3.ZERO
 	_batma_hizi = 0.0
@@ -113,9 +117,20 @@ func guncelle(t: float, konum: Vector3, ileri: Vector3, yuzey: Callable, goster:
 		var k := 1.0 - exp(-dt * 6.0)
 		_hiz = _hiz.lerp((konum - _son_konum) / dt, k)
 		_batma_hizi = lerpf(_batma_hizi, (batma - batiklik) / dt, k)
-		# Gövdenin üstü su çizgisinden geçti (dalış ya da çıkış): yüzey bozulması.
-		var esik := ust * 0.85
-		if (batiklik < esik) != (batma < esik) and absf(_batma_hizi) > 0.02:
+		# Dalış ya da çıkış: yüzey bozulması. İki eşikli (histerezisli) durum: araç çıkıştan sonra gövdesinin üstü su
+		# çizgisinde kalacak biçimde durabiliyor ve dalgayla tek bir eşiğin iki yanına gidip geliyor; tek eşikte halka
+		# her dalgada yeniden doğardı. Dalış halkası gövdenin üstü belirgin biçimde suya girince (üst × 1,3), çıkış
+		# halkası dalmış durumdan üst × 0,85'e gelince bir kez doğar; yüzeyde sayılmak için üst × 0,6'ya inmek gerekir.
+		var tetik := false
+		if batma > ust * 1.3:
+			tetik = _yuzey_durumu == 1
+			_yuzey_durumu = -1
+		elif batma < ust * 0.6:
+			_yuzey_durumu = 1
+		elif batma < ust * 0.85 and _yuzey_durumu == -1:
+			tetik = true
+			_yuzey_durumu = 0
+		if tetik:
 			_halka_t0 = t
 			_halka_konum = Vector2(konum.x, konum.z)
 			_halka_malzeme.set_shader_parameter("guc", clampf(absf(_batma_hizi) / 0.18, 0.4, 1.0))
@@ -132,6 +147,8 @@ func guncelle(t: float, konum: Vector3, ileri: Vector3, yuzey: Callable, goster:
 	# Gövde su çizgisini kesiyor mu: tümüyle dalınca (batıklık > üst) ya da sudan çıkınca (< −alt) sıfır.
 	var yuzeyde := (1.0 - smoothstep(ust * 0.75, ust * 1.3, batma)) * smoothstep(-alt * 1.2, -alt * 0.5, batma)
 	temas_gucu = yuzeyde * clampf(clampf((yatay_hiz - 0.03) / 0.8, 0.0, 1.0) + absf(_batma_hizi) / 0.25, 0.0, 1.3)
+
+	temas_hale = 1.0 - smoothstep(ust * 0.35, ust * 0.6, batma)
 
 	# İz noktaları.
 	var guc := yuzeyde * clampf((yatay_hiz - 0.05) / 0.65, 0.0, 1.0)   # 0,4 m/s'de ≈ 0,55; 0,7 m/s'de tam
