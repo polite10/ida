@@ -11,6 +11,7 @@
 // planı senaryodan, ilerlemeyi karttan okur; ikisini yalnız sıra numarası bağlar.
 
 import { A3Hatasi } from '../a3/http';
+import { siraYeni } from '../a3/sira';
 import { aracNedHizi, euler, sayi, simZamani, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kanvasBoyutla, kart, okuma, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
@@ -204,7 +205,7 @@ panelBaslat(
     const canliHedef = new Map<number, { n: number; e: number; d: number }>();
     let arac: { n: number; e: number; d: number; yon: number; hiz: number } | null = null;
     let kestirim: { n: number; e: number; yon: number | null } | null = null;
-    let sonRun = '';
+    let sonRun: string | null = null;
     let simT = 0n;
 
     const gorunum = { n: 7, e: 7, olcek: 14 };
@@ -240,7 +241,6 @@ panelBaslat(
     /** Geride kalan öğe sayısı: plan sırasında bu sayıdan küçük sıradaki öğeler tamamlanmıştır. */
     function tamamlananSayisi(): number {
       if (gorevPlani === null || gorevDurumu === null) return 0;
-      if (gorevDurumu === GOREV_TAMAMLANDI) return gorevPlani.length;
       // Yürütülen, duraklatılan ya da görevin kesildiği öğeden öncekiler.
       if (gorevDurumu === GOREV_YURUTULUYOR || gorevDurumu === GOREV_DURAKLATILDI || gorevDurumu === GOREV_IPTAL_EDILDI) {
         return Math.min(gorevOgesi ?? 0, gorevPlani.length);
@@ -261,8 +261,7 @@ panelBaslat(
         return;
       }
       const parcalar = [durumAdi];
-      if (gorevDurumu === GOREV_TAMAMLANDI) parcalar.push(`öğe ${tamsayi(toplam)} / ${tamsayi(toplam)}`);
-      else if (gorevDurumu === GOREV_YURUTULUYOR || gorevDurumu === GOREV_DURAKLATILDI || gorevDurumu === GOREV_IPTAL_EDILDI) {
+      if (gorevDurumu === GOREV_YURUTULUYOR || gorevDurumu === GOREV_DURAKLATILDI || gorevDurumu === GOREV_IPTAL_EDILDI) {
         parcalar.push(`öğe ${tamsayi(gorevOgesi + 1)} / ${tamsayi(toplam)}`);
         const oge = gorevPlani[gorevOgesi];
         if (oge === undefined) parcalar.push('senaryo planında yok');
@@ -272,7 +271,7 @@ panelBaslat(
             parcalar.push(`hedef derinliği ${sayi(oge.derinlik, 1)} m`);
           }
         }
-      } else parcalar.push(`${tamsayi(toplam)} öğe`); // boşta ya da yüklendi: yürütülen öğe yok
+      } else if (gorevDurumu !== GOREV_TAMAMLANDI) parcalar.push(`${tamsayi(toplam)} öğe`);
       yaz(gorevOzeti, parcalar.join(' · '));
     }
 
@@ -321,23 +320,34 @@ panelBaslat(
       else {
         senaryoIstekNo++;
         gorevDurumu = gorevOgesi = null;
+        canliHedef.clear();
         senaryoGosteriminiTemizle('Görev planı · Bağlantı yok');
       }
     });
 
     b.olaylar((o) => {
-      if (bagli && !o.gecmisten && o.tur === 'senaryo_yuklendi') {
-        gorevDurumu = gorevOgesi = null;
-        void senaryoyuOku();
-      }
+      if (!bagli || o.kaynak_kayit || o.tur !== 'senaryo_yuklendi') return;
+      const acilisSirasi = b.bilgi.merhaba?.son_olay_sirasi;
+      // Bağlantı açılışındaki GET bu sıraya kadar yüklenen senaryoları zaten kapsar.
+      if (o.gecmisten && acilisSirasi !== undefined && !siraYeni(o.sira, acilisSirasi)) return;
+      gorevDurumu = gorevOgesi = null;
+      canliHedef.clear();
+      ilkSigdirma = true;
+      void senaryoyuOku();
     });
 
     b.abone('calistirma/durum', (c) => {
       simT = c.baslik.t_ns;
+      if (sonRun === null) {
+        sonRun = c.yuk.run_id; // ilk planı bağlantı dinleyicisi okuyor
+        return;
+      }
       if (c.yuk.run_id !== sonRun) {
         sonRun = c.yuk.run_id;
         gercekIz.temizle();
         kestirimIz.temizle();
+        canliHedef.clear();
+        ilkSigdirma = true;
         gorevDurumu = gorevOgesi = null;
         gorevOzetiniYaz();
         kirli = true;
@@ -348,6 +358,7 @@ panelBaslat(
     b.abone(
       'fizik/durum',
       (c) => {
+        canliHedef.clear();
         for (const g of c.yuk.govdeler) {
           if (g.tur === 0) {
             const eu = euler(g.q_nb);

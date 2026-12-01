@@ -250,9 +250,11 @@ void ida_kon_komut(ida_core_t *c, const ida_komut_baglam_t *b, const ida_cmd_t *
         r->reason = (uint16_t)IDA_REASON_BAD_MODE;
         return;
     }
-    /* Arıza adımı eski eksenleri bıraktı. Aynı çağrıda önce kabul edilen HEARTBEAT
-       canlılığı yenileyebilir. Bağlantı yoksa A4 §3.17 sonucu korunur, eksenler saklanmaz. */
-    if (!ida_gor_gcs_kayip(&c->gor) || (c->gor.gcs_son_ns == b->now_w.ns)) {
+    /* Aynı çağrıda önce kabul edilen HEARTBEAT yalnız bağlantı koşulunu karşılar.
+       Etkin kısıtlar eksenlerin saklanmasını engeller; A4 §3.17 sonucu korunur. */
+    if (c->emn.armed && !ida_kon_acil_kisitli(&c->emn) &&
+        (ida_gor_fs_duzey(&c->gor) < (uint8_t)IDA_FS_HOLD) &&
+        (!ida_gor_gcs_kayip(&c->gor) || (c->gor.gcs_son_ns == b->now_w.ns))) {
         (void)memcpy(c->kon.manual_axes, cmd->u.manual.axes, sizeof(c->kon.manual_axes));
         c->kon.manual_mode = mode;
         c->kon.manual_var = 1u;
