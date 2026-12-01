@@ -343,8 +343,30 @@ void IzlemeSurucu::sonuc(Dunya d, const a3::Komut& k, std::string_view kod, std:
     s.adim_no = kAdimYok;
     s.hata_kodu = kod;
     s.sonuc_ayrinti_json = j.bitir();
-    // Halka doluysa sonuç düşmesin: komut yoksa sonsuza dek "kuyrukta" görünürdü (Neon-3 Ö-7).
-    (void)halka_bekle([&] { return d.yayin.komut_sonucu(s); });
+    // Halka doluysa sonuç düşmesin: komut yoksa sonsuza dek "kuyrukta" görünürdü (Neon-3 Ö-7). Bekleme süresi
+    // dolarsa (ya da daha eski bir sonuç hâlâ bekliyorsa: sıra korunur) sonuç saklanır ve sonraki bekleme
+    // turlarında yeniden denenir (Sol akşam-1201 #8: zaman aşımı dönüşü yok sayılmaz).
+    if (bekleyen_sonuclar_.empty() && halka_bekle([&] { return d.yayin.komut_sonucu(s); })) {
+        return;
+    }
+    BekleyenSonuc& b = bekleyen_sonuclar_.emplace_back();
+    b.s = s;
+    b.hata_kodu = std::string(s.hata_kodu);
+    b.ayrinti = std::string(s.sonuc_ayrinti_json);
+}
+
+// Saklanan nihai sonuçlar: beklemesiz, sırayla; halka hâlâ doluysa sonraki turda sürer.
+void IzlemeSurucu::bekleyen_sonuclari_dene(Dunya d)
+{
+    while (!bekleyen_sonuclar_.empty()) {
+        BekleyenSonuc& b = bekleyen_sonuclar_.front();
+        b.s.hata_kodu = b.hata_kodu;
+        b.s.sonuc_ayrinti_json = b.ayrinti;
+        if (!d.yayin.komut_sonucu(b.s)) {
+            return;
+        }
+        bekleyen_sonuclar_.pop_front();
+    }
 }
 
 void IzlemeSurucu::saati_kur()
@@ -451,6 +473,7 @@ void IzlemeSurucu::sonu_bildir(Dunya d)
 
 void IzlemeSurucu::ilerlet(Dunya d)
 {
+    bekleyen_sonuclari_dene(d);
     if (arama_) {
         arama_ilerlet(d);
         return;
@@ -518,7 +541,13 @@ void IzlemeSurucu::komut(const a3::Komut& k, KayitUclari& kayitlar, Dunya d, boo
 
     if (k.tur == KomutTuru::izleme_baslat) {
         // Kayıt, açılmadan önce silmeye karşı korunur: açma ile silme yarışmasın (Neon-3 Ö-6).
+        // Sahiplik silmeyle aynı kilit altında, beklemeden verilir; kaydın silinmesi sürüyorsa izleme hemen
+        // reddedilir (Sol akşam-1201 #7: silinmekte olan dosya açılmaz).
         auto koruma = std::make_unique<KayitUclari::IzlenenKayit>(kayitlar, k.izleme_run_id);
+        if (!koruma->alindi()) {
+            sonuc(d, k, "gecersiz_durum", "kaydın silinmesi sürüyor");
+            return;
+        }
         a3::KayitYaniti hata;
         auto okuyucu = kayitlar.izle(k.izleme_run_id, hata);
         if (!okuyucu) {
