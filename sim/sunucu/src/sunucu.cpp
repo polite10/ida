@@ -747,7 +747,8 @@ private:
     void a3_sonuc(const A3Giris& g, bool uygulandi, std::uint64_t b, const char* kod, std::string_view ayrinti = {},
                   bool taslak_hemen = true);
     void a3_olay(std::uint16_t tur, std::uint8_t onem, std::uint8_t kaynak, std::uint32_t komut_no,
-                 std::uint32_t istemci, std::string_view ayrinti, std::optional<std::uint64_t> sinir = std::nullopt);
+                 std::uint32_t istemci, std::string_view ayrinti, std::optional<std::uint64_t> sinir = std::nullopt,
+                 bool kayda_yaz = true);
     void a3_senaryo_ogesi(std::size_t i, const char* sonuc, std::int64_t t, const char* neden);
     void a3_emniyet_olaylari(std::uint64_t b, const sensor::EmniyetDurumu& once);
     void a3_anlik_guncelle();
@@ -768,6 +769,8 @@ private:
     void kayit_kapat(Sonuc& r) noexcept;
     void kayit_yayinla(std::uint64_t b);                 // A3 kapalıyken yayın noktası (dünya durumundan gelen kanallar)
     void kayit_denetim();                                // 1 Hz (duvar): taslak, sayaç ve durum olayları
+    void kayit_durumu_yayinla(const char* islem, std::uint8_t onem, bool kayda_yaz);   // A3 olay türü 15
+    void kayit_durum_olayi(bool kayda_yaz);              // yazıcı durumu değiştiyse `kayit_durumu` olayı
     void kayit_taslak_hemen();                           // güvenceyi değiştirebilecek bir komut uygulandı (A6-K53)
     kayit::KapanisAlanlari kayit_alanlari(kayit::BitisDurumu bitis) const;
     void kayit_oge(std::size_t i, const char* sonuc, std::int64_t t, const char* neden);
@@ -2918,7 +2921,8 @@ bool Calistirici::a3_run_uyar(const a3::Komut& k) const
 }
 
 void Calistirici::a3_olay(std::uint16_t tur, std::uint8_t onem, std::uint8_t kaynak, std::uint32_t komut_no,
-                          std::uint32_t istemci, std::string_view ayrinti, std::optional<std::uint64_t> sinir)
+                          std::uint32_t istemci, std::string_view ayrinti, std::optional<std::uint64_t> sinir,
+                          bool kayda_yaz)
 {
     if (yay_ == nullptr) {
         return;
@@ -2936,7 +2940,7 @@ void Calistirici::a3_olay(std::uint16_t tur, std::uint8_t onem, std::uint8_t kay
     o.ayrinti = ayrinti;
     const std::int64_t t = static_cast<std::int64_t>(b) * kH;
     a3_olc([&] { (void)yay_->olay(t, o); });
-    if (kb_) {
+    if (kb_ && kayda_yaz) {
         kayit_yaz<kayit::Kanal::olay>(t, b, o);   // aynı yapı (W5-K42)
     }
 }
@@ -3392,7 +3396,9 @@ Calistirici::BaslatBekleme Calistirici::a3_baslat_bekle()
             a3_anlik_guncelle();
             son_yayin = gercek();
         }
-        sure_uyu(2 * kMs);
+        if (!izleme_.arama_suruyor()) {
+            sure_uyu(2 * kMs);   // süren izleme araması dilimleri arasında uyumaz (Neon-3 Ö-8)
+        }
     }
 }
 
@@ -3454,8 +3460,10 @@ bool Calistirici::a3_ertelenen_yeniden_bitir(std::uint64_t b)
 
 IzlemeSurucu::Dunya Calistirici::a3_izleme_dunya()
 {
+    // `calistirma/durum.a1_oturum` kodu (a3_durum_yayinla ile aynı hesap): izleme bitince önceki kod geri yazılır.
+    const std::uint8_t a1_oturum = k_ ? a1_oturum_kodu(k_->durum(), !tas_ && a_.kip == Kip::hil && a3b::canli(a3d_.durum)) : 255u;
     return {a3d_.durum, a3d_.run_var, a3d_.durum_rev, a3p_, *a3al_, *yay_, a3_son_komut_no_,
-            a_.kip == Kip::hil ? 1.0F : static_cast<float>(hiz_)};
+            a_.kip == Kip::hil ? 1.0F : static_cast<float>(hiz_), a1_oturum};
 }
 
 bool Calistirici::a3_izleme_komutu(const A3Giris& g, std::uint64_t b, bool uygulanabilir)
@@ -5542,7 +5550,9 @@ bool Calistirici::a3_bosta_bekle()
             a3_anlik_guncelle();
             son_yayin = gercek();
         }
-        sure_uyu(2 * kMs);
+        if (!izleme_.arama_suruyor()) {
+            sure_uyu(2 * kMs);   // süren izleme araması dilimleri arasında uyumaz (Neon-3 Ö-8)
+        }
     }
 }
 
@@ -5928,19 +5938,45 @@ void Calistirici::kayit_denetim()
         kayit_eksik_onceki_ = ys.eksik_kaydi;
         kayit_dusen_onceki_ = kayit_dusen_();
     }
-    const kayit::YaziciDurumu durum = kb_->durum();
-    if (durum != kayit_durum_onceki_) {
-        kayit_durum_onceki_ = durum;
-        if (yay_ != nullptr) {
-            const char* islem = durum == kayit::YaziciDurumu::disk_dolu       ? "disk_dolu"
-                                : durum == kayit::YaziciDurumu::yazma_hatasi  ? "yazma_hatasi"
-                                : durum == kayit::YaziciDurumu::sinira_ulasti ? "sinira_ulasti"
-                                                                              : "kapandi";
-            a3b::JsonYaz j;
-            j.metin("islem", islem);
-            a3_olay(15, 1, 0, 0, 0, j.bitir());
-        }
+    kayit_durum_olayi(true);
+}
+
+// `kayit_durumu` (A3 olay türü 15; "kayıt açıldı, kapandı ya da yazılamadı"; olay_kayit_durumu: `islem`, `dosya`,
+// `kademe`). Ayrıntı boşluksuz ve bellek ayırmaz (kayıt hatası yolu dünya döngüsündedir). Açılış/kapanış bilgi (0),
+// yazılamama uyarı (1).
+void Calistirici::kayit_durumu_yayinla(const char* islem, std::uint8_t onem, bool kayda_yaz)
+{
+    if (yay_ == nullptr) {
+        return;
     }
+    a3b::JsonYaz j;
+    j.metin("islem", islem);
+    char dosya[48];
+    if (!s_.kayit.run_id.empty() &&
+        std::snprintf(dosya, sizeof dosya, "%s.mcap", s_.kayit.run_id.c_str()) > 0) {
+        j.metin("dosya", dosya);
+    }
+    const std::string_view kademe = s_.kayit.kademe;
+    if (kademe == "olaylar" || kademe == "telemetri" || kademe == "tam") {
+        j.metin("kademe", kademe);
+    }
+    a3_olay(15, onem, 0, 0, 0, j.bitir(), std::nullopt, kayda_yaz);
+}
+
+// Yazıcı durumu değiştiyse olay: `kapandi` (kapat), `disk_dolu`, `yazma_hatasi`, `sinira_ulasti` (A6-K12, K31).
+// `kayda_yaz = false`: yazıcı kapatılmıştır, olay yalnız A3'e gider (kapalı dosyaya yazılmaz).
+void Calistirici::kayit_durum_olayi(bool kayda_yaz)
+{
+    const kayit::YaziciDurumu durum = kb_->durum();
+    if (durum == kayit_durum_onceki_) {
+        return;
+    }
+    kayit_durum_onceki_ = durum;
+    const char* islem = durum == kayit::YaziciDurumu::disk_dolu       ? "disk_dolu"
+                        : durum == kayit::YaziciDurumu::yazma_hatasi  ? "yazma_hatasi"
+                        : durum == kayit::YaziciDurumu::sinira_ulasti ? "sinira_ulasti"
+                                                                      : "kapandi";
+    kayit_durumu_yayinla(islem, durum == kayit::YaziciDurumu::kapandi ? 0u : 1u, kayda_yaz);
 }
 
 // A3 kapalıyken yayın noktası: dünya durumundan gelen kanallar (fizik, sensör, sonar, kart, durum).
@@ -6041,6 +6077,10 @@ bool Calistirici::kayit_baslat(const OnDenetimRaporu* hazir_rapor)
     s_.kayit.run_id = ba.run_id;
     s_.kayit.kademe = ba.girdi.kademe;
     kayit_denetim_duvar_ = gercek();
+    // A3 olay türü 15: kayıt açıldı. Yazıcı açıkken sıfırlanmış durum `acik`tir; panel kayıt listesini bu olayla
+    // yeniler (A3-K108).
+    kayit_durum_onceki_ = kayit::YaziciDurumu::acik;
+    kayit_durumu_yayinla("basladi", 0u, true);
     gunluk(1, "kayıt: " + s_.kayit.yol + " (kademe " + s_.kayit.kademe + ")");
     if (a_.kayit_hazir) {
         a_.kayit_hazir(s_.kayit.yol, s_.kayit.run_id);
@@ -6076,6 +6116,10 @@ void Calistirici::kayit_kapat(Sonuc& r) noexcept
             r.kayit.hata = "kayıt kapanışında son sayaç yayını başarısız";
         }
         const kayit::KapanisSonucu ks = kb_->kapat(kayit_alanlari(bitis));
+        // Dosya kapandı ve özeti yazıldı: `kayit_durumu` (kapandi) yalnız A3'e gider (kapalı dosyaya yazılmaz);
+        // panelin kayıt listesi bu andan sonra tam özeti okur. Yazma hatasıyla önceden kapanmışsa o olay
+        // (`disk_dolu` vb.) burada yayınlanır.
+        kayit_durum_olayi(false);
         KayitOzeti& o = r.kayit;
         o.dosya_kapandi = ks.dosya_kapandi;
         o.bitis_durumu = std::string(kayit::bitis_durumu_adi(ks.bitis_durumu));

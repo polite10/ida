@@ -4,9 +4,14 @@
 #include "ida/a3/kayit.hpp"
 #include "ida/kayit/okuyucu.hpp"
 
+#include <condition_variable>
+#include <cstdint>
 #include <filesystem>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace ida::sunucu {
 
@@ -25,15 +30,46 @@ public:
         KayitUclari& hizmet_;
     };
 
+    // İzleme sürerken oynatılan kayıt (A3-K112): dosyası silinemez (409 `gecersiz_durum`; W5 Neon-3 Ö-6).
+    // İzleme açılırken, kayıt açılmadan önce kurulur; izleme bitince ya da sürücü yıkılınca bırakılır.
+    class IzlenenKayit {
+    public:
+        IzlenenKayit(KayitUclari& hizmet, std::string_view run_id);
+        ~IzlenenKayit();
+        IzlenenKayit(const IzlenenKayit&) = delete;
+        IzlenenKayit& operator=(const IzlenenKayit&) = delete;
+
+    private:
+        KayitUclari& hizmet_;
+    };
+
     a3::KayitYaniti isle(a3::KayitIslemi islem, std::string_view run_id) override;
     std::unique_ptr<kayit::Okuyucu> izle(std::string_view run_id, a3::KayitYaniti& hata) const;
 
 private:
     void etkin_kayit(std::string_view run_id);
+    void izlenen_kayit(std::string_view run_id);
     std::filesystem::path dizin_;
-    // Yalnız kayıt açılışı/kapanışı ve HTTP silme. Fizik döngüsünde kullanılmaz.
+    // Yalnız kayıt açılışı/kapanışı, izleme açılışı/kapanışı ve HTTP silmenin karar anı. Kilit hiçbir disk
+    // işlemi boyunca tutulmaz (silme kilit dışında yürür; `siliniyor_` işaretiyle korunur). Fizik döngüsünde
+    // kullanılmaz.
     std::mutex etkin_m_;
+    std::condition_variable silme_bitti_;
     std::string etkin_run_id_;
+    std::string izlenen_run_id_;
+    std::vector<std::string> siliniyor_;   // dosya sistemi silmesi sürenler (kilit dışında)
+
+    // N3: `GET /kayitlar` listesindeki dosya başına özet. Anahtar `run_id`; boyut, değişiklik zamanı ve dosya
+    // kimliği değişmediyse A6 taraması (CRC dahil) yinelenmez. Yakın zamanda değişmiş (hâlâ yazılıyor olabilir)
+    // dosya önbelleğe alınmaz.
+    struct ListeGirdisi {
+        std::uint64_t boyut = 0;
+        std::int64_t degisim_ns = 0;
+        std::uint64_t kimlik = 0;
+        std::string ozet;   // tek kayıt öğesinin sıkı JSON metni
+    };
+    std::mutex onbellek_m_;
+    std::map<std::string, ListeGirdisi, std::less<>> onbellek_;
 };
 
 // Kaydın sonu (ns): kapanmış, sağlam kayıtta kapanıştaki son sim zamanı (`son_sim_t_ns`); değilse okunabilen

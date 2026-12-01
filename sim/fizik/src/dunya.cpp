@@ -49,17 +49,28 @@ using Y = std::array<double, kIticiSayisi>;   // filtre çıkışları (havalanm
 // yalnız bitleri eşit dünya koordinatlarını paylaş; kırpma yuvarlamalarına dokunma.
 class DalgaBasincTamponu {
 public:
-    void kur() { girdiler_.resize(kBoyut); }
-
-    void yeni_poz() noexcept
+    // Tamponu tümüyle sıfırlar: önceki kuruluma ait girdi ve poz sayacı kalmaz (Neon-3 Ö-10).
+    void kur()
     {
+        girdiler_.assign(kBoyut, Girdi{});
+        poz_ = 0;
+    }
+
+    // Her poz için `yukseklik` çağrılarından önce bir kez çağrılır. Tampon kurulmadıysa burada kurulur: `yukseklik`
+    // boş diziye erişemez (Neon-3 K-5) ve sıcak yolda çağrı başına ek denetim gerekmez.
+    void yeni_poz()
+    {
+        if (girdiler_.empty()) {
+            kur();
+        }
         if (++poz_ == 0) {
             std::fill(girdiler_.begin(), girdiler_.end(), Girdi{});
             ++poz_;
         }
     }
 
-    double yukseklik(const V& p, const ic::DalgaAlani& dalga, std::span<const double> fazlar) noexcept
+    // `yeni_poz()`dan sonra çağrılır (tampon dolu).
+    double yukseklik(const V& p, double t_s, const ic::DalgaAlani& dalga, std::span<const double> fazlar) noexcept
     {
         const Anahtar k{std::bit_cast<std::uint64_t>(p.x),
                         std::bit_cast<std::uint64_t>(p.y),
@@ -68,7 +79,7 @@ public:
         h = (h ^ (h >> 32)) * 0x9e3779b97f4a7c15ULL;
         Girdi& g = girdiler_[static_cast<std::size_t>(h >> (64 - kDizinBitleri))];
         if (g.poz != poz_ || g.anahtar != k) {
-            g = {k, dalga.basinc_yuksekligi(p, fazlar), poz_};
+            g = {k, dalga.basinc_yuksekligi(p, t_s, fazlar), poz_};
         }
         return g.deger;
     }
@@ -216,14 +227,55 @@ struct Dunya::Ic {
     mutable DalgaBasincTamponu dalga_basinc_tamponu;
     mutable std::vector<double> dalga_zaman_fazlari;
     mutable double dalga_faz_zamani = std::numeric_limits<double>::quiet_NaN();
+    // Dalgalı sudaki geri getirici (kuvvet, moment, batık) önbelleği: adım sonu çıktısı ile sıradaki RK4
+    // başlangıcı aynı zaman ve pozu kullanır. Anahtar: zaman, NED konumu ve kuaterniyon bitleri + geri
+    // getiriciyi belirleyen kütle/ortam durumunun parmak izi (m, rg, rho, g, tam_hacim, tam_merkez_b, l_maks) +
+    // `geri_getirici_nesil`. Skaler değişim parmak izinden, ağ ve dalga içeriği değişimi nesil sayacından
+    // ayırt edilir (Neon-3 Ö-10); bugün kurulumdan sonra bunları değiştiren yöntem yoktur.
+    static constexpr std::size_t kGeriGetiriciAnahtar = static_cast<std::size_t>(kNu) + 1 + 1 + 1 + 3 + 1 + 1 + 1 + 3 + 1;
     struct DalgaGeriGetirici {
-        std::array<std::uint64_t, kNu + 1> anahtar{};  // zaman, NED konumu ve kuaterniyon bitleri
+        std::array<std::uint64_t, kGeriGetiriciAnahtar> anahtar{};
         V kuvvet{};
         V moment{};
         ic::BatikSonuc batik{};
         bool gecerli = false;
     };
     mutable DalgaGeriGetirici dalga_geri_getirici;
+    std::uint64_t geri_getirici_nesil = 0;
+
+    // Geri getirici ve dalga faz önbelleklerini geçersiz kılar. `aglar`, `dalga`, kütle ya da ortam
+    // verisini kurulumdan sonra değiştiren her yöntem (ör. torpido atışında kütle durumu geçişi,
+    // yoğunluk/dalga arızası) bunu çağırmalıdır.
+    void geri_getirici_gecersiz_kil() noexcept
+    {
+        ++geri_getirici_nesil;
+        dalga_geri_getirici.gecerli = false;
+        dalga_faz_zamani = std::numeric_limits<double>::quiet_NaN();
+    }
+
+    std::array<std::uint64_t, kGeriGetiriciAnahtar> geri_getirici_anahtari(double t_s, const X& xs) const noexcept
+    {
+        std::array<std::uint64_t, kGeriGetiriciAnahtar> a{};
+        std::size_t n = 0;
+        const auto bit = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+        a[n++] = bit(t_s);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(kNu); ++i) {
+            a[n++] = bit(xs[i]);
+        }
+        a[n++] = geri_getirici_nesil;
+        a[n++] = bit(m);
+        a[n++] = bit(rg.x);
+        a[n++] = bit(rg.y);
+        a[n++] = bit(rg.z);
+        a[n++] = bit(rho);
+        a[n++] = bit(g);
+        a[n++] = bit(tam_hacim);
+        a[n++] = bit(tam_merkez_b.x);
+        a[n++] = bit(tam_merkez_b.y);
+        a[n++] = bit(tam_merkez_b.z);
+        a[n++] = bit(l_maks);
+        return a;
+    }
 
     // Durum
     X x{};
@@ -551,8 +603,10 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     tampon_zrel.reserve(en_cok_kose);
     if (dalga.etkin()) {
         dalga_basinc_tamponu.kur();
-        dalga_zaman_fazlari.resize(dalga.bilesenler().size());
+        dalga_zaman_fazlari.assign(dalga.bilesenler().size(), 0.0);
     }
+    // Kurulum bitti: önceki kuruluma ait geri getirici ve dalga faz önbelleği kalmaz (Neon-3 Ö-10).
+    geri_getirici_gecersiz_kil();
 
     h = static_cast<double>(s.adim_ns) * 1e-9;
 
@@ -753,7 +807,7 @@ void Dunya::Ic::geri_getirici_dalga(double t_s, const V& p, const ic::M& R, V& f
         const V n_da = 0.5 * ic::capraz(vb - va, vc - va);
         const V orta[3] = {0.5 * (va + vb), 0.5 * (vb + vc), 0.5 * (vc + va)};
         for (const V& mq : orta) {
-            const double basinc = dalga_basinc_tamponu.yukseklik(mq, dalga, dalga_zaman_fazlari);
+            const double basinc = dalga_basinc_tamponu.yukseklik(mq, t_s, dalga, dalga_zaman_fazlari);
             const double pg = rho * g * std::max(0.0, basinc);
             const V df_n = -(pg / 3.0) * n_da;
             f_bas_n += df_n;
@@ -838,14 +892,11 @@ void Dunya::Ic::turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const
             dalga.zaman_fazlarini_hesapla(t_s, dalga_zaman_fazlari);
             dalga_faz_zamani = t_s;
         }
-        // Adım sonu çıktısı ile sıradaki RK4 başlangıcı aynı zaman ve pozu kullanır.
-        // Bu integral, bu dünyanın kurulumda sabitlenen ağ ve ortamına bağlıdır.
+        // Adım sonu çıktısı ile sıradaki RK4 başlangıcı aynı zaman ve pozu kullanır. Bu integral kütle ve
+        // ortam durumuna da bağlıdır; anahtar bunların parmak izini ve nesil sayacını taşır
+        // (`geri_getirici_anahtari`, `geri_getirici_gecersiz_kil`).
         auto& onceki = dalga_geri_getirici;
-        decltype(onceki.anahtar) anahtar;
-        anahtar[0] = std::bit_cast<std::uint64_t>(t_s);
-        for (std::size_t i = 0; i < kNu; ++i) {
-            anahtar[i + 1] = std::bit_cast<std::uint64_t>(xs[i]);
-        }
+        const auto anahtar = geri_getirici_anahtari(t_s, xs);
         if (!onceki.gecerli || onceki.anahtar != anahtar) {
             geri_getirici_dalga(t_s, p, R, onceki.kuvvet, onceki.moment, onceki.batik);
             onceki.anahtar = anahtar;
