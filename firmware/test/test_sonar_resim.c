@@ -75,13 +75,40 @@ static void tumunu_ciz(ida_ekran_resim_t *r)
     TEST_FAIL_MESSAGE("çizim bitmedi");
 }
 
-static void piksel_merkez(int32_t *dx, int32_t *dy, uint16_t renk, const uint16_t *fb)
+/* Güçlü yankı pikseli: palet indisi >= 16 (yankı genliği >= 128 / 255; 32 kademeli palet). Kama iki satır
+   arasında açısal olarak ara değerlenir (sonar_resim.c: "açısal ara değerleme"); bu yüzden en güçlü
+   palet rengi (0xFFF9) yalnız kamanın satır açısındaki kenarında çıkabilir, tek renk aramak yerine
+   güçlü yankı kademeleri birlikte aranır. */
+#define GUCLU_ILK 16u
+
+static bool guclu_piksel(const ida_ekran_resim_t *r, uint16_t renk)
+{
+    for (uint32_t k = GUCLU_ILK; k < 32u; k++) {
+        if (r->palet32[k] == renk) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint32_t guclu_say(const ida_ekran_resim_t *r, const uint16_t *fb)
+{
+    uint32_t n = 0u;
+    for (uint32_t i = 0u; i < FB_SAYI; i++) {
+        if (guclu_piksel(r, fb[i])) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static void piksel_merkez(int32_t *dx, int32_t *dy, const ida_ekran_resim_t *r, const uint16_t *fb)
 {
     int64_t sx = 0, sy = 0;
     uint32_t n = 0u;
     for (uint32_t y = 0u; y < H; y++) {
         for (uint32_t x = 0u; x < W; x++) {
-            if (fb[y * W + x] == renk) {
+            if (guclu_piksel(r, fb[y * W + x])) {
                 sx += (int32_t)x;
                 sy += (int32_t)y;
                 n++;
@@ -90,7 +117,7 @@ static void piksel_merkez(int32_t *dx, int32_t *dy, uint16_t renk, const uint16_
     }
     TEST_ASSERT_GREATER_THAN_UINT32(0u, n);
     *dx = (int32_t)(sx / (int64_t)n) - 240;
-    *dy = (int32_t)(sy / (int64_t)n) - 225;
+    *dy = (int32_t)(sy / (int64_t)n) - 240; /* harita merkezi (240, 240): MERKEZ_X/MERKEZ_Y */
 }
 
 static void test_menzil(void)
@@ -110,17 +137,6 @@ static void test_kerteriz(void)
     TEST_ASSERT_EQUAL_UINT16(359u, ida_ekran_kerteriz(399u));
 }
 
-static uint32_t renk_say(const uint16_t *fb, uint16_t renk)
-{
-    uint32_t n = 0u;
-    for (uint32_t i = 0u; i < FB_SAYI; i++) {
-        if (fb[i] == renk) {
-            n++;
-        }
-    }
-    return n;
-}
-
 static void aci_yonu(uint16_t aci, int32_t beklenen_x_isaret, int32_t beklenen_y_isaret)
 {
     ida_ping360_t s;
@@ -131,11 +147,11 @@ static void aci_yonu(uint16_t aci, int32_t beklenen_x_isaret, int32_t beklenen_y
     satir_ekle(r, &s);
     tumunu_ciz(r);
     satir_kur(&s, aci, 600u, 200u, 5u);
-    yanki_ekle(&s, 100u, 255u, 3u);
+    yanki_ekle(&s, 450u, 255u, 3u); /* uzak yankı: kama yarıçapta geniş (≈ 7 piksel) */
     satir_ekle(r, &s);
     tumunu_ciz(r);
     int32_t dx, dy;
-    piksel_merkez(&dx, &dy, 0xFFF9u, &fb_a[1]); /* palet[255] = RGB565(255,255,200) */
+    piksel_merkez(&dx, &dy, r, &fb_a[1]);
     if (beklenen_x_isaret == 0) {
         TEST_ASSERT_LESS_OR_EQUAL_INT32(3, dx < 0 ? -dx : dx);
     } else {
@@ -280,17 +296,17 @@ static void test_veri_yok(void)
     satir_ekle(&resim_a, &s);
     tumunu_ciz(&resim_a);
     satir_kur(&s, 0u, 600u, 200u, 5u);
-    yanki_ekle(&s, 100u, 255u, 3u);
+    yanki_ekle(&s, 450u, 255u, 3u);
     satir_ekle(&resim_a, &s);
     tumunu_ciz(&resim_a);
-    TEST_ASSERT_GREATER_THAN_UINT32(0u, renk_say(&fb_a[1], 0xFFF9u));
+    TEST_ASSERT_GREATER_THAN_UINT32(0u, guclu_say(&resim_a, &fb_a[1]));
     /* 2 s veri yok: harita temizlenir ve VERI YOK çizilir. */
     for (uint32_t i = 0u; i < 100000u; i++) {
         if (ida_ekran_resim_adim(&resim_a, 1000000u, sahte_zaman + 2500000u) == 0u) {
             break;
         }
     }
-    TEST_ASSERT_EQUAL_UINT32(0u, renk_say(&fb_a[1], 0xFFF9u));
+    TEST_ASSERT_EQUAL_UINT32(0u, guclu_say(&resim_a, &fb_a[1]));
     TEST_ASSERT_FALSE(ida_ekran_resim_temas(&resim_a, NULL, NULL));
 }
 

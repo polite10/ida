@@ -125,10 +125,13 @@ int test_bicim()
         sema_kimlik[s.id] = &s;
         DOGRULA(d, s.id != 0, "şema kimliği sıfır olamaz");
         DOGRULA(d, s.kodlama == "ida-yuk-v1", s.ad + ": şema kodlaması");
-        const bool bicim = s.ad.rfind("ida.yuk_", 0) == 0 && s.ad.size() > 7 && s.ad.substr(s.ad.size() - 3) == ".v1";
+        // A6 §3: ad = "ida.<yük adı>.v<kanal_surumu>"; sürüm tek bir sayıdır (ör. yuk_kart_durum için 2, W5-K73).
+        const std::size_t sv = s.ad.rfind(".v");
+        const bool bicim = s.ad.rfind("ida.yuk_", 0) == 0 && sv != std::string::npos && sv > 4 && s.ad.size() > sv + 2 &&
+                           s.ad.find_first_not_of("0123456789", sv + 2) == std::string::npos;
         DOGRULA(d, bicim, s.ad + ": şema adı biçimi");
         if (bicim) {
-            const std::string yuk = s.ad.substr(4, s.ad.size() - 7);
+            const std::string yuk = s.ad.substr(4, sv - 4);
             DOGRULA(d, k["x_ida_yukler"].contains(yuk) && s.veri == k["x_ida_yukler"][yuk].dump(),
                     s.ad + ": şema data'sı kataloğun kanonik JSON'ıyla bayt bayt aynı");
         }
@@ -191,7 +194,7 @@ int test_bicim()
             "üst veri kayıtları");
     if (kd.ust_veri.size() == 2) {
         const auto& a = kd.ust_veri.front().second;
-        DOGRULA(d, a.at("a6_surumu") == "1.0" && a.at("run_id") == kOrnekRunId && a.at("kayit_kademesi") == "tam" &&
+        DOGRULA(d, a.at("a6_surumu") == "1.1" && a.at("run_id") == kOrnekRunId && a.at("kayit_kademesi") == "tam" &&
                        a.at("kamera_kareleri") == "kapali" && a.at("kip") == "sil",
                 "açılış kaydının yazıcının doldurduğu alanları");
         DOGRULA(d, a.at("bagimliliklar").find("mcap=2.1.3") != std::string::npos &&

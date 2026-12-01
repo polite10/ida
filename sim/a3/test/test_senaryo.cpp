@@ -337,7 +337,10 @@ int test_senaryo_uclari()
         DOGRULA(d, y.durum == 422 && y.kod() == "gecersiz_deger", "yükle: yeni dünya kurulamadı → 422 gecersiz_deger");
         h.bekle_sonucu = YuklemeSonucu{YuklemeSonucu::Tur::zaman_asimi, {}, {}};
         y = yukle("\"ad\":\"z1.toml\"", 0);
-        DOGRULA(d, y.durum == 503 && y.kod() == "mesgul", "yükle: süre doldu 503 mesgul (nihai sonuç olayla)");
+        // A3 1.0.3 (AB-254): bekleme süresi dolunca 503 `mesgul` değil 202 `kuyrukta` (nihai sonuç olayla).
+        const json::Deger jk = y.json_();
+        DOGRULA(d, y.durum == 202 && jk.bul("sonuc") != nullptr && jk.bul("sonuc")->metin == "kuyrukta" && jk.bul("komut_no") != nullptr,
+                "yükle: süre doldu 202 kuyrukta (nihai sonuç olayla; " + std::to_string(y.durum) + " " + y.kod() + ")");
     }
     // ---- W5-K57: canlı çalıştırmada doğrula ve yükle ayrıştırma yapmadan 409 gecersiz_durum ----
     {

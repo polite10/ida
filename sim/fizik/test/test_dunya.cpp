@@ -142,7 +142,9 @@ int test_kurulum_hatalari(const TestBaglami&)
     ekle("A5-K86", [](Durum& s) { s.b.yuklu_tupler = {"f1", "f1"}; });
     ekle("A5-K86", [](Durum& s) { s.b.yuklu_tupler = {"f3"}; });
     ekle("A5-K32", [](Durum& s) { s.b.yonelim = {1.0, 0.1, 0.0, 0.0}; });
-    ekle("dilim 1", [](Durum& s) { s.o.dalga.spektrum = DalgaSpektrumu::jonswap; });
+    // JONSWAP artık uygulanıyor (sim/fizik/src/dalga.cpp); hs ve tepe_periyodu_ns verilmeden
+    // seçilen spektrum A5-K37 ile reddedilir (eskiden "dilim 1: spektrum yok" idi).
+    ekle("A5-K37", [](Durum& s) { s.o.dalga.spektrum = DalgaSpektrumu::jonswap; });
     ekle("dilim 1", [](Durum& s) { s.o.ruzgar.hiz_ned = {3.0, 0.0, 0.0}; });
     ekle("dilim 1", [](Durum& s) { s.o.akinti.gauss_markov.etkin = true; });
     ekle("A5 §3.9", [](Durum& s) { s.o.su.yogunluk = 800.0; });

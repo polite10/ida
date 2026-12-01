@@ -78,7 +78,7 @@ int test_merhaba_ve_zorunlu()
     DOGRULA(d, id != 0, "el sıkışma");
     json::Deger m;
     DOGRULA(d, json::coz(merhaba, m) && m.bul("tur")->metin == "merhaba", "ilk ileti merhaba (A3-K17)");
-    DOGRULA(d, m.bul("a3_surumu")->metin == "1.0" && m.bul("katalog_ozeti")->metin.rfind("sha256:", 0) == 0 &&
+    DOGRULA(d, m.bul("a3_surumu")->metin == "1.1" && m.bul("katalog_ozeti")->metin.rfind("sha256:", 0) == 0 &&
                    m.bul("yayin_tavani_hz")->sayi == 50 && m.bul("run_id")->tur == json::Tur::bos,
             "merhaba alanları");
     const auto c = o.ws_al(id);

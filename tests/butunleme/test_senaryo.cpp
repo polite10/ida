@@ -194,12 +194,12 @@ int test_gecersiz()
     s = sunucu::kos(dosya_ayari(kaynak(m)));
     dogrula(s.hata_turu == sunucu::HataTuru::senaryo_yurutulemez && s.sayac.parti_gonderilen == 0u,
             "yürütülemeyen sınıf başlamadan açık hata: " + s.hata);
-    // Koşulun görev öğesi büyüklüğü yürütülemez.
+    // Koşulun görev öğesi büyüklüğü yürütülür (A5 §3.10; W5-sim-gemini madde 7). Eskiden yürütülemezdi.
     m = z1_metni();
     m += "\n[[olaylar]]\nkimlik = \"kg\"\nsinif = \"gcs_komutu\"\nkomut = \"DISARM\"\n"
          "kosul = { buyukluk = \"gorev_ogesi\", karsilastirma = \">=\", deger = 1.0 }\n";
     s = sunucu::kos(dosya_ayari(kaynak(m)));
-    dogrula(s.hata_turu == sunucu::HataTuru::senaryo_yurutulemez, "kosul.buyukluk = gorev_ogesi yürütülemez: " + s.hata);
+    dogrula(s.tamam && s.hata_turu != sunucu::HataTuru::senaryo_yurutulemez, "kosul.buyukluk = gorev_ogesi yürütülür: " + s.hata);
     // EMNİYET (sol #1): yerleşik plana özgü seçenekler dosyayla birlikte başlamadan reddedilir;
     // oturum açılmaz, ileti seçeneği adlandırır.
     {

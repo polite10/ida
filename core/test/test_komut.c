@@ -113,7 +113,9 @@ static void test_317_yer_tutucu_satirlari(void)
        yok: etkisiz) görev modülünce uygulanır (W3-K8): ACCEPTED / NONE. */
     TEST_ASSERT_EQUAL_UINT8(IDA_ACK_ACCEPTED, sonuc_al(3u)->ack);
     TEST_ASSERT_EQUAL_UINT16(IDA_REASON_NONE, sonuc_al(3u)->reason);
-    desteksiz_bekle(4u); /* MANUAL: bu sürümde yok */
+    /* MANUAL kontrol modülünce işlenir (W5-K71, 8c03769; A4-K49): eksenler 0 (sonlu, aralıkta) ama
+       başlangıç kipi MANUAL/STABILIZE/DEPTH_HOLD dışında → BAD_MODE. Eskiden UNSUPPORTED idi. */
+    ret_bekle(4u, (uint16_t)IDA_REASON_BAD_MODE);
     /* GUIDED_SP güdümce uygulanır (W3-zincir): mask = 0 → OUT_OF_RANGE (3.17, A4-K50). */
     ret_bekle(5u, (uint16_t)IDA_REASON_OUT_OF_RANGE);
     ret_bekle(6u, (uint16_t)IDA_REASON_OUT_OF_RANGE); /* MISSION_BEGIN count 0 (W5-gorev) */

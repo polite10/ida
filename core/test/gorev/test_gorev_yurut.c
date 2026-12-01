@@ -166,13 +166,20 @@ static void test_surface_bitis_ve_zaman_asimi(void)
     gd_ilerle(o, 100);
     baslat(o, g, 2u);
     const ida_gor_hedef_t *h = &o->g.gv.hedef;
-    TEST_ASSERT_EQUAL_UINT8(IDA_GOR_HD_YUZEY, h->dikey);
+    /* a06fb0e: SURFACE yüzey rejimine değil 0 m derinlik hedefine çıkar (dikey = DERINLIK). */
+    TEST_ASSERT_EQUAL_UINT8(IDA_GOR_HD_DERINLIK, h->dikey);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, h->hedef_d);
     TEST_ASSERT_EQUAL_FLOAT(0.25f, h->dikey_hiz); /* min(0,5; REF_DEP_RATE 0,25) */
     TEST_ASSERT_EQUAL_UINT8(IDA_PH_ASCENT, gd_durum(o).phase);
     o->gi.nav_derinlik = 0.35f;
     gd_ilerle(o, 100);
     TEST_ASSERT_EQUAL_UINT16(0u, o->g.mission_item);
-    o->gi.nav_derinlik = 0.25f; /* YUZEY_D = 0,3 m */
+    /* YUZEY_D = 0,3 m içindeyken (yüzeyde) bile öğe bitmez: bitiş derinliği KES_YUZEY_D (0,2 m) -
+       min(0,05 m, KES_YUZEY_D / 2) = 0,15 m (core/TASARIM.md; eskiden 0,3 m'de biterdi). */
+    o->gi.nav_derinlik = 0.25f;
+    gd_ilerle(o, 100);
+    TEST_ASSERT_EQUAL_UINT16(0u, o->g.mission_item);
+    o->gi.nav_derinlik = 0.14f;
     gd_ilerle(o, 100);
     TEST_ASSERT_EQUAL_UINT16(1u, o->g.mission_item);
     /* Zaman aşımı: 2 m / 0,25 m/s → KAT·(8 + w/a 5) + PAY = 86 s. */
@@ -346,7 +353,8 @@ static void test_wait_gnss(void)
     o->gi.gnss_taze = false;
     gd_ilerle(o, 100);
     baslat(o, g, 2u);
-    TEST_ASSERT_EQUAL_UINT8(IDA_GOR_HD_YUZEY, o->g.gv.hedef.dikey);
+    TEST_ASSERT_EQUAL_UINT8(IDA_GOR_HD_DERINLIK, o->g.gv.hedef.dikey); /* 0 m derinlik hedefi (a06fb0e) */
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, o->g.gv.hedef.hedef_d);
     TEST_ASSERT_EQUAL_FLOAT(0.25f, o->g.gv.hedef.dikey_hiz); /* v_asc */
     TEST_ASSERT_EQUAL_UINT8(0u, o->g.gv.asama);
     o->gi.nav_derinlik = 0.1f;
@@ -369,7 +377,17 @@ static void test_wait_gnss(void)
     asim_bekle(o, 30.0f, IDA_FSR_GEOFENCE);
 }
 
-/* ---- SCAN_* (bu dilimde yürütülmez) -------------------------------------------------------- */
+/* ---- SCAN_* (W5-K71, 8c03769'dan beri yürütülür; eskiden başlangıçta iptal edilirdi) ------- */
+
+/* Tarama öğesi başlar: görev RUNNING, öğe 0, arıza eylemi ve iptal mandalı yok. Tarama
+   davranışının ayrıntıları bu dosyada denetlenmez. */
+static void tarama_basladi_bekle(gd_t *o)
+{
+    TEST_ASSERT_EQUAL_UINT8(IDA_MS_RUNNING, o->g.mission_state);
+    TEST_ASSERT_EQUAL_UINT16(0u, o->g.mission_item);
+    TEST_ASSERT_EQUAL_UINT8(IDA_FS_NONE, o->g.fs_level);
+    TEST_ASSERT_TRUE((o->g.mandal & IDA_GOR_K_BIT(IDA_GOR_K_GOREV_IPTAL)) == 0u);
+}
 
 static void test_scan_yurutulmez(void)
 {
@@ -381,14 +399,14 @@ static void test_scan_yurutulmez(void)
     gd_yukle(o, &s, 1u);
     gd_auto(o);
     gd_ilerle(o, 100);
-    iptal_bekle(o, IDA_FSR_GEOFENCE);
+    tarama_basladi_bekle(o);
     gd_kur(o);
     s = gd_oge((uint8_t)IDA_MI_SCAN_POINT, (uint8_t)IDA_MI_FRAME_LOCAL, 30.0f, 1.0f, 2.0f, 2.0f,
                0.0f);
     gd_yukle(o, &s, 1u);
     gd_auto(o);
     gd_ilerle(o, 100);
-    iptal_bekle(o, IDA_FSR_GEOFENCE);
+    tarama_basladi_bekle(o);
 }
 
 /* ---- Kabul 5: arıza önceliği --------------------------------------------------------------- */
@@ -531,7 +549,8 @@ static void test_olu_hesap_yol_siniri(void)
     TEST_ASSERT_TRUE(o->g.gv.dr_bekliyor);
     const ida_gor_hedef_t *h = &o->g.gv.hedef;
     TEST_ASSERT_EQUAL_UINT8(IDA_GOR_HY_TUT, h->yatay);
-    TEST_ASSERT_EQUAL_UINT8(IDA_GOR_HD_YUZEY, h->dikey);
+    TEST_ASSERT_EQUAL_UINT8(IDA_GOR_HD_DERINLIK, h->dikey); /* 0 m derinlik hedefi (a06fb0e) */
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, h->hedef_d);
     TEST_ASSERT_EQUAL_FLOAT(205.0f, h->hedef_ne[0]);
     TEST_ASSERT_EQUAL_UINT8(IDA_PH_ASCENT, gd_durum(o).phase);
     TEST_ASSERT_EQUAL_UINT8(IDA_FS_NONE, o->g.fs_level); /* arıza eylemi değil, görev davranışı */
