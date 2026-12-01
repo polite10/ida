@@ -840,7 +840,7 @@ static bool irtifa_yonelimi(const ida_kes_t *k, int64_t t_ns, ida_q_t *q)
 /* Ham irtifayı bir kez ölçüm anında düşeye/O_b'ye taşı; sonraki çağrılar aynı
    değeri kullanır. Mevcut IMU geçmişinden eski örnek geçersizdir; ileri damgalı
    örnek için yeni IMU beklenir. Düz dip ve değişmeyen derinlik kabulleri sürer. */
-static void irtifa_donustur(ida_kes_t *k, int64_t t_ns, ida_v3_t kol, bool ping,
+static void irtifa_donustur(const ida_kes_t *k, int64_t t_ns, ida_v3_t kol, bool ping,
                            bool *var, bool *bekliyor, float *alt)
 {
     if (!*var || !*bekliyor || (t_ns > k->to_ns)) {

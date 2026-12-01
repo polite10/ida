@@ -56,6 +56,11 @@
 
 #define N IDA_KES_N
 
+/* Sabit olmayan iki boyutlu diziyi const parametreye açık dönüşümle verir: ISO C17'de
+   T (*)[N] → const T (*)[N] örtük dönüşümü uyumsuz sayılır (GCC -pedantic-errors;
+   core/src/kontrol/tahsis.c SABIT_B ile aynı gerekçe). */
+#define SABIT_H(x) ((const float(*)[N])(x))
+
 /* WGS-84 (yarı büyük eksen, birinci dış merkezliğin karesi) ve 1e-7 derece → rad. */
 #define WGS_A 6378137.0f
 #define WGS_E2 6.69437999014e-3f
@@ -215,7 +220,7 @@ static void blok_sifirla(float P[N][N], uint32_t ilk, uint32_t n, float var)
    modelinin konum/hız özdeşliği çıkarılmış -H'sidir, diğer satırlar özdeşliktir.
    P_yeni = J P Jᵀ + R: tutum/gyro sapması belirsizliği ve bütün çaprazlar korunur.
    İki satır ve 2x2 blok yazımdan önce hesaplanır; tam 15x15 geçici matris gerekmez. */
-static void gnss_kov_sifirla(float P[N][N], uint32_t ilk, float h[3][N], float var)
+static void gnss_kov_sifirla(float P[N][N], uint32_t ilk, const float h[3][N], float var)
 {
     float jp[2][N];
     float blok[2][2];
@@ -258,7 +263,7 @@ static void gnss_kov_sifirla(float P[N][N], uint32_t ilk, float h[3][N], float v
 /* Yatay konum sıfırlaması (02 §2.3.4): p_NE ölçüme eşitlenir, kol belirsizliği ve çaprazlar
    Jacobian ile taşınır; aynı çağrıda çıkışa ve geçmişe sıçrama olarak uygulanır; konum sıfırlama
    sayacı artar (A4 §3.8 reset_counter). */
-static void konum_sifirla(ida_kes_t *k, float n, float e, float var, float h[3][N])
+static void konum_sifirla(ida_kes_t *k, float n, float e, float var, const float h[3][N])
 {
     const float dn = n - k->xh.p.x;
     const float de = e - k->xh.p.y;
@@ -274,7 +279,8 @@ static void konum_sifirla(ida_kes_t *k, float n, float e, float var, float h[3][
    GNSS'te kol Jacobian'ı ve çaprazları korunur; DVL'de çaprazlar silinip varyans var olur.
    Çıkışa ve geçmişe aynı çağrıda uygulanır. Ret
    dizisi boyunca (t_ret, s) hız yanlış sayılır: yatay konum σ'sı |Δv|·t_ret kadar büyütülür. */
-static void hiz_sifirla(ida_kes_t *k, ida_v3_t v, uint32_t n_eks, float var, float t_ret, float h[3][N])
+static void hiz_sifirla(ida_kes_t *k, ida_v3_t v, uint32_t n_eks, float var, float t_ret,
+                        const float h[3][N])
 {
     ida_v3_t d = ida_v3_cikar(v, k->xh.v);
     if (n_eks < 3u) {
@@ -319,7 +325,7 @@ static bool gnss_konum_taze(const ida_kes_t *k, const ida_kes_ayar_t *a)
    bakılmadan kurulur: etkinlik geçerlilik hesabında (kestirim.c suzgec_duzeyi) değerlendirilir
    ve sıfırlama anında nitelenmekte olan bir kaynak da ilk kabulüne kadar kuşkulu kalır. */
 static void hiz_geri_donus(ida_kes_t *k, const ida_kes_ayar_t *a, ida_v3_t v, uint32_t n_eks,
-                           float var, float t_ret, float h[3][N])
+                           float var, float t_ret, const float h[3][N])
 {
     hiz_sifirla(k, v, n_eks, var, t_ret, h);
     k->ok_aday_var = false;
@@ -332,7 +338,7 @@ static void hiz_geri_donus(ida_kes_t *k, const ida_kes_ayar_t *a, ida_v3_t v, ui
 
 /* Konumun GNSS'e sıfırlanması (ilk kurulum ve geri dönüş yolu): OK adayı silinir; destek
    üretmez, konum kapısı sonraki kabul edilen fix'e kadar kuşkuludur. */
-static void konum_geri_donus(ida_kes_t *k, float n, float e, float var, float h[3][N])
+static void konum_geri_donus(ida_kes_t *k, float n, float e, float var, const float h[3][N])
 {
     konum_sifirla(k, n, e, var, h);
     k->konum_var = true;
@@ -662,7 +668,7 @@ void ida_kes_gnss_fuzyon(ida_kes_t *k, const ida_kes_ayar_t *a, const ida_kes_yo
                    geçemedi; yatay hız GNSS hızına sıfırlanır: v_NE = v_a − (R̂ (ω̂ × l_a))_NE. */
                 const ida_v3_t v_yeni = {k->xh.v.x + q.y[0], k->xh.v.y + q.y[1], k->xh.v.z};
                 const float t_ret = ida_kes_ns_s(o->t_ns - k->nit_gnss_v.red_bas_ns);
-                hiz_geri_donus(k, a, v_yeni, 2u, a->r_gnss_v * a->r_gnss_v, t_ret, q.h);
+                hiz_geri_donus(k, a, v_yeni, 2u, a->r_gnss_v * a->r_gnss_v, t_ret, SABIT_H(q.h));
                 k->nit_gnss_v.red_n = 0u;
                 red_isle(&k->red_gnss_v, false, a->now_ns);
                 /* Destek yok; GNSS hızı ve DVL kuşkulu (hiz_geri_donus). */
@@ -680,7 +686,7 @@ void ida_kes_gnss_fuzyon(ida_kes_t *k, const ida_kes_ayar_t *a, const ida_kes_yo
         /* Konum bilinmiyor (hizalamadaki yatay konum bir kabuldür; orijin değişti; başvurusuz
            hız sıfırlaması yapıldı): nitelikli fix konumu kapısız kurar. Bu bir sıfırlamadır:
            destek üretmez; konum sonraki, kapıdan geçen fix'le geçerli olur. */
-        konum_geri_donus(k, zn, ze, vg, q.h);
+        konum_geri_donus(k, zn, ze, vg, SABIT_H(q.h));
         k->nit_gnss.red_n = 0u;
         red_isle(&k->red_gnss_p, false, a->now_ns);
         return;
@@ -725,7 +731,7 @@ void ida_kes_gnss_fuzyon(ida_kes_t *k, const ida_kes_ayar_t *a, const ida_kes_yo
         /* Sıfırlama (02 §2.3.4): kalite KES_N_RESET ardışık örnek boyunca iyi ama konum kapıdan
            geçemiyor. Hızın kendi kapısı ve kendi sıfırlaması yukarıdadır (aynı sayı kuralı).
            Destek üretmez; konum sonraki, kapıdan geçen fix'le geçerli olur. */
-        konum_geri_donus(k, zn, ze, vg, q.h);
+        konum_geri_donus(k, zn, ze, vg, SABIT_H(q.h));
         ida_kes_P_duzelt(k->P);
         k->nit_gnss.red_n = 0u;
         red_isle(&k->red_gnss_p, false, a->now_ns);

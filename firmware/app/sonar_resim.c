@@ -517,7 +517,12 @@ static void yz_u32(yazici_t *y, uint32_t v)
         v /= 10u;
     } while (v != 0u && n < sizeof t);
     while (n > 0u) {
-        yz_kar(y, t[--n]);
+        /* Dizin önce azaltılır ve sınırı açıkça denetlenir (n ≤ sizeof t kuruludur; yalnızca
+           MSVC /analyze'ın `--n` okumasını -1 sanmasını önler, davranış aynıdır). */
+        n--;
+        if (n < sizeof t) {
+            yz_kar(y, t[n]);
+        }
     }
 }
 

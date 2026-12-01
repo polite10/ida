@@ -41,16 +41,17 @@ static void satir_kur(ida_ping360_t *s, uint16_t aci, uint16_t n, uint16_t sp, u
     s->tx_freq_khz = 500u;
     s->gain = 0u;
     s->hdr.type = IDA_SENS_PING360;
-    for (uint32_t i = 0u; i < n; i++) {
+    /* Dizi sınırı açıkça denetlenir (MSVC /analyze C6386; geçerli girdide etkisi yoktur). */
+    for (uint32_t i = 0u; i < n && i < IDA_PING360_MAX_SAMPLES; i++) {
         s->data[i] = taban;
     }
 }
 
-static void yankı_ekle(ida_ping360_t *s, uint16_t ornek, uint8_t genlik, uint16_t adet)
+static void yanki_ekle(ida_ping360_t *s, uint16_t ornek, uint8_t genlik, uint16_t adet)
 {
     for (uint32_t k = 0u; k < adet; k++) {
         const uint32_t i = (uint32_t)ornek + k;
-        if (i < s->n_samples) {
+        if (i < s->n_samples && i < IDA_PING360_MAX_SAMPLES) {
             s->data[i] = genlik;
         }
     }
@@ -130,7 +131,7 @@ static void aci_yonu(uint16_t aci, int32_t beklenen_x_isaret, int32_t beklenen_y
     satir_ekle(r, &s);
     tumunu_ciz(r);
     satir_kur(&s, aci, 600u, 200u, 5u);
-    yankı_ekle(&s, 100u, 255u, 3u);
+    yanki_ekle(&s, 100u, 255u, 3u);
     satir_ekle(r, &s);
     tumunu_ciz(r);
     int32_t dx, dy;
@@ -162,7 +163,7 @@ static void test_butceli_yarim_satir(void)
     ida_ekran_resim_kur(&resim_a, &fb_a[1]);
     ida_ekran_resim_kur(&resim_b, &fb_b[1]);
     satir_kur(&s, 100u, 600u, 200u, 5u);
-    yankı_ekle(&s, 100u, 255u, 3u);
+    yanki_ekle(&s, 100u, 255u, 3u);
     satir_ekle(&resim_a, &s);
     satir_ekle(&resim_b, &s);
     tumunu_ciz(&resim_a);
@@ -185,7 +186,7 @@ static void test_tampon_tasmaz(void)
     fb_a[FB_SAYI + 1u] = 0x5A5Au;
     for (uint16_t aci = 0u; aci < 400u; aci = (uint16_t)(aci + 5u)) {
         satir_kur(&s, aci, 600u, 200u, 10u);
-        yankı_ekle(&s, (uint16_t)(40u + (aci % 200u)), 200u, 3u);
+        yanki_ekle(&s, (uint16_t)(40u + (aci % 200u)), 200u, 3u);
         satir_ekle(&resim_a, &s);
         tumunu_ciz(&resim_a);
     }
@@ -201,7 +202,7 @@ static void dar_cisim_serisi(ida_ekran_resim_t *r, uint16_t bas, uint16_t ornek)
     for (uint32_t k = 0u; k < 4u; k++) {
         satir_kur(&s, (uint16_t)(bas + acilar[k]), 600u, 200u, 5u);
         if (k < 3u) {
-            yankı_ekle(&s, ornek, 220u, 2u);
+            yanki_ekle(&s, ornek, 220u, 2u);
         }
         satir_ekle(r, &s);
         tumunu_ciz(r);
@@ -225,7 +226,7 @@ static void test_duz_duvar_temas_yok(void)
     ida_ekran_resim_kur(&resim_a, &fb_a[1]);
     for (uint16_t k = 0u; k < 20u; k++) {
         satir_kur(&s, (uint16_t)(k * 5u), 600u, 200u, 5u);
-        yankı_ekle(&s, 200u, 180u, 3u);
+        yanki_ekle(&s, 200u, 180u, 3u);
         satir_ekle(&resim_a, &s);
         tumunu_ciz(&resim_a);
     }
@@ -279,7 +280,7 @@ static void test_veri_yok(void)
     satir_ekle(&resim_a, &s);
     tumunu_ciz(&resim_a);
     satir_kur(&s, 0u, 600u, 200u, 5u);
-    yankı_ekle(&s, 100u, 255u, 3u);
+    yanki_ekle(&s, 100u, 255u, 3u);
     satir_ekle(&resim_a, &s);
     tumunu_ciz(&resim_a);
     TEST_ASSERT_GREATER_THAN_UINT32(0u, renk_say(&fb_a[1], 0xFFF9u));
@@ -300,7 +301,15 @@ static uint8_t bes_bit(uint32_t v, uint32_t kaydir, uint32_t azami)
 
 static void ppm_yaz(const char *yol)
 {
-    FILE *f = fopen(yol, "wb");
+    FILE *f = NULL;
+#if defined(_MSC_VER)
+    /* MSVC fopen'ı güvensiz sayar (C4996); fopen_s aynı işi yapar. */
+    if (fopen_s(&f, yol, "wb") != 0) {
+        f = NULL;
+    }
+#else
+    f = fopen(yol, "wb");
+#endif
     TEST_ASSERT_NOT_NULL(f);
     TEST_ASSERT_GREATER_THAN_INT(0, fprintf(f, "P6\n%u %u\n255\n", W, H));
     for (uint32_t i = 0u; i < FB_SAYI; i++) {
@@ -322,7 +331,7 @@ static void test_halka_dolu_aktif_satir(void)
 
     for (uint16_t k = 0u; k < 4u; k++) {
         satir_kur(&s, (uint16_t)(k * 5u), 600u, 200u, 5u);
-        yankı_ekle(&s, (uint16_t)(100u + k), 200u, 2u);
+        yanki_ekle(&s, (uint16_t)(100u + k), 200u, 2u);
         TEST_ASSERT_TRUE(ida_ekran_resim_satir_ekle(r, &s, simdi));
         simdi += 1000u;
     }
@@ -406,13 +415,13 @@ static void test_ornek_goruntu(void)
     ida_ekran_resim_kur(&resim_a, &fb_a[1]);
     for (uint16_t aci = 0u; aci < 400u; aci = (uint16_t)(aci + 5u)) {
         satir_kur(&s, aci, 600u, 200u, 6u);
-        yankı_ekle(&s, 480u, 120u, 3u); /* 1,8 m duvar */
+        yanki_ekle(&s, 480u, 120u, 3u); /* 1,8 m duvar */
         int16_t fark = (int16_t)((aci + 400u - 130u) % 400u);
         if (fark > 200) {
             fark = (int16_t)(400 - fark);
         }
         if (fark >= -5 && fark <= 5) {
-            yankı_ekle(&s, 293u, 230u, 2u); /* 1,1 m'de dar cisim */
+            yanki_ekle(&s, 293u, 230u, 2u); /* 1,1 m'de dar cisim */
         }
         satir_ekle(&resim_a, &s);
         tumunu_ciz(&resim_a);
