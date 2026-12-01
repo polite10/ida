@@ -114,6 +114,15 @@ struct SonarKumesiAyari {
     std::int64_t adim_ns = 1'250'000;
     int sade_isin_sayisi = 5000;             // A5-K78; yalnız testler değiştirir
     bool tani = false;
+    // Ping360 işçi bekleme kuralı (W5-sonar-isci; 05 §2.4.1, §4):
+    //   true  (varsayılan; SIL ve HIL bariyer): t_hazir sınırında işçi sonucu hazır değilse
+    //         beklenir → çıktı işçinin hızından bağımsız, bayt bayt belirlenimci.
+    //   false (HIL 1x): dünya iş parçacığı hiç beklemez; t_hazir sınırında hazır olmayan Ping360
+    //         satırı düşürülür ve `SonarSayaclari::sonar_gec` artar.
+    bool isci_bekle = true;
+    // Yalnız testler: Ping360 işçisi her işin başında bu kadar µs uyur (işçinin yavaşlığı sonucu
+    // değiştirmemelidir; HIL 1x'te "geç" yolunu sınar). Üretimde 0.
+    int isci_yapay_gecikme_us = 0;
 };
 
 // İDA-0'ın sonarları (scenarios/ida0.toml: ping1d0 kimlik 6, ping360_0 kimlik 7) ve

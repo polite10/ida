@@ -489,6 +489,9 @@ struct Sonuc {
     // W4-K27 (5) (sol #5): sabit kapasiteli teslim deposuna sığmadığı için düşürülen kayıt ve yük
     // tamponu havuzu boşken ayrılan tampon (ikisi de 0 beklenir).
     std::uint64_t sonar_teslim_tasma = 0, sonar_tampon_yetersiz = 0;
+    // Ping360 işçi sayaçları (W5-sonar-isci; ölçüm, duvar):
+    std::uint64_t sonar_gec = 0, sonar_isci_kuyruk_dolu = 0, sonar_isci_ping = 0;
+    std::int64_t sonar_isci_toplam_ns = 0, sonar_isci_en_uzun_ns = 0;
     double sonar_a_sensor_bayt = 0.0;   // A1 §3.9 A_sensör ön denetiminin değeri (sol #1), B/parti
     // Dünya iş parçacığında sonar adımının (ping hesabı; sınır b'nin adımı fizik adımı b − 1'den hemen
     // sonra, sınırın bekleyişinden önce yapılır) süresi (duvar; ölçüm). Boşaltma ve köprüye verme

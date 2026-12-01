@@ -1,10 +1,12 @@
-// İDA sonar kümesi (W4-sonar): fizik durumundan ve sahneden zaman damgalı Ping1D ve Ping360
-// profilleri üretir; sade kademe (iskelet §6, §8; 05 §2.4).
+// İDA sonar kümesi (W4-sonar, W5-sonar-isci): fizik durumundan ve sahneden zaman damgalı Ping1D ve
+// Ping360 profilleri üretir; sade kademe (iskelet §6, §8; 05 §2.4).
 //
-// Başsız ve belirlenimcidir: iş parçacığı, saat, dosya ve ağ kullanmaz. Aynı ayar, aynı tohum,
-// aynı sahne ve aynı fizik dizisiyle aynı ikili ve platformda bit düzeyinde aynı kayıtları
-// üretir. Rastgele çekilişler sensör kümesinin A5 Ek D akışlarıyla yapılır; her sonarın akışları
-// kendi adıyla anahtarlıdır, bir sonarın açılıp kapanması ötekilerin dizisini değiştirmez.
+// Başsız ve belirlenimcidir: Ping1D dünya iş parçacığında, Ping360 ışın izlemesi tek bir işçi iş
+// parçacığında çalışır (05 §2.2, §2.4.1). Aynı ayar, aynı tohum, aynı sahne ve aynı fizik dizisiyle
+// (`isci_bekle = true`: SIL ve HIL bariyer) aynı ikili ve platformda bit düzeyinde aynı kayıtları
+// üretir; sonuç değeri ve teslim adımı işçinin süresinden bağımsızdır. Rastgele çekilişler sensör
+// kümesinin A5 Ek D akışlarıyla yapılır; her sonarın akışları kendi adıyla anahtarlıdır, bir
+// sonarın açılıp kapanması ötekilerin dizisini değiştirmez.
 //
 // Kullanım (her fizik adımında, adım sırasıyla; sensör kümesiyle aynı düzen):
 //   kume.adim(dunya.durum(), dunya.adim_no());
@@ -12,8 +14,9 @@
 //
 // Zaman (05 §2.2): ping gönderim anı `t_tx` bir adım sınırıdır; geometri `t_tx` anının
 // durumuyla ve sahne pozlarıyla hesaplanır (dur-ve-atla; 05 §2.4.5 md.1). Kayıt, fiziksel
-// bitişe (`t_tx + T_dinleme + T_işlem + T_iletim`) eşit ya da sonraki ilk adım sınırında üretilir;
-// `t_hazir` = o sınır, `t_teslim` = max(fiziksel bitiş, t_hazir) (W4-K9).
+// bitişe (`t_tx + T_dinleme + T_işlem + T_iletim`) eşit ya da sonraki ilk adım sınırında üretilir
+// (Ping360'ta işçi sonucu bu sınırda toplanır); `t_hazir` = o sınır, `t_teslim` = max(fiziksel
+// bitiş, t_hazir) (W4-K9).
 #pragma once
 
 #include "ida/fizik/dunya.hpp"
@@ -49,6 +52,12 @@ struct SonarSayaclari {
     // Yük tamponu havuzu boşken koşu sırasında ayrılan tampon (W4-K27 (5); 0 beklenir: havuz
     // kurulumda sonar başına en çok bulunabilecek kayıt sayısı kadar doldurulur).
     std::uint64_t tampon_yetersiz = 0;
+    // Ping360 işçi sayaçları (W5-sonar-isci; 05 §2.4.1, §4):
+    std::uint64_t sonar_gec = 0;           // HIL 1x: t_hazir'da hazır olmadığı için düşürülen satır
+    std::uint64_t isci_kuyruk_dolu = 0;    // sonar başına 4 bekleyen iş sınırı dolu olduğu için düşürülen ping
+    std::uint64_t isci_ping = 0;           // işçide tamamlanan Ping360 pingi (toplanan + geç geri kazanılan)
+    std::int64_t isci_toplam_ns = 0;       // işçide Ping360 hesabının toplam duvar süresi (ns; ölçüm)
+    std::int64_t isci_en_uzun_ns = 0;      // işçide tek Ping360 hesabının en uzun duvar süresi (ns; ölçüm)
 };
 
 // Ping360'ın gerçekleşen darbe süresi, µs: açık değer (1–1000) aynen; 0 (otomatik) ise

@@ -146,6 +146,12 @@ Izgara izgara(const DemetGirdisi& g)
 
 }  // namespace
 
+std::uint32_t isin_adedi(const DemetGirdisi& g)
+{
+    const Izgara z = izgara(g);
+    return static_cast<std::uint32_t>(z.nh * z.nv);
+}
+
 void Demet::hazirla(const DemetGirdisi& g, DemetSonucu& s)
 {
     const Izgara z = izgara(g);
