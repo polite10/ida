@@ -376,7 +376,7 @@ add_test(NAME butunleme.ida_sim_kayit_ozet
   COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:ida_sim> -DBEKLENEN=0
           "-DARGUMANLAR=--senaryo;scenarios/z1.toml;--kayit-dizini;${CMAKE_CURRENT_BINARY_DIR}/kayit_ozet;--gunluk;1;--kok;${PROJECT_SOURCE_DIR}"
           "-DTEMIZLE=${CMAKE_CURRENT_BINARY_DIR}/kayit_ozet"
-          "-DILETILER=ida_sim: kapanış: düzgün|ida_sim: kayıt: kapandı; dosya |bitiş bitti, güvence izleme (kanal_uretilmiyor:|,ust_veri_bilinmiyor:sim_surumu+|+dalga_listesi_ozeti); üretilen |üretilmeyen kanallar ["
+          "-DILETILER=ida_sim: kapanış: düzgün|ida_sim: kayıt: kapandı; dosya |bitiş bitti, güvence fizik; üretilen |üretilmeyen kanallar ["
           -P "${CMAKE_CURRENT_SOURCE_DIR}/cikis_kodu.cmake")
 set_tests_properties(butunleme.ida_sim_kayit_yok_cikti butunleme.ida_sim_kayit_yerlesik_senaryo butunleme.ida_sim_kayit_ozet PROPERTIES TIMEOUT 600)
 
@@ -403,6 +403,20 @@ if(NOT WIN32)
   add_test(NAME butunleme.senaryo_sifirla_hil COMMAND ida_butunleme_senaryo_test senaryo_sifirla_hil)
   set_tests_properties(butunleme.senaryo_sifirla_hil PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
 endif()
+
+# W5-tekrar-fizik (docs/gorevler/W5-tekrar-fizik.md; A6 §4.6 (b), A3-K68, A3-K120): kaydın `fizik` düzeyinde yeniden
+# koşturulması. Ayrı program: kayıt dosyasını `Okuyucu` okur, yanıtlar nlohmann ile çözülür.
+add_executable(ida_butunleme_tekrar_test test_tekrar_fizik.cpp a3_istemci.cpp)
+target_compile_definitions(ida_butunleme_tekrar_test PRIVATE "IDA_DEPO_KOKU=\"${PROJECT_SOURCE_DIR}\"")
+target_link_libraries(ida_butunleme_tekrar_test PRIVATE ida_sunucu ida_kayit nlohmann_json::nlohmann_json Threads::Threads)
+ida_ayar_uygula(ida_butunleme_tekrar_test)
+if(NOT MSVC)
+  target_compile_options(ida_butunleme_tekrar_test PRIVATE -Wshadow)
+endif()
+foreach(_ad tekrar_fizik_esitlik tekrar_fizik_ret tekrar_fizik_kaynaklar tekrar_fizik_mudahale)
+  add_test(NAME butunleme.${_ad} COMMAND ida_butunleme_tekrar_test ${_ad})
+  set_tests_properties(butunleme.${_ad} PROPERTIES TIMEOUT 600)
+endforeach()
 
 # W5-a3-senaryo: komut satırı seçenekleri. --senaryo-dizini göreli ve dizin dışına çıkamaz; --a3-surekli ve
 # --senaryo-dizini --a3-port ister (W5-K48: A3'süz koşular bugünkü gibi).

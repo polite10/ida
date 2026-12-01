@@ -182,6 +182,8 @@ struct Ayar {
     std::int64_t yoklama_araligi_ns = 2'000'000;         // iş parçacığının boşta uyku süresi (tahmin)
     // `sequence`'in ilk değeri (A6-K09: 1). Yalnız sınama: A6-K12 sınırını enjekte etmek için.
     std::uint32_t ilk_sira = 1;
+    // Hiç olay olmazsa da dosyanın veri bölümünde tanımı bulunan kanallar.
+    std::vector<Kanal> acilista_tanimlanan_kanallar;
 };
 
 enum class YaziciDurumu : std::uint8_t {

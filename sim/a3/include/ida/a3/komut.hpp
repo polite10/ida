@@ -13,12 +13,16 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace ida::a3 {
+
+class TekrarPlani;
+struct KayitBaslatIstegi;
 
 enum class CalistirmaDurumu : std::uint8_t {
     bos = 0, yuklendi = 1, hazirlaniyor = 2, kosuyor = 3, duraklatildi = 4, bitti = 5, durduruldu = 6, hata = 7,
@@ -78,6 +82,7 @@ enum class KomutTuru : std::uint8_t {
     izleme_ara,
     izleme_hiz,
     izleme_bitir,
+    calistirma_yeniden_kostur,
 };
 
 constexpr bool izleme_mi(KomutTuru t) noexcept
@@ -110,6 +115,7 @@ struct Komut {
     // calistirma/baslat
     std::optional<std::string> kayit_kademesi;   // olaylar | telemetri | tam
     std::optional<std::string> kamera_kareleri;  // kapali | pencereli | surekli
+    std::shared_ptr<const KayitBaslatIstegi> kayit_baslat_istegi;
     // calistirma/duraklat
     bool gecersizligi_onayla = false;
     // calistirma/adimla
@@ -121,6 +127,7 @@ struct Komut {
     // izleme: kaynak kaydı ve arama konumu (ns).
     std::string izleme_run_id;
     std::int64_t izleme_t_ns = 0;
+    std::shared_ptr<TekrarPlani> tekrar_plani;
 
     // arizalar (A3-K81…K88): ekle için `ArizaHizmeti::hazirla`nın adayı ve kimliği (E<n>);
     // kaldir için kaldırılacak fault_id.

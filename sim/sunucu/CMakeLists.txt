@@ -25,7 +25,7 @@ find_package(nlohmann_json CONFIG REQUIRED)   # A3 yer istasyonu komutlarının 
 add_library(ida_sunucu STATIC src/sunucu.cpp src/senaryo_plani.cpp src/yardimci.cpp src/a3_baglanti.cpp src/a2_baglanti.cpp src/baglanti_emulatoru.cpp
   src/kayit_baglanti.cpp src/sinyal.cpp src/senaryo_hizmeti.cpp src/gorev_izleyici.cpp src/ariza_dagitici.cpp
   src/bilesik_komut.cpp)
-target_sources(ida_sunucu PRIVATE src/kayit_uclari.cpp src/izleme_surucu.cpp)
+target_sources(ida_sunucu PRIVATE src/kayit_uclari.cpp src/izleme_surucu.cpp src/tekrar_surucu.cpp)
 target_include_directories(ida_sunucu
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -44,6 +44,32 @@ target_link_libraries(ida_sunucu PUBLIC ida_a2)
 # PUBLIC: sunucu.hpp'nin kayıt özeti kitaplık türü taşımaz, ama testler ida_kayit'i okuyucu için kullanır.
 target_link_libraries(ida_sunucu PUBLIC ida_kayit)
 ida_sunucu_ayar(ida_sunucu)
+
+# A6 §3.5 ve K38: kayıt ve tekrar ön denetimi aynı derleme kimliğini kullanır.
+find_package(Git QUIET)
+set(kayit_ayar_dizini "${CMAKE_CURRENT_BINARY_DIR}/kayit/$<CONFIG>")
+set(kayit_bayraklar "C=${CMAKE_C_FLAGS}\nCXX=${CMAKE_CXX_FLAGS}\n")
+foreach(kip IN ITEMS Debug Release RelWithDebInfo MinSizeRel)
+  string(TOUPPER "${kip}" kip_buyuk)
+  string(APPEND kayit_bayraklar "$<$<CONFIG:${kip}>:C=${CMAKE_C_FLAGS_${kip_buyuk}}\nCXX=${CMAKE_CXX_FLAGS_${kip_buyuk}}\n>")
+endforeach()
+foreach(hedef IN ITEMS ida_fizik ida_kopru ida_kopru_karsi ida_sensor ida_core ida_sunucu)
+  foreach(ozellik IN ITEMS COMPILE_OPTIONS COMPILE_DEFINITIONS)
+    get_target_property(deger ${hedef} ${ozellik})
+    if(deger)
+      string(APPEND kayit_bayraklar "${hedef}.${ozellik}=${deger}\n")
+    endif()
+  endforeach()
+endforeach()
+string(APPEND kayit_bayraklar "config=$<CONFIG>\narch=${CMAKE_OSX_ARCHITECTURES}\nsdk=${CMAKE_OSX_SYSROOT}\nmacos_min=${CMAKE_OSX_DEPLOYMENT_TARGET}\n")
+file(GENERATE OUTPUT "${kayit_ayar_dizini}/bayraklar.txt" CONTENT "${kayit_bayraklar}")
+add_custom_target(ida_kayit_derleme
+  BYPRODUCTS "${kayit_ayar_dizini}/kayit_derleme.hpp"
+  COMMAND "${CMAKE_COMMAND}" "-DDEPO=${PROJECT_SOURCE_DIR}" "-DDIZIN=${kayit_ayar_dizini}"
+          "-DGIT=${GIT_EXECUTABLE}" -P "${CMAKE_CURRENT_SOURCE_DIR}/kayit_derleme.cmake"
+  VERBATIM)
+add_dependencies(ida_sunucu ida_kayit_derleme)
+target_include_directories(ida_sunucu PRIVATE "${kayit_ayar_dizini}")
 
 add_executable(ida_sim src/main.cpp)
 target_link_libraries(ida_sim PRIVATE ida_sunucu)

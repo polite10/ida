@@ -15,11 +15,13 @@
 #include "ida/senaryo/senaryo.hpp"
 #include "ida/sunucu/sunucu.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -72,10 +74,13 @@ struct KayitBaglantiAyari {
     std::string run_id;       // A3-K63 metin kimliği (dosya adı)
     std::string a1_run_id;    // onluk u32 (k_->run_id())
     std::string kip;          // sil | hil_1x | hil_bariyer
+    std::string kaynak_run_id;
+    std::string guvencesiz_nedenler;
     std::string tohum;        // onluk
     std::string sil_n_bg;     // SIL'de zorunlu (onluk)
     std::string depo_koku;    // protocol/komutlar.json ve protocol/ida.xml için
     std::string a2_port;      // A2 gerçekten dinliyorsa onluk port; yoksa boş (koşullu anahtar)
+    std::span<const fizik::DalgaBileseni> dalga_bilesenleri;   // Yalnız `ac` boyunca okunur.
     bool a3_acik = false;     // A3 durum makinesine bağlı kanallar yalnız A3 açıkken bağlıdır
     bool sonar_acik = false;
     std::size_t halka_bayt = 0;   // 0: 16 MiB (tahmin)
@@ -119,7 +124,10 @@ public:
 
     kayit::YaziciDurumu durum() const noexcept { return y_->durum(); }
     kayit::YaziciSayaclari yazici_sayaclari() const noexcept { return y_->sayaclar(); }
-    kayit::UreticiSayaclari uretici_sayaclari() const noexcept { return u_->sayaclar(); }
+    kayit::UreticiSayaclari uretici_sayaclari() const noexcept;
+    std::int64_t duvar_ns() const noexcept { return u_->duvar_ns(); }
+    kayit::Uretici* a3_ureticisi() noexcept { return a3_uretici_; }
+    void a3_kanal_isaretle(kayit::Kanal k) noexcept;
     const std::filesystem::path& yol() const noexcept { return y_->yol(); }
     kayit::Kademe kademe() const noexcept { return y_->kademe(); }
     bool kapandi() const noexcept { return kapandi_; }
@@ -132,8 +140,8 @@ public:
     // `yalniz_tekrar_duzeyi`: yalnız `fizik` ya da `girdi` düzeyinin gerektirdiği kanallar (W5-K41).
     std::vector<std::string> eksik_kanallar(bool yalniz_tekrar_duzeyi = false) const;
 
-    // Kapanış alanlarına konan tavan (W5-K41): üretilmeyen kanal varsa ya da zorunlu bir üst veri anahtarı
-    // `bilinmiyor` yazılmışsa `izleme`; nedenler virgülle birleşir (`kanal_uretilmiyor:…`,
+    // Kapanış tavanı (A6-K33, W5-K41): yalnız girdi kanalı eksikse `fizik`, fizik kanalı
+    // eksikse ya da zorunlu üst veri bilinmiyorsa `izleme`; nedenler virgülle birleşir (`kanal_uretilmiyor:…`,
     // `ust_veri_bilinmiyor:<anahtar>+<anahtar>`).
     static void tavan_uygula(const std::vector<std::string>& eksik, const std::vector<std::string>& bilinmeyen,
                              kayit::KapanisAlanlari& a);
@@ -150,8 +158,11 @@ private:
 
     std::unique_ptr<kayit::Yazici> y_;
     kayit::Uretici* u_ = nullptr;
+    kayit::Uretici* a3_uretici_ = nullptr;
     std::string kip_;
     bool uretildi_[kayit::kKanalSayisi] = {};
+    std::atomic<bool> a3_komut_uretildi_{false};
+    std::atomic<bool> a3_gecersiz_uretildi_{false};
     bool a3_acik_ = false;
     bool sonar_acik_ = false;
     bool kapandi_ = false;
@@ -164,5 +175,8 @@ private:
 // Kapanış kaydının `sayaclar` alanı: `yuk_sayac_gercek_zaman`'ın üst düzey tekil alanları, `ad=deger`,
 // virgülle ayrılmış (A6 §3.5).
 std::string kayit_sayac_listesi(const a3::yuk_sayac_gercek_zaman& y);
+
+// A6-K38 sürüm ve platform karşılaştırmasındaki yerel değerler.
+kayit::AcilisUstVerisi kayit_surumu();
 
 }  // namespace ida::sunucu
