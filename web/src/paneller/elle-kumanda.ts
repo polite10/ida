@@ -22,7 +22,7 @@
 //    düğmelerdeyken de çalışmaz.
 
 import type { ElleDurumu, ElleKumandaIstegi, SifirDurumu } from '../a3/elle-istek';
-import { EKSENLER, eksenDizisi, GONDERIM_HIZLARI, SIFIR_DOGRULANMADI, type EksenAdi } from '../a3/elle-istek';
+import { EKSENLER, eksenDizisi, GONDERIM_HIZLARI, NEDEN_BIRLESTIRILDI, SIFIR_DOGRULANMADI, type EksenAdi } from '../a3/elle-istek';
 import { nedenMetni, type YerKatalogu } from '../a3/gorev-istek';
 import { OTOPILOT_KIPLERI } from '../ortak/bicim';
 import { el, sinifSec, yaz } from '../ortak/dom';
@@ -56,6 +56,11 @@ function sifirYazisi(z: SifirDurumu): { metin: string; sinif: 'kotu' | 'uyari' |
       return { metin: `Sıfır eksen gönderilmedi: ${z.ayrinti}.`, sinif: 'uyari' };
     case 'kosu_yok':
       return { metin: `Sıfır eksen uygulanmadı: ${z.ayrinti}. Bu koşuda manual komutu artık uygulanmaz.`, sinif: 'uyari' };
+    case 'ezildi':
+      return {
+        metin: `SIFIR KOMUTU DOĞRULANMADI${no} — EZİLDİ (COALESCED): ${z.ayrinti}. Kartta daha yeni manual komutu geçerlidir; "Sıfır eksen gönder" ile yeniden deneyin, gerekirse ACİL DURDUR.`,
+        sinif: 'kotu',
+      };
     default:
       return {
         metin: `SIFIR KOMUTU DOĞRULANMADI${no} — ${z.ayrinti}. Kartın son manual komutu geçerli kalmış olabilir; "Sıfır eksen gönder" ile yeniden deneyin, gerekirse ACİL DURDUR.`,
@@ -319,7 +324,16 @@ export function elleKumandaBolumu(istek: ElleKumandaIstegi, katalog: YerKatalogu
     sifirSatiri.setAttribute('data-sifir', d.sifir.asama);
     sifirSatiri.setAttribute('data-dogrulanmadi', SIFIR_DOGRULANMADI.has(d.sifir.asama) ? 'evet' : 'hayir');
     const ky = d.kartYaniti;
-    yaz(yaniti, ky === null ? '' : `Kartın son yanıtı: ${ky.sonuc}${ky.ack !== null ? ` · ${ky.ack}` : ''}${ky.reason !== null ? ` · ${nedenMetni(ky.reason)}` : ''}`);
+    // COALESCED (neden 15) ağ geçidinin yerel sonucudur: istek karta gitmeden daha yeni bir manual
+    // isteğiyle ezildi. "Kartın yanıtı" diye gösterilmez (Sol akşam incelemesi, bulgu 3).
+    yaz(
+      yaniti,
+      ky === null
+        ? ''
+        : ky.reason === NEDEN_BIRLESTIRILDI
+          ? `Son yanıt AĞ GEÇİDİNDEN (kartın yanıtı değil): ${ky.sonuc}${ky.ack !== null ? ` · ${ky.ack}` : ''} · ${nedenMetni(ky.reason)}. İstek karta gönderilmeden daha yeni bir manual isteğiyle birleştirildi.`
+          : `Kartın son yanıtı: ${ky.sonuc}${ky.ack !== null ? ` · ${ky.ack}` : ''}${ky.reason !== null ? ` · ${nedenMetni(ky.reason)}` : ''}`,
+    );
   };
 
   let cizimIstegi: number | null = null;

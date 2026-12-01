@@ -22,6 +22,14 @@
 //    Sıfır her isteğinde süre sınırlıdır, taşıma hatasında ve emülatör düşürmesinde yeniden denenir
 //    (toplam `SIFIR_DENEME` kez), sonucu o isteğin komut numarasıyla izlenir. Kart kabul etmedikçe
 //    "doğrulandı" sayılmaz; doğrulanamayan her durumda panel "sıfır komutu doğrulanmadı" yazar.
+//    Kart kabulü yalnız karta ait açık sonuçtur: `kabul` + `ack = ACCEPTED` ve `reason` ≠ COALESCED.
+//    Ağ geçidinin ezilen isteğe verdiği yerel `ACCEPTED` / `COALESCED` (`reason = 15`) sonucu ayrı
+//    aşamadır (`ezildi`): sıfır karta ulaşmamıştır, doğrulanmadı sayılır (Sol akşam incelemesi, bulgu 3).
+//  - Sıfırın bağlamı (bulgu 5): her sıfır gönderiminden HEMEN ÖNCE (ilk deneme, yeniden deneme,
+//    pekiştirme, sayfa kapanışı) basışın kart oturumu ve bağlantı nesli denetlenir; biri değiştiyse
+//    sıfır gönderilmez. Yeni oturumda bu basışın ekseni yoktur (çekirdek oturum sonunda bırakır);
+//    gönderilen sıfır başka bir operatörün yeni oturumdaki eksenini sıfırlardı. Oturum BİLİNMİYORSA
+//    (soket kopuk, çerçeve gelmedi) sıfır yine denenir: değiştiği bilinmeyen oturuma nötr komut.
 //    Sunucunun reddedeceği bilinen durumda (canlı koşu yok, izleme, kip MANUAL değil, koşu değişti)
 //    boşuna istek gönderilmez; neden açıkça yazılır.
 //  - Emniyet kapıları (çekirdek denemesinden): sunucunun bildirdiği CANLI acil durdurma etkin olduğu
@@ -59,6 +67,12 @@ export const ELLE_KOMUTU = 'manual';
 export const ELLE_ALANI = 'axes';
 /** `IDAW_MODE_MANUAL` (protocol/ida.xml; A4 `IDA_MODE_MANUAL`). */
 export const KIP_MANUAL = 2;
+/**
+ * `IDAW_REASON_COALESCED` (protocol/ida.xml, değer 15). Ağ geçidi, karta gitmeden daha yeni bir `manual`
+ * isteğiyle ezilen isteğe yerel olarak `kabul` / `ACCEPTED` / `reason = 15` sonucu verir (A1-K61, K67).
+ * Bu, isteğin karta ULAŞTIĞI anlamına gelmez: kartın kabulü sayılmaz.
+ */
+export const NEDEN_BIRLESTIRILDI = 15;
 
 /** Gönderilen eksenler: ileri (X), yan (Y), dikey (Z), yön (N); K ve M daima 0. */
 export type EksenAdi = 'ileri' | 'yan' | 'dikey' | 'yon';
@@ -169,6 +183,8 @@ export interface KartYaniti {
  *  - `kuyrukta` → `sunucu_isledi` → `karta_iletildi` → `kart_kabul`: sunucunun ve kartın bildirdikleri.
  *  - `gonderilemedi`, `sunucu_reddetti`, `karta_ulasmadi`, `kart_reddetti`, `dogrulanmadi`: sıfır
  *    DOĞRULANMADI; kartın son `manual` komutu geçerli kalmış olabilir.
+ *  - `ezildi`: ağ geçidi sıfırı karta göndermeden daha yeni bir `manual` isteğiyle birleştirdi
+ *    (`ACCEPTED` / `COALESCED`). Kartın kabulü DEĞİLDİR; sıfır doğrulanmadı sayılır.
  */
 export type SifirAsamasi =
   | 'yok'
@@ -183,6 +199,7 @@ export type SifirAsamasi =
   | 'sunucu_reddetti'
   | 'karta_ulasmadi'
   | 'kart_reddetti'
+  | 'ezildi'
   | 'dogrulanmadi';
 
 export interface SifirDurumu {
@@ -200,7 +217,7 @@ export interface SifirDurumu {
 }
 
 /** Sıfırın doğrulanmadığı (kartın son komutu geçerli kalmış olabileceği) nihai aşamalar. */
-export const SIFIR_DOGRULANMADI: ReadonlySet<SifirAsamasi> = new Set(['gonderilemedi', 'sunucu_reddetti', 'karta_ulasmadi', 'kart_reddetti', 'dogrulanmadi']);
+export const SIFIR_DOGRULANMADI: ReadonlySet<SifirAsamasi> = new Set(['gonderilemedi', 'sunucu_reddetti', 'karta_ulasmadi', 'kart_reddetti', 'ezildi', 'dogrulanmadi']);
 
 export interface ElleDurumu {
   etkin: boolean;
@@ -501,6 +518,22 @@ export class ElleKumandaIstegi {
     return null;
   }
 
+  /**
+   * Sıfır eksenin gönderilmeyeceği bağlam değişikliği (bulgu 5); yoksa null. Her sıfır gönderiminden
+   * hemen önce çağrılır. Bağlantı nesli değiştiyse arada oturumun aynı kaldığı doğrulanamaz; oturum
+   * anahtarı değiştiyse basışın ekseni yeni oturumda yoktur. İki durumda da eski basışın sıfırı
+   * gönderilmez. Oturum bilinmiyorsa (null) engel sayılmaz.
+   */
+  private sifirBaglamEngeli(b: Basis): string | null {
+    if (this.baglantiNesli !== b.baglantiNesli) {
+      return 'sunucu bağlantısı basıştan sonra yeniden kuruldu: kart oturumunun aynı kaldığı doğrulanamıyor, eski basışın sıfırı gönderilmez (çekirdek, oturum sonunda ve 500 ms yenilenmeyen ekseni bırakır)';
+    }
+    if (b.oturum !== null && this.oturum_ !== null && this.oturum_ !== b.oturum) {
+      return 'kart oturumu değişti (basış önceki oturumda başlamıştı): yeni oturumda bu basışın ekseni yoktur, eski basışın sıfırı gönderilmez';
+    }
+    return null;
+  }
+
   /** Sunucunun son bildirdiği çalıştırma durumu; hiç gelmediyse null. */
   calismaDurumu(): CalistirmaDurumAdi | null {
     return this.calisma_;
@@ -625,6 +658,13 @@ export class ElleKumandaIstegi {
     if (!gerekli || basis === null || basis === undefined) return;
     for (const h of [...this.havada]) if (!h.sifir) this.iptalEt(h);
     if (!this.baglanti.http.istemciVar()) return; // bu pencere hiç komut göndermemiş: sıfırlanacak bir şey yok
+    // Bulgu 5: basışın oturumu ya da bağlantı nesli değiştiyse kapanış sıfırı da gönderilmez.
+    const baglam = this.sifirBaglamEngeli(basis);
+    if (baglam !== null) {
+      this.sifirIs = { basis, asama: 'gonderilmedi', ayrinti: baglam, deneme: 0, nolar: new Set(), sonNo: null, pekistir: false, pekistirmeBekliyor: false, oncekiKabul: false, suruyor: false, zamanlayicilar: new Set() };
+      this.degisti();
+      return;
+    }
     this.sifirIs = { basis, asama: 'gonderiliyor', ayrinti: 'sayfa kapanırken son sıfır denemesi (keepalive); sonucu izlenemez', deneme: 1, nolar: new Set(), sonNo: null, pekistir: false, pekistirmeBekliyor: false, oncekiKabul: false, suruyor: false, zamanlayicilar: new Set() };
     void this.ham(SIFIR_EKSEN, basis.runId, true, SIFIR_ISTEK_SURE_MS, true).soz;
     this.degisti();
@@ -825,6 +865,8 @@ export class ElleKumandaIstegi {
 
   /** Sunucunun sıfır ekseni reddedeceği BİLİNEN durum; yoksa null (bilinmeyen durumda sıfır denenir). */
   private sifirEngeli(b: Basis): string | null {
+    const baglam = this.sifirBaglamEngeli(b);
+    if (baglam !== null) return baglam;
     const kat = this.katalogda();
     if (kat === false) return `sunucunun yer istasyonu listesinde ${ELLE_KOMUTU} yok`;
     if (this.calisma_ !== null && KOSU_YOK.has(this.calisma_)) {
@@ -879,6 +921,17 @@ export class ElleKumandaIstegi {
     // Bütçe: akış istekleri iptal edildi; önceki sıfır denemesi sonuçlanmadan yenisi başlamaz.
     if (this.havada.size >= EN_COK_BEKLEYEN) {
       this.sifirZamanla(s, EN_AZ_ARALIK_MS, () => this.sifirDene(s));
+      return;
+    }
+    // Bulgu 5: gönderimden hemen önce (zamanlayıcıdan gelen ilk deneme, yeniden deneme ve pekiştirme
+    // dahil) basışın kart oturumu ve bağlantı nesli denetlenir; değiştiyse bu sıfır gönderilmez.
+    const baglam = this.sifirBaglamEngeli(s.basis);
+    if (baglam !== null) {
+      if (s.deneme === 0) this.sifirBitir(s, 'gonderilmedi', baglam);
+      else if (s.asama === 'kart_kabul') this.sifirBitir(s, 'gonderilmedi', `${baglam} (bu işte önceki sıfırı kart kabul etmişti; pekiştirme sıfırı gönderilmedi)`);
+      // Önceki denemeler doğrulanmadı ve yenisi gönderilmiyor: "gönderilmedi" diye hafifletilmez. Geç gelen
+      // kart yanıtı (önceki sıfırın komut numarasıyla) bu sonucu düzeltebilir.
+      else this.sifirBitir(s, 'dogrulanmadi', `bu işte gönderilen ${s.deneme} sıfır denemesi doğrulanmadı ve yenisi gönderilmedi: ${baglam}`);
       return;
     }
     s.deneme++;
@@ -1009,8 +1062,16 @@ export class ElleKumandaIstegi {
       const ack = v !== null && typeof v.ack === 'string' ? v.ack : null;
       const reason = v !== null && typeof v.reason === 'number' && Number.isInteger(v.reason) ? v.reason : null;
       this.kartYaniti = { sonuc: a.sonuc, ack, reason };
-      if (a.sonuc === 'kabul' && (ack === null || ack === 'ACCEPTED')) this.sifirIlerle(s, 'kart_kabul');
-      else if ((a.sonuc === 'ret' || a.sonuc === 'desteklenmiyor') && (s.suruyor || s.asama === 'dogrulanmadi')) {
+      if (a.sonuc === 'kabul' && reason === NEDEN_BIRLESTIRILDI) {
+        // Bulgu 3: ağ geçidinin yerel sonucu. Sıfır karta gitmeden daha yeni bir manual isteğiyle ezildi;
+        // kartın kabulü değildir. Pekiştirme sıfırı bekleniyorsa o zaten gönderilecek ve izlenecek.
+        if (!s.pekistirmeBekliyor && (s.suruyor || s.asama === 'dogrulanmadi')) {
+          this.sifirBitir(s, 'ezildi', 'ağ geçidi sıfırı karta göndermeden daha yeni bir manual isteğiyle birleştirdi (ACCEPTED / COALESCED, neden 15); bu, kartın kabulü değildir ve sıfırın karta ulaştığı doğrulanmadı');
+        }
+      } else if (a.sonuc === 'kabul' && ack === 'ACCEPTED') {
+        // Kart kabulü: yalnız karta ait açık sonuç (ACCEPTED, birleştirme değil).
+        this.sifirIlerle(s, 'kart_kabul');
+      } else if ((a.sonuc === 'ret' || a.sonuc === 'desteklenmiyor') && (s.suruyor || s.asama === 'dogrulanmadi')) {
         this.sifirBitir(s, 'kart_reddetti', a.sonuc === 'ret' ? `kart sıfır eksen komutunu reddetti${ack !== null ? ` (${ack}${reason !== null ? `, neden ${reason}` : ''})` : ''}` : 'sunucu manual komutunu desteklemiyor');
       }
     }
