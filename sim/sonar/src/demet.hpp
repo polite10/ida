@@ -82,6 +82,10 @@ void biriktir(const std::vector<Katki>& katkilar, double tau0, double t_s, int n
 // Dinlenen en uzak iki yönlü süre (çekirdek payıyla), s.
 double dinleme_sonu(double tau0, double t_s, int n_kutu, double darbe_s);
 
+// `izle(g, s)` çağrısının `s.isin` değeri (ışın ızgarasının boyu; ışın izlemeden hesaplanır). Ping
+// anında dünya iş parçacığı bunu sayar (Ping360 işçisi, W5-sonar-isci).
+std::uint32_t isin_adedi(const DemetGirdisi& g);
+
 // Yeniden kullanılan çalışma tamponları (ping başına ayırma yapmamak için).
 class Demet {
 public:

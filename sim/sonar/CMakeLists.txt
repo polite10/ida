@@ -17,6 +17,8 @@ add_library(ida_sonar_akustik STATIC src/akustik.cpp)
 target_include_directories(ida_sonar_akustik PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 ida_sonar_ayar(ida_sonar_akustik)
 
+find_package(Threads REQUIRED)
+
 add_library(ida_sonar STATIC
   src/ag_sahnesi.cpp
   src/ayarlar.cpp
@@ -26,7 +28,7 @@ add_library(ida_sonar STATIC
 target_include_directories(ida_sonar
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(ida_sonar PUBLIC ida_sensor ida_sonar_akustik)
+target_link_libraries(ida_sonar PUBLIC ida_sensor ida_sonar_akustik Threads::Threads)
 ida_sonar_ayar(ida_sonar)
 
 add_executable(ida_sonar_test
@@ -40,7 +42,8 @@ add_executable(ida_sonar_test
   test/test_kurulum.cpp
   test/test_sure.cpp
   test/test_duzeltme.cpp
-  test/test_ag.cpp)
+  test/test_ag.cpp
+  test/test_isci.cpp)
 target_include_directories(ida_sonar_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(ida_sonar_test PRIVATE ida_sonar)
 ida_sonar_ayar(ida_sonar_test)
@@ -80,7 +83,15 @@ set(_ida_sonar_testleri
   ag_esitlik
   ag_hareket
   ag_hucre
-  ag_cozumsel)
+  ag_cozumsel
+  # W5-sonar-isci: Ping360 işçi iş parçacığı
+  isci_gecikme_bagimsiz
+  isci_bariyer_hil
+  isci_yasam_dongusu
+  isci_ariza_tutarli)
 foreach(_ad IN LISTS _ida_sonar_testleri)
   add_test(NAME sim.sonar.${_ad} COMMAND ida_sonar_test ${_ad})
 endforeach()
+# İşçi testleri iş parçacığı kullanır: asılı kalmaya karşı CTest süre sınırı (testin kendi bekçisi 20–60 sn).
+set_tests_properties(sim.sonar.isci_gecikme_bagimsiz sim.sonar.isci_bariyer_hil sim.sonar.isci_yasam_dongusu
+                     sim.sonar.isci_ariza_tutarli PROPERTIES TIMEOUT 180)

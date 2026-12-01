@@ -2340,6 +2340,9 @@ bool Calistirici::sonar_kur_(const sensor::SensorKumesiAyari& sa)
     }
     sonar::SonarKumesiAyari& ay = sonar_kurulum_->ayar;
     ay.adim_ns = kH;
+    // W5-sonar-isci: SIL ve HIL bariyerde işçi sonucu t_hazir'da beklenir (bayt bayt belirlenimci);
+    // HIL 1x'te dünya hiç beklemez (hazır olmayan satır düşürülür, sonar_gec artar).
+    ay.isci_bekle = a_.kip == Kip::sil || a_.bariyer;
     for (sonar::SonarAyari& x : ay.sonarlar) {
         if (auto* y = std::get_if<sonar::Ping360Yapilandirmasi>(&x.yapilandirma)) {
             // Kalite kademesi (K16, Ö11; W4-K18 (c)): kurulum alanının kısılması. Menzil korunur:
@@ -2416,13 +2419,14 @@ bool Calistirici::sonar_kur_(const sensor::SensorKumesiAyari& sa)
     return true;
 }
 
-// Sonar kümesinin sınır b adımı (ping hesabı; sade kademede ping başına ≈ 0,4–1,4 ms, ölçüm).
-// Sınır b'nin fizik durumu, fizik adımı b − 1 bitince hazırdır; adım o anda (HIL'de sınır b'nin
-// bekleyişinden önce) yapılır ki ping hesabı sınır b'nin işlemini ve TF(n) yazımını geciktirmesin
-// (A1-K39: TF W(t_n)'de; C_sim = 0,4 ms bütçesi). Sonar yalnız fizik durumuna ve kendi arızalarına
-// bağlıdır (köprü, emniyet ve senaryo atamaları ona girmez): sonuç sınır b'nin içinde adımlamakla
-// bayt bayt aynıdır. Koşullu sonar arızası, başlayacağı sınırın (tetik_b = b) adımından önce verilir
-// (A5-K63 ile aynı başlangıç sınırı). Süre ölçülür (duvar; dünya iş parçacığı).
+// Sonar kümesinin sınır b adımı (Ping1D dünya iş parçacığında; Ping360 iş paketi tek işçi iş
+// parçacığına bırakılır ve t_hazir sınırında toplanır, W5-sonar-isci). Sınır b'nin fizik durumu,
+// fizik adımı b − 1 bitince hazırdır; adım o anda (HIL'de sınır b'nin bekleyişinden önce) yapılır
+// ki sonar adımı sınır b'nin işlemini ve TF(n) yazımını geciktirmesin (A1-K39: TF W(t_n)'de;
+// C_sim = 0,4 ms bütçesi). Sonar yalnız fizik durumuna ve kendi arızalarına bağlıdır (köprü,
+// emniyet ve senaryo atamaları ona girmez): sonuç sınır b'nin içinde adımlamakla bayt bayt aynıdır.
+// Koşullu sonar arızası, başlayacağı sınırın (tetik_b = b) adımından önce verilir (A5-K63 ile aynı
+// başlangıç sınırı). Süre ölçülür (duvar; yalnız dünya iş parçacığı).
 bool Calistirici::sonar_onceden(std::uint64_t b)
 {
     const std::int64_t t = static_cast<std::int64_t>(b) * kH;
@@ -5015,12 +5019,13 @@ void Calistirici::a3_durum_yayinla(std::int64_t t)
     g.emniyet_rev_doydu = s.emniyet_rev_doydu ? 1u : 0u;
     const sensor::Sayaclar ks = kume_.sayaclar();
     g.sensor_kuyruk_tasma = ks.kuyruk_tasma;
-    // W4-bagla-sonar: A1 Tablo 3.11a Ping360 sayaçları ve sonar kuyruğu (05 §4). `sonar_gec` 0:
-    // sonar bu dilimde dünya iş parçacığında eşzamanlı hesaplanır, sonucu geç kalamaz.
+    // W4-bagla-sonar, W5-sonar-isci: A1 Tablo 3.11a Ping360 sayaçları ve sonar işçi/kuyruk sayaçları (05 §4).
     g.ping360_seyreltildi = s.ping360_seyreltildi;
     g.ping360_gecikme_en_buyuk = s.ping360_gecikme_en_buyuk;
     if (sonar_) {
-        g.sonar_kuyruk_dolu = sonar_->sayaclar().kuyruk_tasma;
+        const sonar::SonarSayaclari ssc = sonar_->sayaclar();
+        g.sonar_gec = ssc.sonar_gec;
+        g.sonar_kuyruk_dolu = ssc.kuyruk_tasma + ssc.isci_kuyruk_dolu;
     }
     g.donma_onceki_cikti_yok = ks.donma_onceki_cikti_yok;
     g.atama_celiskisi = s_.atama_celiskileri.size() + (emu_ ? emu_->model.profil_celiski_adet() : 0u);
@@ -7025,6 +7030,24 @@ Sonuc Calistirici::kos_ic()
         s_.sonar_kayip = sc.kayip;
         s_.sonar_kuyruk_tasma = sc.kuyruk_tasma;
         s_.sonar_tampon_yetersiz = sc.tampon_yetersiz;
+        s_.sonar_gec = sc.sonar_gec;
+        s_.sonar_isci_kuyruk_dolu = sc.isci_kuyruk_dolu;
+        s_.sonar_isci_ping = sc.isci_ping;
+        s_.sonar_isci_toplam_ns = sc.isci_toplam_ns;
+        s_.sonar_isci_en_uzun_ns = sc.isci_en_uzun_ns;
+        if (a_.gunluk >= 2) {
+            // Ölçüm satırı yalnız `--gunluk 2` ile (varsayılan stderr değişmez; main.cpp'ye dokunulmaz).
+            char m[320];
+            std::snprintf(m, sizeof m,
+                          "sonar işçi (Ping360; duvar, ölçüm): işçide tamamlanan %llu, geç (HIL 1x) %llu, kuyruk dolu %llu, "
+                          "iş süresi ort/en uzun %.1f/%.1f µs",
+                          static_cast<unsigned long long>(sc.isci_ping), static_cast<unsigned long long>(sc.sonar_gec),
+                          static_cast<unsigned long long>(sc.isci_kuyruk_dolu),
+                          sc.isci_ping > 0 ? 1e-3 * static_cast<double>(sc.isci_toplam_ns) / static_cast<double>(sc.isci_ping)
+                                           : 0.0,
+                          1e-3 * static_cast<double>(sc.isci_en_uzun_ns));
+            gunluk(2, m);
+        }
         if (!a_.sonar_csv_yolu.empty()) {
             std::ofstream f(a_.sonar_csv_yolu, std::ios::binary);
             f.write(s_.sonar_csv.data(), static_cast<std::streamsize>(s_.sonar_csv.size()));
