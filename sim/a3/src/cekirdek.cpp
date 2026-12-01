@@ -120,6 +120,18 @@ struct Baglanti {
     // EMNİYET (K21; Sol akşam-1201 #1): bu bağlantıda emniyet ucu (`gevsetme_ucu`) dışında bir istek
     // çerçevelendi; korunan (tahliye edilemeyen) duruma geçerse genel kapasiteden sayılır.
     bool genel = false;
+    // EMNİYET (K21 üçüncü tur): genel kapasite yuvası tutmayan (emniyet payındaki) bağlantının korunma
+    // penceresi. `koruma_bas`: pencerenin başı (isteğin ilk baytı). Pencere yalnız bağlantı bir kabul
+    // turunda KORUNMAZ görüldükten (`bos_goruldu`) sonra başlayan istekle yenilenir; ardışık isteklerle
+    // kesintisiz uzatılamaz.
+    Zaman koruma_bas{};
+    bool bos_goruldu = true;
+    // Bekleyen çıkışı yalnız genel kapasite reddinden (503 + kapanış) oluşuyor: korunan sayılmaz, yer
+    // açmak için önce bu bağlantılar kapatılır (Sol dar-1201 d1).
+    bool ret_bekliyor = false;
+    // Genel kapasite reddinden sonra: soketten okunmaz, yalnız tamponda TAM bulunan sonraki istekler
+    // çerçevelenir (kısıtlayan emniyet isteği atılmaz; W4-K23 3; Sol dar-1201 d2).
+    bool kapanis_taramasi = false;
     // Kayıt işçisi isteği ya da akışlı kayıt indirmesi sürüyor (ayrı eşzamanlılık sınırı).
     bool kayit_isi = false;
     // İşleme bağlamı (istek_isle ve işleyiciler)
@@ -795,6 +807,9 @@ struct Cekirdek::Ic {
     // sırada işlenmemiş isteği var, ya da isteği işlenmiş ve yanıtı henüz yazılmamış.
     static bool dogrulanmis_suren(const Baglanti& x)
     {
+        if (x.ret_bekliyor) {
+            return false;  // yalnız kapasite reddi yanıtı bekliyor (d1): korunmaz
+        }
         if (x.asama != Asama::baslik && x.cer_dogrulandi) {
             return true;
         }
@@ -877,9 +892,50 @@ struct Cekirdek::Ic {
         return !x.ws && !dogrulanmis_suren(x) && (x.okuma_firsati || simdi - x.olusma >= sure::baslik);
     }
 
+    // EMNİYET (K21 üçüncü tur; Sol dar-1201 a): korunan bağlantının sınıfı.
+    //   kesin  : genel kapasite yuvası tutuyor (`genel`; sayısı en çok `azami_http - ayrilan_emniyet()`);
+    //            yeni bağlantı uğruna hiçbir zaman kapatılmaz (W4-K23 2; indirmeler: W5 Neon-3 Ö-9).
+    //   sureli : emniyet payında (yalnız emniyet uçlarına/istemci kaydına istek yapmış), penceresi
+    //            (`sure::emniyet_korumasi`) dolmamış; kapatılmaz, kabul bekletilir.
+    //   doldu  : emniyet payında ve penceresi dolmuş; başka aday yoksa SON ÇARE olarak kapatılabilir.
+    // Böylece payın yuvaları yalnız "isteği okunmakta olan" bağlantılarca ve kısa süre tutulabilir: gövdesi
+    // bekletilen ya da yanıtını okumayan emniyet ucu bağlantısı payı pencereden uzun tutamaz. Tamamı
+    // tamponda bulunan kısıtlayan istek çerçevelendiği anda işlendiğinden (sirayi_isle) pencere dolduğunda
+    // kapatılan bağlantıda uygulanmamış TAM kısıtlayan istek bulunmaz; yarım kalan gevşeten istekte jeton
+    // kuralı (W4-K23 4') `baglanti_birak` ile uygulanır. `ayrilan_emniyet() == 0` (yalnız sınamalar,
+    // `azami_http < 8`) için eski davranış: her korunan bağlantı kesindir.
+    enum class Koruma : std::uint8_t { yok, sureli, doldu, kesin };
+
+    Koruma koruma(const Baglanti& x, Zaman simdi) const
+    {
+        if (!dogrulanmis_suren(x)) {
+            return Koruma::yok;
+        }
+        if (x.genel || ayrilan_emniyet() == 0) {
+            return Koruma::kesin;
+        }
+        return simdi - x.koruma_bas < sure::emniyet_korumasi ? Koruma::sureli : Koruma::doldu;
+    }
+
+    // Kabul turunda (G/Ç döngüsünde okuma ve kabulden sonra) korunmaz görülen bağlantı işaretlenir:
+    // korunma penceresi yalnız böyle bir gözlemden sonra yenilenir.
+    void bos_gozle()
+    {
+        for (auto& [id, bp] : bag) {
+            (void)id;
+            if (!bp->ws && !dogrulanmis_suren(*bp)) {
+                bp->bos_goruldu = true;
+            }
+        }
+    }
+
     // EMNİYET (W4-K23 2''): sınır doluyken kapatılabilecek bağlantı yoksa, henüz kapatılabilir
     // olmayan kimliği doğrulanmamış bağlantı varsa kabul o turda bırakılır (bekle); sınırı yalnız
     // kimliği doğrulanmış bağlantılar dolduruyorsa yeni bağlantı reddedilir (503).
+    // K21 üçüncü tur: emniyet payı varken (`ayrilan_emniyet() > 0`) kesin korunan bağlantılar sınırı tek
+    // başlarına dolduramaz (en çok `azami_http - ayrilan_emniyet()`); kalan yuvalar ya kapatılabilir, ya
+    // okuma fırsatı bekliyor (en çok 2 s), ya da süreli korunuyor (en çok `sure::emniyet_korumasi`):
+    // kabul en çok o kadar bekletilir, yeni bağlantı OKUNMADAN reddedilmez.
     KabulKarari kabul_karari(Zaman simdi) const
     {
         if (kapaniyor) {
@@ -895,8 +951,17 @@ struct Cekirdek::Ic {
                 continue;
             }
             ++http_sayisi;
-            if (dogrulanmis_suren(x)) {
+            switch (koruma(x, simdi)) {
+            case Koruma::kesin:
                 continue;  // yalnız bunlar sınırı dolduruyorsa 503
+            case Koruma::sureli:
+                korunan = true;  // pencere dolunca kapatılabilir olur: kabul bekletilir
+                continue;
+            case Koruma::doldu:
+                aday = true;
+                continue;
+            case Koruma::yok:
+                break;
             }
             (tahliye_edilebilir(x, simdi) ? aday : korunan) = true;
         }
@@ -922,15 +987,29 @@ struct Cekirdek::Ic {
             // EMNİYET (W4-K23 2'): kapatılabilir bağlantılar (tahliye_edilebilir) arasından yalnız
             // yaş sırasıyla en eskisi kapatılır; yaş saatten bağımsız kabul sıra numarasıdır (BagId
             // artan). Kapatılacak yoksa yeni bağlantı reddedilir (çağıran 503 yazmayı dener).
+            // K21 üçüncü tur: sınıf sırası 0: yalnız kapasite reddi yanıtı bekleyen (d1); 1: olağan
+            // kapatılabilir (W4-K23 2' aynen, yaş sırası); 2: emniyet payında penceresi dolmuş (son çare).
+            // Sınıf 0 ve 2'ye yalnız erişim jetonu taşıyan bağlantı girebilir; jetonsuz bağlantılar
+            // arasındaki yaş sırası (W4-K23 2') değişmez.
             Baglanti* secilen = nullptr;
+            int secilen_sinif = 3;
             for (const auto& [id, bp] : bag) {
                 (void)id;
                 const Baglanti& x = *bp;
-                if (!tahliye_edilebilir(x, simdi)) {
+                if (x.ws) {
                     continue;
                 }
-                if (secilen == nullptr || x.id < secilen->id) {
+                int sinif = 3;
+                if (tahliye_edilebilir(x, simdi)) {
+                    sinif = x.ret_bekliyor ? 0 : 1;
+                } else if (koruma(x, simdi) == Koruma::doldu) {
+                    sinif = 2;
+                } else {
+                    continue;
+                }
+                if (secilen == nullptr || sinif < secilen_sinif || (sinif == secilen_sinif && x.id < secilen->id)) {
                     secilen = bp.get();
+                    secilen_sinif = sinif;
                 }
             }
             if (secilen == nullptr) {
@@ -938,13 +1017,16 @@ struct Cekirdek::Ic {
                 return 0;
             }
             ++say.yer_acmak_icin_kapatilan;
+            if (secilen_sinif == 2) {
+                ++say.emniyet_koruma_asimi;
+            }
             if (ayar.gunluk) {
                 gunluk("yer açmak için kapatıldı: bağlantı " + std::to_string(secilen->id) + ", okundu " +
                        std::to_string(secilen->okuma_firsati ? 1 : 0) + ", yaş " +
                        std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(simdi - secilen->olusma).count()) +
                        " ms, aşama " + std::to_string(static_cast<int>(secilen->asama)) + ", sıra " +
                        std::to_string(secilen->sira.size()) + ", bekleyen çıkış " + std::to_string(secilen->bekleyen_cikis()) +
-                       " B; yeni bağlantı " + std::to_string(sonraki_bag));
+                       " B, sınıf " + std::to_string(secilen_sinif) + "; yeni bağlantı " + std::to_string(sonraki_bag));
             }
             baglanti_birak(*secilen);
             kapatilacak.push_back(secilen->id);
@@ -1031,23 +1113,71 @@ struct Cekirdek::Ic {
         b.girdi.clear();
     }
 
-    // Genel kapasite doluyken emniyet ucu dışındaki istek: 503 `mesgul` + kapanış. İstek kimliği
+    // Emniyet payından yararlanan uçlar: emniyet uçları ve istemci kaydı (`POST /istemciler`; Sol
+    // dar-1201 c: kayıtsız panel acil durdurmadan önce kaydolmak zorundadır, A3-K50). Bunlar genel
+    // kapasite kapısından geçmez. Kimlik denetimleri (jeton, Host/Origin, kayıtlı `Ida-Istemci`, şema)
+    // `istek_isle`de aynen uygulanır: kayıtsız istemcinin emniyet isteği yine reddedilir.
+    static bool emniyet_payi_ucu(const http::Istek& r)
+    {
+        return gevsetme_ucu(r.yol) || (r.yontem == "POST" && r.yol == "/api/v1/istemciler");
+    }
+
+    // Reddedilen isteğin gövdesi tamamen tampondaysa atlanır (sonraki istek çerçevelenebilsin).
+    bool reddedilen_govdeyi_atla(Baglanti& b)
+    {
+        http::GovdeBilgisi g;
+        std::string neden;
+        if (!http::govde_bilgisi(b.cer_istek, g, neden)) {
+            return false;
+        }
+        if (g.tur == http::GovdeBilgisi::Tur::yok) {
+            return true;
+        }
+        if (g.tur == http::GovdeBilgisi::Tur::uzunluk) {
+            if (g.uzunluk > b.girdi.size()) {
+                return false;
+            }
+            b.girdi.erase(0, static_cast<std::size_t>(g.uzunluk));
+            return true;
+        }
+        http::ParcaliCozucu c(sinir::govde);
+        std::string atilan;
+        const std::size_t t = c.besle(b.girdi, atilan);
+        if (c.asildi() || c.hata() || !c.bitti()) {
+            return false;
+        }
+        b.girdi.erase(0, t);
+        return true;
+    }
+
+    // Genel kapasite doluyken emniyet payı dışındaki istek: 503 `mesgul` + kapanış. İstek kimliği
     // doğrulanmış sayılmaz (bağlantı korunan duruma geçmez; yer gerekirse tahliye edilebilir).
+    // EMNİYET (W4-K23 3; Sol dar-1201 d2): tampon ATILMAZ. Soketten okuma durur; reddedilen isteğin
+    // gövdesi tamamen tampondaysa atlanır ve tamponda TAM bulunan sonraki istekler çerçevelenir
+    // (`kapanis_taramasi`): emniyet payı uçlarına gidenler sıraya girer (kısıtlayan olan, 503'ün
+    // arkasında beklemeden işlenir; gevşeten, kapanışta jeton kuralıyla atılır), ötekiler yanıtsız atılır.
     void genel_kapasite_reddi(Baglanti& b)
     {
-        ++say.genel_kapasite_reddi;
+        const bool atlandi = reddedilen_govdeyi_atla(b);
         b.cer_dogrulandi = false;
         b.cer_istek = http::Istek{};
-        Baglanti::Bekleyen e;
-        e.hatali = true;
-        e.dolu = true;
-        e.hata = "bağlantı kapasitesi dolu (emniyet isteklerine ayrılan pay dışında yer yok)";
-        b.sira.push_back(std::move(e));
-        b.cerceve_durdu = true;
+        b.genel = false;  // genel kapasite yuvası tutmuyor (tutsaydı reddedilmezdi)
+        if (!b.kapanis_taramasi) {
+            ++say.genel_kapasite_reddi;
+            Baglanti::Bekleyen e;
+            e.hatali = true;
+            e.dolu = true;
+            e.hata = "bağlantı kapasitesi dolu (emniyet isteklerine ayrılan pay dışında yer yok)";
+            b.sira.push_back(std::move(e));
+        }
+        b.kapanis_taramasi = true;
         b.okuma_kapali = true;
         b.istek_var = false;
         b.asama = Asama::baslik;
-        b.girdi.clear();
+        if (!atlandi) {
+            b.cerceve_durdu = true;
+            b.girdi.clear();
+        }
     }
 
     // `tek`: bir istek sıraya girince durur ve true döndürür.
@@ -1055,7 +1185,7 @@ struct Cekirdek::Ic {
     {
         bool eklendi = false;
         while (!b.cerceve_durdu && !b.kapanacak && !b.ws) {
-            if (tek && eklendi) {
+            if (tek && eklendi && !b.kapanis_taramasi) {
                 return true;
             }
             if (b.asama == Asama::baslik) {
@@ -1079,15 +1209,29 @@ struct Cekirdek::Ic {
                     return true;
                 }
                 b.girdi.erase(0, blok);
+                // K21 üçüncü tur: bağlantı şu anda korunmuyorsa genel kapasite yuvası tutmuyordur (yuva,
+                // aşağıdaki kapıdan geçen istekle yeniden alınır): `genel` yalnız kapıdan geçmiş ve o
+                // andan beri kesintisiz korunan bağlantıda doğru kalır; böylece kesin korunan bağlantı
+                // sayısı genel kapasiteyi aşamaz. Korunma penceresi de burada, bağlantı bir kabul turunda
+                // korunmaz görüldüyse, isteğin ilk baytından başlatılır.
+                if (!dogrulanmis_suren(b)) {
+                    b.genel = false;
+                    if (b.bos_goruldu) {
+                        b.koruma_bas = b.istek_bas;
+                        b.bos_goruldu = false;
+                    }
+                }
                 b.cer_istek = std::move(r);
                 b.cer_dogrulandi = jeton_dogru(b.cer_istek);
-                // EMNİYET (K21; Sol akşam-1201 #1): emniyet ucu dışındaki istek, bağlantısını korunan
-                // duruma geçirebilecekse (kimliği doğrulanmış) genel kapasiteye tabidir; doluysa gövdesi
-                // okunmadan 503. Emniyet uçlarına giden istekler bu kapıdan geçmez (ayrılan kapasite).
-                if (!gevsetme_ucu(b.cer_istek.yol)) {
-                    if ((b.cer_dogrulandi || b.hic_dogrulandi) && !genel_yer_var(b)) {
+                // EMNİYET (K21; Sol akşam-1201 #1): emniyet payı dışındaki istek, bağlantısını korunan
+                // duruma geçirebilecekse (kimliği doğrulanmış) genel kapasiteye tabidir; doluysa 503.
+                // Emniyet payı uçlarına giden istekler bu kapıdan geçmez (ayrılan kapasite). Kapasite
+                // reddinden sonraki taramada (kapanis_taramasi) emniyet payı dışındaki istekler atılır.
+                if (!emniyet_payi_ucu(b.cer_istek)) {
+                    if (b.kapanis_taramasi || ((b.cer_dogrulandi || b.hic_dogrulandi) && !genel_yer_var(b))) {
                         genel_kapasite_reddi(b);
-                        return true;
+                        eklendi = true;
+                        continue;
                     }
                     b.genel = true;
                 }
@@ -1225,9 +1369,12 @@ struct Cekirdek::Ic {
             b.govde_asildi = false;
             b.govde_bildirilen_uzunluk = std::numeric_limits<std::uint64_t>::max();
             b.govde_okunan_uzunluk = 0;
+            // d1: bekleyen çıkış yalnız bu kapasite reddiyse bağlantı korunan sayılmaz.
+            const bool yalniz_ret = e.dolu && b.bekleyen_cikis() == 0;
             Yanit y = ret(e.dolu ? "mesgul" : "gecersiz_istek", e.hata);
             y.kapat = true;
             yaz(b, y);
+            b.ret_bekliyor = yalniz_ret;
             return;
         }
         b.istek = std::move(e.istek);
@@ -4878,6 +5025,7 @@ std::vector<BagId> Cekirdek::baglantilar() const
 void Cekirdek::dongu(Zaman simdi)
 {
     Ic& ic = *ic_;
+    ic.bos_gozle();  // K21 üçüncü tur: kabul turunun sonundaki korunma durumu (pencere yenileme koşulu)
     ic.telemetri_isle();
     ic.olay_halkasi_isle();
     ic.olay_kaybi_denetle();

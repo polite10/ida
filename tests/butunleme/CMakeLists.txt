@@ -143,6 +143,14 @@ endif()
 # edilir ve kabul edildiği sınırda uygulanır; başlamış indirmeler kesilmez.
 add_test(NAME butunleme.a3_kayit_dolu_acil COMMAND ida_butunleme_test a3_kayit_dolu_acil)
 set_tests_properties(butunleme.a3_kayit_dolu_acil PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+# EMNİYET (K21 üçüncü tur; Sol dar denetimi 1201 a, d1, d2): öteki HTTP bağlantılarının durumu ne olursa olsun
+# kimliği doğrulanmış istemcinin acil durdurma isteği alıcıya ulaşır ve kabul edildiği sınırda uygulanır.
+add_test(NAME butunleme.a3_emniyet_payi_dolu_acil COMMAND ida_butunleme_test a3_emniyet_payi_dolu_acil)
+set_tests_properties(butunleme.a3_emniyet_payi_dolu_acil PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+add_test(NAME butunleme.a3_ret_tamponlu_acil COMMAND ida_butunleme_test a3_ret_tamponlu_acil)
+set_tests_properties(butunleme.a3_ret_tamponlu_acil PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+add_test(NAME butunleme.a3_kapasite_reddi_ardindan_acil COMMAND ida_butunleme_test a3_kapasite_reddi_ardindan_acil)
+set_tests_properties(butunleme.a3_kapasite_reddi_ardindan_acil PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
 # W4-duraklat (docs/gorevler/W4-duraklat.md kabul 2–5; sim/sunucu/BENIOKU.md "Duraklatma").
 foreach(_ad duraklat_sil_esitlik duraklat_senaryo_operator duraklat_ayni_tur_cikis duraklat_bas_birak duraklat_ayirma
            duraklat_taban_ozet)

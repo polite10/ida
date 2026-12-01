@@ -74,6 +74,7 @@ struct SunucuSayaclari {
     std::uint64_t baskida_one_alinan = 0;        // sırası gelmeden işlenen kısıtlayan istek (W4-K23 3)
     std::uint64_t baglanti_reddi = 0;            // sınır dolu ve kapatılabilecek bağlantı yok: reddedilen
     std::uint64_t genel_kapasite_reddi = 0;      // genel kapasite doluyken 503 alan emniyet ucu dışı istek (K21)
+    std::uint64_t emniyet_koruma_asimi = 0;      // emniyet payında korunma penceresi dolduğu için kapatılan (K21)
     std::uint64_t http_sira_tasmasi = 0;         // sıra sınırı aşıldığı için kapanan bağlantı
     std::uint64_t jeton_toplu_gecersiz = 0;      // jeton okunamadığı için istemci jetonları geçersizleşti
     std::uint64_t toplam_cikis_kapanisi = 0;     // doğrulanmamış çıkış toplamı tavanı yüzünden kapanan
