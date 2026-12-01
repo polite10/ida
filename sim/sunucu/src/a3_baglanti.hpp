@@ -117,13 +117,90 @@ std::uint32_t a1_run_id(const std::string& run_id);
 
 }  // namespace a3b
 
+class BilesikHavuzu;
+
+// Bileşik komut yükü havuzundaki bir yuvanın hareket-yalnız sahibi (W5-gorev-yukleme düzeltme turu, Ö-3).
+// `BilesikIstek` ~8 KiB'dir. `A3Giris`'e değer olarak gömülünce her istek (acil durdurma, silahlandırma fişi,
+// daraltıcı komutlar ve `manual` dahil) taşınırken/sıralanırken ~8 KiB kopyalar ve sabit kuyrukların (genel
+// halka, dünyanın `a3_genel_`i, emniyet ve değişen vektörleri) toplamı on megabayta çıkardı. Yük artık havuzun
+// başlangıçta ayrılmış sabit yuvalarında durur; `A3Giris` yalnız bu tutacağı taşır (yük taşımayan istekte boş).
+// Yıkılırken ya da başka bir tutacağa atanırken yuvayı atomik bir bayrakla bırakır: kilit ve bellek
+// ayırma/serbest bırakma yoktur (dünya iş parçacığında yıkılabilir; W4-K27 (5)).
+class BilesikTutacagi {
+public:
+    BilesikTutacagi() noexcept = default;
+    BilesikTutacagi(const BilesikTutacagi&) = delete;
+    BilesikTutacagi& operator=(const BilesikTutacagi&) = delete;
+    BilesikTutacagi(BilesikTutacagi&& d) noexcept : havuz_(d.havuz_), yuva_(d.yuva_) { d.havuz_ = nullptr; }
+    BilesikTutacagi& operator=(BilesikTutacagi&& d) noexcept
+    {
+        if (this != &d) {
+            birak();
+            havuz_ = d.havuz_;
+            yuva_ = d.yuva_;
+            d.havuz_ = nullptr;
+        }
+        return *this;
+    }
+    ~BilesikTutacagi() { birak(); }
+
+    explicit operator bool() const noexcept { return havuz_ != nullptr; }
+    const a3b::BilesikIstek& operator*() const noexcept;
+    const a3b::BilesikIstek* operator->() const noexcept { return &**this; }
+
+private:
+    friend class BilesikHavuzu;
+    BilesikTutacagi(BilesikHavuzu* h, std::size_t y) noexcept : havuz_(h), yuva_(y) {}
+    void birak() noexcept;
+
+    BilesikHavuzu* havuz_ = nullptr;
+    std::size_t yuva_ = 0;
+};
+
+// Bileşik komut yükü havuzu: `kYuva` sabit yuva, kurulumda ayrılır. Tek üretici (A3 G/Ç, `A3Alici::uretici_m_`
+// altında) yuva alır ve yükü yazar; tek tüketici (dünya) yükü okur ve tutacağı yıkarak bırakır. Boş yuva yoksa
+// `al` boş tutacak döner (alıcı 503 `mesgul` verir: A3-K59; yük taşıyan bileşik komut nötrdür, hiçbir emniyet
+// girdisi bu havuza bağlı değildir).
+class BilesikHavuzu {
+public:
+    static constexpr std::size_t kYuva = 32;   // ~256 KiB; öncekinin (halka + dünya vektörleri, ~10 MiB) yanında küçük
+
+    BilesikHavuzu() : yuvalar_(std::make_unique<Yuva[]>(kYuva)) {}
+    BilesikHavuzu(const BilesikHavuzu&) = delete;
+    BilesikHavuzu& operator=(const BilesikHavuzu&) = delete;
+
+    BilesikTutacagi al(const a3b::BilesikIstek& istek);   // üretici; boşsa boş tutacak
+    std::size_t dolu() const noexcept;                    // sınama/tanı: tutulan yuva sayısı
+
+private:
+    friend class BilesikTutacagi;
+    struct Yuva {
+        std::atomic<bool> dolu{false};
+        a3b::BilesikIstek istek;
+    };
+    std::unique_ptr<Yuva[]> yuvalar_;
+};
+
+inline const a3b::BilesikIstek& BilesikTutacagi::operator*() const noexcept { return havuz_->yuvalar_[yuva_].istek; }
+
+inline void BilesikTutacagi::birak() noexcept
+{
+    if (havuz_ != nullptr) {
+        havuz_->yuvalar_[yuva_].dolu.store(false, std::memory_order_release);
+        havuz_ = nullptr;
+    }
+}
+
 // Dünya iş parçacığına aktarılan istek.
 struct A3Giris {
     std::uint64_t sira = 0;        // G/Ç'nin verdiği teslim sırası (1'den, artan)
     a3::Komut k;
     a3b::YiKarsilik yi;            // yer istasyonu komutunun A1 karşılığı (G/Ç'de çözüldü)
-    std::optional<a3b::BilesikIstek> bilesik = std::nullopt;
+    BilesikTutacagi bilesik;       // bileşik komutun yükü (havuz yuvası); öteki isteklerde boş (Ö-3)
 };
+// Ö-3'ün değişmezi: yük `A3Giris`'e gömülmez (gömülürse boyut ~8 KiB artardı). Sınır, farklı standart
+// kitaplıklarının (`std::string` 24/32 bayt) en kötü durumunu da kapsayacak bol bir üst değerdir.
+static_assert(sizeof(A3Giris) <= 2048, "A3Giris küçük kalmalı: bileşik komut yükü havuzda tutulur (Ö-3)");
 
 // Çalıştırmanın anlık görüntüsü (dünya → G/Ç; bellek ayırmayan düz yapı).
 struct AnlikPod {
@@ -204,6 +281,16 @@ public:
     std::size_t genel_dolu() const;
     bool manual_var() const { return (manual_orta_.load(std::memory_order_acquire) & 4u) != 0u; }
     bool manual_cek(A3Giris& g);
+    // Ö-1 (W5-gorev-yukleme düzeltme turu): üçlü tamponda daha yeni bir `manual` yüzünden hiç çekilmeden ezilen
+    // isteğin kimliği. G/Ç, ezme anında kimliği bu sınırlı halkaya yazar (üretici kilidi altında); dünya her
+    // sınırda halkayı boşaltır ve her kimliğe nihai `komut_sonucu` verir (A3-K57: kuyruğa alınan hiçbir komut
+    // sonuçsuz kalmaz). Halka doluysa yeni `manual` kabul edilmez (503 `mesgul`; tampon ezilmez).
+    struct EzilenManual {
+        std::uint32_t komut_no = 0;
+        std::uint32_t istemci_id = 0;
+    };
+    static constexpr std::size_t kEzilenKapasite = 1024;   // 2'nin kuvveti
+    bool ezilen_manual_cek(EzilenManual& e);
     // Yalnız sınama: `cek`in evreleri arasında (1: kesimden sonra, 2: yuvalardan sonra) çağrılır.
     std::function<void(int evre)> cek_kancasi;
     // EMNİYET (W4-K28 (3)): `al` anlık görüntüyü okumaktan kuyruğa koymaya dek üretici kilidini
@@ -223,6 +310,9 @@ private:
     std::optional<a3::AlimSonucu> calistirma_denetle_(const a3::Komut& k, const a3::AnlikDurum& a) const;
 
     bool hil_ = false;
+    // Bileşik komut yükü havuzu (Ö-3). Üyelerin EN ÜSTÜNDE tanımlıdır: `halka_` (ve havuz tutacağı taşıyabilecek
+    // öteki alanlar) bundan ÖNCE yıkılır, tutacaklar canlı havuza bırakır.
+    BilesikHavuzu bilesik_havuz_;
     std::atomic<bool> izleme_bekliyor_{false};
     // Üçlü tampon: dünya `arka_`'ya yazar ve `orta_` ile değiştirir; okuyucu `on_`'u okur.
     std::array<AnlikPod, 3> tampon_{};
@@ -245,6 +335,10 @@ private:
     std::array<A3Giris, 3> manual_{};
     std::atomic<unsigned> manual_orta_{1u};
     unsigned manual_yazan_ = 0u, manual_okuyan_ = 2u;
+    // Ezilen `manual` kimlikleri (Ö-1): tek üretici (G/Ç; uretici_m_ altında), tek tüketici (dünya; kilitsiz).
+    // Sayaçlar sınırsız artar (indeks = sayaç & (kapasite − 1)); doluluk = son − baş.
+    std::array<EzilenManual, kEzilenKapasite> ezilen_{};
+    std::atomic<std::size_t> ezilen_bas_{0}, ezilen_son_{0};
     // Çalıştırma denetimi yolları (tek üretici kilit altında, tek tüketici kilitsiz).
     struct DenetimYolu {
         std::array<A3Giris, kDenetimYolu + 1u> g{};

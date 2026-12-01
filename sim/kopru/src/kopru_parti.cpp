@@ -463,7 +463,14 @@ void Kopru::Ic::pencere_ac(std::int64_t t_onceki)
             yerel_sonuc(k.cmd_id, static_cast<std::uint8_t>(IDAW_ACK_REJECTED),
                         static_cast<std::uint16_t>(IDAW_REASON_NARROWED));
             ++say.komut_bayat_yetki;
-            toplu.pop_front();
+            // Düşen komut seçildiği kuyruktan çıkarılır (W5-gorev-yukleme düzeltme, Ö-4): `manual` seçiliyken
+            // `toplu`dan çıkarmak boş kuyrukta tanımsız davranış, doluyken ilgisiz bir komutun silinmesi ve
+            // `manual_bekleyen`in sonsuz döngüsü olurdu. `manual` bugün nötr sınıftadır (bu dala girmez).
+            if (manual) {
+                manual_bekleyen.reset();
+            } else {
+                toplu.pop_front();
+            }
             continue;
         }
         const std::int64_t boy = manual                                             ? Kopru::kBoyKomutManual

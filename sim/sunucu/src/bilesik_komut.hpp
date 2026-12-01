@@ -54,6 +54,14 @@ public:
     void iletildi(std::uint32_t cmd_id) { cmd_id_ = cmd_id; }
     void dustu(std::uint16_t neden) { yerel_ret_ = neden; }
     std::uint32_t komut_no() const { return komut_no_; }
+    // K-1 (A3-K102): `yer_istasyonu_komutu` `oturum_yok` aşaması zincir başına bir kez bildirilir. Bildirilmediyse
+    // işaretler ve true döner (çağıran olayı yayınlar); zaten bildirilmişse false.
+    bool oturum_yok_isaretle()
+    {
+        const bool yeni = !oturum_yok_;
+        oturum_yok_ = true;
+        return yeni;
+    }
     std::uint32_t istemci_id() const { return istemci_id_; }
     std::uint16_t sess() const { return sess_; }
     std::optional<BilesikSonuc> sonuc_al(const kopru::Kopru& k, bool kapanis);
@@ -65,7 +73,7 @@ private:
     const char* ad_ = "";
     std::uint32_t komut_no_ = 0, istemci_id_ = 0, cmd_id_ = 0;
     std::uint16_t sess_ = 0, adim_ = 0, yerel_ret_ = 0;
-    bool etkin_ = false, yolda_ = false;
+    bool etkin_ = false, yolda_ = false, oturum_yok_ = false;
 };
 
 }  // namespace ida::sunucu::a3b
