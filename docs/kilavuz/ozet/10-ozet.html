@@ -1,0 +1,222 @@
+<section class="bolum" id="ozet-nedir">
+  <h1>Bir bakışta İDA</h1>
+  <p class="giris">İDA, su üstünde seyreden ve dalabilen tek bir hibrit insansız deniz aracının simülasyon laboratuvarıdır. Gerçek otopilot yazılımı bir STM32 kartında koşar; deniz, araç dinamiği, sensörler (sonar dahil) ve aktüatörler bilgisayarda simüle edilir. Aynı çekirdek kod bilgisayarda da koşar; kart olmadan da çalışılır.</p>
+
+  <table>
+    <thead><tr><th>Parça</th><th>Ne yapar</th><th>Nasıl açılır</th></tr></thead>
+    <tbody>
+      <tr><td>Simülatör <code>ida_sim</code></td><td>Fizik, sensör modelleri ve sonar. Kendi penceresi yoktur.</td><td><code>ida_sim.exe</code>; çoğunlukla başlatıcı açar</td></tr>
+      <tr><td>Web panelleri</td><td>Tarayıcıda durum, grafik, harita; koşu panelden başlatılır ve durdurulur.</td><td>Başlatıcı açar</td></tr>
+      <tr><td>3B pencere</td><td>Godot 4.7.2 ile açılır; aracı çizer.</td><td>Başlatıcı açar (<code>-B3Yok</code> ile açılmaz)</td></tr>
+      <tr><td>Kart (isteğe bağlı)</td><td>STM32U5A9J-DK; gerçek otopilot yazılımı bunun üzerinde koşar.</td><td>Yalnız kartlı çalışmada</td></tr>
+      <tr><td>Başlatıcı <code>tools\canli.ps1</code></td><td>Hepsini tek komutla açar; <kbd>Ctrl</kbd>+<kbd>C</kbd> ile kapatır.</td><td>PowerShell'den</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Kartsız (SIL):</strong> otopilot bilgisayarda koşar, başlatıcıya <code>-Sil</code> verilir. <strong>Kartlı (HIL):</strong> otopilot kartta koşar, ST-LINK portuna giden tek kablo gerekir, <code>-Sil</code> verilmez.</p>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 1 – İDA nedir.</p>
+</section>
+
+<section class="bolum" id="ozet-gerekenler">
+  <h1>Ne gerekiyor</h1>
+  <table>
+    <thead><tr><th>Gereken</th><th>Sürüm</th><th>Neden</th></tr></thead>
+    <tbody>
+      <tr><td>Windows, PowerShell</td><td>Windows 10 ya da 11, x64; Windows PowerShell 5.1 ya da PowerShell 7</td><td>Hedef bilgisayar: 8 GB bellek, dahili ekran kartı; betikler</td></tr>
+      <tr><td>Visual Studio 2022 Build Tools</td><td>"C++ ile masaüstü geliştirme" iş yükü, "C++ CMake araçları" bileşeni</td><td>MSVC derleyicisi</td></tr>
+      <tr><td>CMake, Ninja, Git</td><td>CMake 3.25 ya da üstü; ötekilerin sürümü sabit değil</td><td>Derleme; vcpkg git ister</td></tr>
+      <tr><td>vcpkg</td><td>Paket sürümleri <code>vcpkg.json</code> ile sabit</td><td><code>ida_sim</code> bağımlılıkları</td></tr>
+      <tr><td>Python, Node.js (npm dahil)</td><td>Python 3.9 ya da üstü (<code>python</code> PATH'te); Node.js 22.4 ya da üstü</td><td>Derleme zamanı kod üreteçleri; web panelleri</td></tr>
+      <tr><td>Godot</td><td>4.7.2-stable, Windows x64 ikilisi</td><td>Yalnız 3B pencere</td></tr>
+      <tr><td>Tarayıcı</td><td>Chrome 110, Edge 110, Safari 16 ve üstü hedeflenir; Firefox denenmedi</td><td>Web panelleri</td></tr>
+      <tr><td>Kart (yalnız kartlı)</td><td>STM32U5A9J-DK</td><td>ST-LINK portuna giden tek kablo</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>Kartsız, 3B'siz:</strong> Godot ve kart dışındakilerin hepsi yeter. <strong>3B de isteniyorsa:</strong> ek olarak Godot ve 3B eklentisi (<code>ida_viz.dll</code>). <strong>Kartlıda:</strong> ek olarak kart ve ST-LINK sürücüsü.</li>
+    <li>İlk yapılandırmada internet gerekir. Boş disk gereksinimi ölçülmedi; derleme çok yer tutar. Depo ve vcpkg için kısa, boşluksuz, Türkçe karaktersiz yol kullan (<code>C:\ida</code>, <code>C:\vcpkg</code>); bu bir öneridir, denenmedi.</li>
+  </ul>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 2 – Gerekenler.</p>
+</section>
+
+<section class="bolum" id="ozet-kurulum">
+  <h1>Kurulum: yedi adım</h1>
+  <p class="giris">Adımları tek PowerShell penceresinde, sırayla yap. 3B pencere istemiyorsan Adım 6 ve 7'yi atla.</p>
+  <ol class="adimlar">
+    <li><strong>Depoyu al.</strong> Çalışma henüz <code>main</code>'e birleşmediği için dal adı verilir. <code>&lt;depo-adresi&gt;</code>, GitHub'daki depo sayfasının "Code" düğmesinden kopyalanan HTTPS adresidir.
+      <pre><code>git clone --branch claude/fable-improvements-review-124bc4 &lt;depo-adresi&gt; C:\ida
+Set-Location C:\ida</code></pre></li>
+    <li><strong>vcpkg'yi kur (bir kez).</strong> Klon tam olmalı, <code>--depth</code> verme. Olağan vcpkg kurulumudur (genel bilgi; bu depoda denenmedi).
+      <pre><code>git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
+C:\vcpkg\bootstrap-vcpkg.bat</code></pre></li>
+    <li><strong>Ortamı hazırla (her yeni pencerede).</strong> Sonra <code>cl</code>, <code>cmake --version</code> ve <code>ninja --version</code> çalışmalı.
+      <pre><code>$env:VCPKG_ROOT = 'C:\vcpkg'
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = &amp; $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+foreach ($satir in (&amp; cmd.exe /d /s /c "`"$vcvars`" &gt;nul &amp;&amp; set")) {
+    if ($satir -match '^([^=]+)=(.*)$') { Set-Item -Path ("env:" + $Matches[1]) -Value $Matches[2] }
+}
+$env:CC = 'cl'; $env:CXX = 'cl'</code></pre></li>
+    <li><strong>Simülatörü derle.</strong> İlk yapılandırma uzun sürer (süre ölçülmedi). <code>Test-Path build\host-release\sim\sunucu\ida_sim.exe</code> <code>True</code> vermeli; yapılandırma çıktısında <code>vcpkg etkin değil (VCPKG_ROOT yok): … atlandı</code> satırı olmamalı.
+      <pre><code>cmake --preset host-release
+cmake --build --preset host-release --target ida_sim</code></pre></li>
+    <li><strong>Web panellerini derle.</strong> <code>Test-Path web\dist\index.html</code> <code>True</code> vermeli. Bu komutun Windows'ta çalışması denenmedi.
+      <pre><code>npm --prefix web ci
+npm --prefix web run derle</code></pre></li>
+    <li><strong>Godot 4.7.2'yi indir (yalnız 3B).</strong> Blok SHA-512 ile doğrular; özet tutmazsa dosyayı kullanma.
+      <pre><code>$godotDizin = Join-Path $env:LOCALAPPDATA 'ida\godot\4.7.2'
+New-Item -ItemType Directory -Force -Path $godotDizin | Out-Null
+$zip = Join-Path $godotDizin 'Godot_v4.7.2-stable_win64.exe.zip'
+Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip'
+$beklenen = '83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993'
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA512).Hash -ne $beklenen) { throw 'SHA-512 tutmadı; dosyayı kullanmayın' }
+Expand-Archive -LiteralPath $zip -DestinationPath $godotDizin -Force
+Test-Path (Join-Path $godotDizin 'Godot_v4.7.2-stable_win64.exe')      # True</code></pre></li>
+    <li><strong>3B eklentisini derle (yalnız 3B).</strong> Uzun sürer (süre ölçülmedi); <code>Test-Path viz\proje\bin\ida_viz.dll</code> <code>True</code> vermeli. Doğrulanmadı: vcpkg açıkken <code>IDA_VIZ=ON</code> yapılandırması CI'da denenmiyor.
+      <pre><code>cmake --preset host-release -DIDA_VIZ=ON
+cmake --build --preset host-release --target ida_viz_eklenti</code></pre></li>
+  </ol>
+  <p>Kartsız ve 3B'siz çalışma için <code>ida_sim.exe</code> ile <code>web\dist\index.html</code> yeter. Başlatıcı eksik parçayı kendisi söyler; hiçbir şeyi kendiliğinden derlemez.</p>
+  <h2>Derleme araçları yoksa: taşınabilir paket</h2>
+  <p>Paketi bir derleme makinesinde <code>tools\paket.ps1</code> ile üret; hedefte ZIP'i yazılabilir bir klasöre bütünüyle çıkarıp paketin içindeki <code>calistir.ps1</code>'i çalıştır. Pakette Godot yoktur ve hedefte Microsoft Visual C++ 2015–2022 Redistributable (x64) kurulu olmalıdır; paket Windows'ta üretilmedi ve çalıştırılmadı (doğrulanmadı).</p>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 3 – Kurulum: kaynak koddan derleme; Bölüm 4 – Taşınabilir paket.</p>
+</section>
+
+<section class="bolum" id="ozet-calistirma">
+  <h1>Çalıştırma</h1>
+  <p class="giris">Komutları depo kökünden (<code>C:\ida</code>) ver. Betikler imzasız olduğundan komut <code>-ExecutionPolicy Bypass</code> kalıbıyla yazılır; kullanım metni için <code>-Yardim</code> ver.</p>
+
+  <p><strong>Düşük donanım için önerilen komut (kartsız):</strong></p>
+  <pre><code>powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -Kademe sade -Cozunurluk 1280x720</code></pre>
+  <p><code>-Kademe sade</code>'yi unutma: varsayılan senaryolarda <code>kalite.gorunum = "tam"</code> yazılıdır; <code>-Kademe</code> verilmezse ağır 3B kademesi açılır. Daha hafif seçenek, yalnız simülatör ve paneller: <code>-Sil -B3Yok</code>.</p>
+  <p><strong>Kartlı çalıştırma</strong> (<code>&lt;COMn&gt;</code> kartın portudur, ör. <code>COM5</code>; önce <code>-B3Yok</code> ile başla):</p>
+  <pre><code>powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Seri &lt;COMn&gt; -B3Yok</code></pre>
+
+  <table>
+    <thead><tr><th>Parametre</th><th>Anlam</th><th>Varsayılan</th></tr></thead>
+    <tbody>
+      <tr><td><code>-Sil</code></td><td>Kartsız çalış; <code>-Seri</code> ile birlikte verilemez</td><td>Kapalı: kartlı</td></tr>
+      <tr><td><code>-Seri &lt;COMn&gt;</code></td><td>Kartın sanal seri portu</td><td><code>IDA_SERI_UC</code>, o da yoksa ST-LINK portu aranır</td></tr>
+      <tr><td><code>-B3Yok</code></td><td>3B pencere açılmaz</td><td>Kapalı</td></tr>
+      <tr><td><code>-Kademe sade|tam</code></td><td>3B kalite kademesi</td><td>Senaryodaki değer (iki varsayılan senaryoda <code>tam</code>)</td></tr>
+      <tr><td><code>-Cozunurluk &lt;G&gt;x&lt;Y&gt;</code></td><td>3B pencere çözünürlüğü</td><td>1920x1080</td></tr>
+      <tr><td><code>-Senaryo &lt;dosya&gt;</code></td><td>Depo köküne göre göreli yol; <code>calistirma.kip</code> seçilen kipe uymalı</td><td>Kartsızda <code>scenarios/gorev-acik-su-sil.toml</code>, kartlıda <code>scenarios/gorev-acik-su-hil.toml</code></td></tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li><strong>Ne açılır:</strong> başlatıcı parametreleri ve eksik parçaları denetler, simülatörü başlatır, 3B pencereyi ve tarayıcıdaki paneli açar. Terminalde <code>Panel : http://127.0.0.1:47100/#erisim=&lt;jeton&gt;</code> ve <code>Durdur: Ctrl-C</code> satırlarını görürsün. Simülatör yalnız <code>127.0.0.1</code>'e bağlanır; ağdaki başka bilgisayarlara açık değildir.</li>
+    <li><strong>Koşu kendiliğinden başlamaz:</strong> panelde <strong>Başlat</strong>'a bas. Jeton simülatör her başladığında yenilenir; eski sekme "Erişim reddedildi" derse betiğin yazdığı son adresi aç.</li>
+    <li><strong>Kapatma:</strong> betiği başlattığın pencerede <kbd>Ctrl</kbd>+<kbd>C</kbd>. 3B pencereyi kapatmak simülatörü ve paneli kapatmaz. Doğrulanmadı: Windows'ta <kbd>Ctrl</kbd>+<kbd>C</kbd> ile kapanış hiç denenmedi.</li>
+    <li>Koşu bitince simülatör açık kalır; yeni koşu için önce <strong>Sıfırla</strong>, sonra <strong>Başlat</strong>.</li>
+  </ul>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 5 – Çalıştırma.</p>
+</section>
+
+<section class="bolum" id="ozet-ilk-tur">
+  <h1>İlk tur: Başlat'tan Durdur'a</h1>
+  <p class="giris">Tarayıcıda "Laboratuvar panelleri" sayfası açılır; ilk tur için <strong>01 Araç ve sistem</strong> kartına tıkla.</p>
+  <ol class="adimlar">
+    <li><strong>Üst şeridi doğrula.</strong> <strong>Bağlantı</strong> <code>BAĞLI</code> (yeşil), <strong>Çalıştırma</strong> <code>YÜKLENDİ</code>, <strong>Zaman kipi</strong> <code>SIL</code> ya da <code>HIL 1×</code>, <strong>Geçerlilik</strong> <code>GEÇERLİ</code> olmalı; acil durdurma şeridi <code>sunucu: serbest</code> yazmalı. <code>BAĞLANIYOR</code> ya da <code>KOPUK</code> ise sunucu hazır değildir ya da kapanmıştır; terminal çıktısına bak.</li>
+    <li><strong>Başlat'a bas.</strong> Komut satırı <code>Başlat — gönderiliyor</code>, <code>kuyrukta · uygulanmadı</code>, <code>Başlat #1 — uygulandı (adım 0)</code> yazar; durum <code>HAZIRLANIYOR</code> üzerinden <code>KOŞUYOR</code> olur. Açık 3B pencere bu anda bağlanır.</li>
+    <li><strong>Görevi izle.</strong> Varsayılan açık deniz görevi 600 s sürer ve kendiliğinden yürür: 10. s'de <code>ARM</code>, 10,5. s'de <code>AUTO</code>; yüzeyde kuzeye 8 m; 3 m'ye dalış; 3 m derinlikte kare güzergâhta iki tur; yüzeye çıkış; 590. s'de <code>DISARM</code>.</li>
+    <li><strong>Panelleri gez.</strong> Sekme değiştirmek koşuyu kesmez. Kartlıda <strong>Gerçek zaman · kaçırılan adım</strong>'ın 0 kaldığını gözle.</li>
+    <li><strong>Durdur ya da bekle.</strong> <strong>Durdur</strong> koşuyu keser (<code>DURDURULDU</code>); 600 s dolunca durum kendiliğinden <code>BİTTİ</code> olur.</li>
+    <li><strong>Yeniden koş.</strong> <strong>Sıfırla</strong> durumu <code>YÜKLENDİ</code> yapar; sonra yeniden <strong>Başlat</strong>.</li>
+  </ol>
+  <p><strong>Duraklat</strong> SIL'de doğrudan duraklatır; HIL'de onay ister ve çalıştırmayı geçersiz kılar (<code>hil_duraklatma</code>). <strong>Adımla</strong> ve <strong>Hız uygula</strong> yalnız SIL'de geçerlidir.</p>
+  <aside class="uyari"><strong>ACİL DURDUR.</strong> Sanal acil durdurmayı basılı duruma geçirir (emniyeti artıran yön); tek adımdır, onay istemez, klavye kısayolu yoktur. Düğmeye basmak göstergeyi kendiliğinden değiştirmez; gösterge yalnız sunucudan gelen çerçeveyle <code>sunucu: serbest</code> ya da <code>sunucu: basılı</code> olur. Sonuç satırı kırmızı renkte <code>ACİL DURDURMA GÖNDERİLEMEDİ: &lt;ileti&gt; — acil durdurma İSTENMEDİ, sunucuda hiçbir şey değişmedi. YENİDEN BASIN.</code> yazarsa istek sunucuya hiç gitmemiştir: düğme basılabilir kalır, yeniden tıkla. Bağlantı kopukken sonuç doğrulanamazsa satır <code>GÖNDERİLDİ, SONUÇ DOĞRULANMADI</code> yazar, hiçbir zaman <code>UYGULANDI</code> yazmaz.</aside>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 6 – İlk tur; Bölüm 7 – Her panelde ortak olanlar.</p>
+</section>
+
+<section class="bolum" id="ozet-paneller">
+  <h1>On panel tek tabloda</h1>
+  <table>
+    <thead><tr><th>Panel</th><th>Ne gösterir</th><th>En sık yapılan iş</th></tr></thead>
+    <tbody>
+      <tr><td><strong>01 Durum</strong></td><td>Derinlik, yön, hız, güç, iticiler, kart sağlığı, ön denetim, olay günlüğü.</td><td>Başlatırken <strong>Ön denetim</strong>'e ve <code>core_ok</code>, <code>data_ok</code> LED'lerine bak.</td></tr>
+      <tr><td><strong>02 Grafik</strong></td><td>Seçilen büyüklüklerin zaman serileri (yer gerçeği, kart kestirimi, sensör).</td><td>Büyüklük ve pencere (10 s – 5 dk) seç; <strong>Dondur</strong> ile incele.</td></tr>
+      <tr><td><strong>03 Harita</strong></td><td>NED düzleminde yol noktaları, gerçek ve kestirim izi.</td><td>Güzergâhı izle; çekmeceden <strong>Görev yükle</strong> ya da <strong>Elle kumanda</strong>.</td></tr>
+      <tr><td><strong>04 Sonar</strong></td><td>Ping360 tarama, Ping1D zaman–menzil şeridi, dibe mesafe.</td><td>Dalışta taban mesafesini izle; <strong>Düşen satır</strong> ve <strong>Geçersiz satır</strong> 0 kalmalı.</td></tr>
+      <tr><td><strong>05 Emniyet</strong></td><td>Yalnız gösterim.</td><td>Kapsam dışı.</td></tr>
+      <tr><td><strong>06 Girdiler</strong></td><td>Sanal acil durdurma ve yer istasyonu komutları (öteki girdiler kapsam dışıdır).</td><td>Karta <code>set_mode</code>, <code>disarm</code> gibi tekil komut yollarken.</td></tr>
+      <tr><td><strong>07 Senaryo</strong></td><td>Senaryo dosyalarını okuma, A5 doğrulama, yükleme, ön denetim raporu.</td><td><strong>Doğrula</strong>, <strong>Yükle</strong>; koşu sürerken önce <strong>Durdur</strong>.</td></tr>
+      <tr><td><strong>08 Arızalar</strong></td><td>Sensör, aktüatör ve güç arızası enjekte etme ve kaldırma.</td><td>Koşu sürerken enjekte et; örnek: Sensör, <code>ofset</code>, <code>baro0</code>, <code>2000</code>, süre <code>20</code>.</td></tr>
+      <tr><td><strong>09 Kayıtlar</strong></td><td><code>.mcap</code> kayıtlarını listeleme, indirme, silme, kayıttan izleme.</td><td>Kayıt yalnız <code>-KayitDizini</code> verilirse yazılır; <strong>İzle</strong>, <strong>Oynat</strong>, <strong>Bitir</strong>.</td></tr>
+      <tr><td><strong>10 Parametreler</strong></td><td>Kartın 219 parametresi.</td><td>Süz, <strong>Oku</strong>, <strong>YENİ DEĞER</strong> gir, <strong>Uygula</strong>; kalıcılık için <strong>Kalıcı kaydet</strong>.</td></tr>
+    </tbody>
+  </table>
+  <aside class="uyari"><strong>Dikkat.</strong> <strong>Elle kumanda</strong> düğmeyi bırakınca sıfır eksen komutu gönderir; satır <strong>SIFIR KOMUTU DOĞRULANMADI</strong> yazarsa hemen <strong>Sıfır eksen gönder</strong>'e bas, gerekirse <strong>ACİL DURDUR</strong>'u kullan. Kayıttan izleme sürerken canlı komutlar reddedilir; yeni koşudan önce <strong>Bitir</strong>. Parametrelerde <strong>A sınıfı</strong> çalışırken, <strong>B sınıfı</strong> yalnız araç silahsızken (<code>SİLAHSIZ</code>) değişir.</aside>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 8–17 – Panel 01–10 (senaryolar: Bölüm 19 – Senaryolar; kayıtlar: Bölüm 20 – Kayıtlar ve tekrar).</p>
+</section>
+
+<section class="bolum" id="ozet-uc-boyut">
+  <h1>3B pencere</h1>
+  <p class="giris">3B pencere aracın hareketini bir deniz sahnesinde gösterir. Yalnız çizimdir: fiziğe, sensörlere ve karta dokunmaz.</p>
+  <p><strong>Ne zaman bağlanır.</strong> Pencere, panelde <strong>Başlat</strong>'a basılana kadar bağlanamaz ve 3 saniyede bir yeniden dener; Başlat'tan birkaç saniye sonra sahne gelir ve sol üstteki zaman sayacı akar. Pencerede kırmızımsı <code>BAĞLANTI YOK</code> kalıyorsa Başlat'a basılmamış ya da bağlantı kurulamamıştır. Tuşlar pencere odaktayken çalışır; pencereye bir kez tıkla.</p>
+  <table>
+    <thead><tr><th>Tuş / fare</th><th>Kip</th><th>Ne yapar</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>C</kbd></td><td>ikisi</td><td>Kamera kipini değiştirir: takip ↔ serbest.</td></tr>
+      <tr><td>Sol fare tuşu + sürükle</td><td>takip</td><td>Kamerayı aracın çevresinde döndürür.</td></tr>
+      <tr><td>Fare tekerleği</td><td>takip</td><td>Yaklaşır ya da uzaklaşır (0,5 m – 60 m).</td></tr>
+      <tr><td>Sağ fare tuşu + sürükle</td><td>serbest</td><td>Bakış yönünü çevirir.</td></tr>
+      <tr><td><kbd>W</kbd> <kbd>S</kbd> / <kbd>A</kbd> <kbd>D</kbd> / <kbd>Q</kbd> <kbd>E</kbd></td><td>serbest</td><td>İleri-geri / sola-sağa / aşağı-yukarı gider.</td></tr>
+      <tr><td><kbd>H</kbd></td><td>ikisi</td><td>Bütün ekran yazılarını gizler / gösterir.</td></tr>
+      <tr><td><kbd>F12</kbd></td><td>ikisi</td><td>Ekran görüntüsünü Godot'nun kullanıcı veri klasörüne kaydeder.</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><strong>Kademe:</strong> fizik, sensörler ve kart her kademede aynı çalışır; fark yalnız çizimdedir. <code>sade</code>: düz yüzey, güneş gölgesi, glow ve kenar yumuşatma kapalı, 220 askıda parçacık. <code>tam</code>: simülatörün dalga verisini izleyen yüzey, MSAA 4x, 700 parçacık.</li>
+    <li><strong>Öneri (tahmin):</strong> düşük donanımlı Windows bilgisayarı için <code>sade</code>. Mimari belge sade kademenin koşabileceğini, tam kademenin yetmeyebileceğini bekler; hiçbiri ölçülmedi. Kare süresi yalnız bir Mac'te ölçüldü: tam kademe, sade kademenin yaklaşık 2,7–3,4 katı kare süresiydi; bu, hedef bilgisayar için bir şey söylemez.</li>
+  </ul>
+  <aside class="not">Doğrulanmadı: 3B pencerenin Windows'ta (dahili ekran kartı) açılması ve hızı; tuşlar ve fare kod okunarak yazıldı, gerçek klavye ve fareyle denenmedi.</aside>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 18 – 3B görünüm.</p>
+</section>
+
+<section class="bolum" id="ozet-kart">
+  <h1>Kartla çalışma</h1>
+  <ul>
+    <li><strong>Tek kablo.</strong> Kart yalnız ST-LINK USB portundan bağlanır; yükleme, hata ayıklama ve simülatör bağlantısı aynı kablodan geçer, kullanıcı USB girişi kullanılmaz. Sürücü genellikle kendiliğinden gelir; gelmezse ST'nin ST-LINK sürücüsü gerekir (genel bilgi; denenmedi).</li>
+    <li><strong>Portu bul.</strong> Port adı farklıysa Aygıt Yöneticisi'ndeki <code>COMn</code> numarasını <code>-Seri</code> ile ver; portu tutan programı (ör. seri izleyici) kapat. Baud hızını simülatör kendisi ayarlar (3 000 000). Doğrulanmadı: ST-LINK portunun bulunması Windows'ta hiç denenmedi.
+      <pre><code>powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -SeriBul</code></pre></li>
+    <li><strong>Protokol sürümü uyumlu olmalı.</strong> Simülatör ve kart yazılımı aynı sürümü konuşmalıdır; şu an 1.1, tam eşitlik ister. Eski (1.0) yazılımlı kart <code>REJECT_PROTO</code> ile reddedilir; bu depo sürümünden derlenmiş yazılımla yeniden yükle. Kartta yüklü yazılımın uyumlu olduğu kılavuzdan doğrulanamaz; sürümü macOS'ta <code>python3 -I firmware/araclar/duman.py izle --sure 5</code> ile okursun (Windows'ta çalışmaz).</li>
+    <li><strong>Windows'tan yükleme betiği yok.</strong> Kart yazılımı macOS'ta yüklendi (protokol 1.1, ekranlı imaj). Önerilen yol: kartı macOS'ta yükleyip Windows bilgisayara getirmek; Windows'ta kart yalnız bağlanır.</li>
+    <li><strong>İlk kartlı koşu.</strong> Kartı bağla, portu bul, 3B'siz başlat (Çalıştırma bölümündeki kartlı komut), panelde <strong>Başlat</strong>'a bas. Çalışıyorsa sonraki denemede <code>-Kademe sade -Cozunurluk 1280x720</code> ile 3B'yi ekle. Simülatör günlüğündeki <code>parametre bloğu uyuşmuyor: hazırlık oturumu</code> hata değildir; parametre eşitlemesidir. Panelde <code>Geçerlilik: geçersiz</code> yazarsa zamanlama kabulü için kullanılamaz; nedenleri (<code>sim_gecikmesi</code>, <code>cagri_cakismasi</code> gibi) bildir.</li>
+    <li><strong>Kartın ekranı.</strong> Ekranlı imajda 480 × 480 ekranda sonar haritası çizilir; yalnız gösterimdir ve sonar açık olmalıdır (<code>-SonarYok</code> verme). Doğrulanmadı: görüntü kullanıcının gözüyle hiç doğrulanmadı.</li>
+  </ul>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 21 – Kartla çalışma (HIL).</p>
+</section>
+
+<section class="bolum" id="ozet-sorun">
+  <h1>Sorun çıkarsa</h1>
+  <table>
+    <thead><tr><th>Belirti</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td><code>canli.ps1: başlatılamadı; eksikler …</code></td><td>Listelenen her maddenin altındaki komutu çalıştır; betik kendiliğinden derlemez.</td></tr>
+      <tr><td><code>vcpkg etkin değil (VCPKG_ROOT yok): sim/fizik atlandı</code></td><td>O pencerede <code>VCPKG_ROOT</code> ayarlı değildi (Adım 3). Ayarla, <code>Remove-Item -Recurse -Force build\host-release</code> ile dizini sil, Adım 4'ü yinele.</td></tr>
+      <tr><td><code>No CMAKE_C_COMPILER could be found</code> ya da <code>cl</code> tanınmıyor (genel bilgi)</td><td>MSVC ortamı pencereye aktarılmamış: Adım 3'ün bloğunu çalıştır.</td></tr>
+      <tr><td>MSVC <code>C2220</code> benzeri derleme hatası</td><td>Derleme <code>/W4 /WX</code> ile yapılır; derleyici sürümü CI'dakinden farklı olabilir. Hatanın tam metnini bildir. Geçici çıkış: <code>cmake --preset host-debug</code> ve <code>cmake --build --preset host-debug --target ida_sim</code>; 3B eklentisini yine Release derle.</td></tr>
+      <tr><td><code>ida_sim açılışta sonlandı (çıkış kodu …)</code>, <code>ida_sim 60 s içinde panel adresini vermedi</code> ya da <code>uyarı: sim A2 dinleyicisini açamadı; 3B pencere açılmayacak (panel çalışır)</code></td><td>Panel portu (47100) ya da 3B portu (47210) başka süreçte olabilir. <code>Get-Process ida_sim</code> ile boşta kalan simülatörü bul; Görev Yöneticisi ya da <code>Stop-Process -Id &lt;PID&gt;</code> ile kapat (genel PowerShell bilgisi). Panel portu doluysa <code>-A3Port 47101</code> ver.</td></tr>
+      <tr><td><code>ST-LINK sanal seri portu bulunamadı</code></td><td>Kartın açık ve ST-LINK portundan bağlı olduğunu denetle; Aygıt Yöneticisi'nde "Bağlantı Noktaları"nda portu ara; seri izleyiciyi kapat. Adı <code>ST-LINK</code> içermiyorsa <code>-Seri &lt;COMn&gt;</code> ver. Kart yoksa <code>-Sil</code>.</td></tr>
+      <tr><td>3B pencere açılmıyor ya da hemen kapanıyor</td><td>Görselleştirici Forward+ çiziciyi kullanır; dahili ekran kartında açılıp açılmayacağı denenmedi. <code>canli.ps1: Godot günlüğü: &lt;yol&gt;</code> dosyasını bildir; <code>-B3Yok</code> ile paneller yine çalışır.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Hata olursa</strong> metin olarak (ekran görüntüsü yerine kopyala-yapıştır) bildir: hangi adımda hangi komutu çalıştırdığın; hatanın tam metni (derlemede Ninja'nın ilk <code>FAILED:</code> satırından sonraki çıktı); başlatıcı hatalarında çıkışta yazılan <code>--- ida_sim günlüğünün son satırları (&lt;yol&gt;) ---</code> bloğu ve Godot günlüğü dosyası; kartlıda <code>-SeriBul</code> çıktısı ve Aygıt Yöneticisi'ndeki ST-LINK port adı; geçersiz koşuda panelde listelenen nedenler; sürümler (<code>$PSVersionTable.PSVersion</code>, <code>cmake --version</code>, <code>ninja --version</code>, <code>git --version</code>, <code>python --version</code>, <code>node --version</code>).</p>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 22 – Sorun giderme.</p>
+</section>
+
+<section class="bolum" id="ozet-sinirlar">
+  <h1>Bilmen gerekenler</h1>
+  <ul>
+    <li><strong>Windows'ta yalnız CI'da denendi.</strong> Windows derlemesi ve testleri yalnız GitHub'ın Windows makinesinde (GitHub Actions) çalıştı; kullanıcının bilgisayarında hiçbir şey elle çalıştırılmadı. Başlatıcı ve paket betikleri hiçbir Windows makinesinde koşturulmadı, yalnız söz dizimi macOS'ta PowerShell 7 ile denetlendi; ilk çalıştırmada hata çıkması olasıdır.</li>
+    <li><strong>Denenmeyenler.</strong> Windows PowerShell 5.1 ile koşu; <code>host-release</code>'in Windows'ta derlenmesi (CI yalnız derler); <code>npm run derle</code>'nin Windows'ta çalışması (CI yalnız <code>npm ci</code> yapar ve Node testlerini koşar); <kbd>Ctrl</kbd>+<kbd>C</kbd> ile kapanış.</li>
+    <li><strong>Hedef bilgisayar.</strong> 8 GB bellek ve dahili ekran kartıyla çalıştırma, 3B pencerenin orada açılması ve hızı, <code>sade</code> kademenin başarımı ölçülmedi. Kod <code>main</code>'de değil: birleşmemiş bir dalda ve taslak çekme isteğinde duruyor.</li>
+    <li><strong>Kart.</strong> Windows'tan yükleme betiği yok; ST-LINK portunun bulunması ve 3 000 000 baud bağlantı Windows'ta hiç denenmedi; panel, 3B ve kayıt açıkken kartlı koşu denenmedi. Kart ekranındaki görüntü gözle doğrulanmadı; kartta sonar işleme yer tutucudur ve kartın sonar kabul ölçümü açıktır.</li>
+    <li><strong>Sayılar tek ölçümdür.</strong> Kılavuzdaki kart ve süre ölçümleri macOS'ta tek koşuyla alındı ve bağımsız doğrulanmadı; aynı görevde yüzeye dönüş süresi HIL ile SIL'de farklı çıktı, nedeni araştırılmadı.</li>
+    <li><strong>Emniyet.</strong> Sanal acil durdurmanın kalan sınırları kayıtlıdır: kapasite dolduğunda bekleme, bazı hata yollarında yeniden denememe, en kötü gecikmenin ölçülmemiş olması. Acil durdurma bırakılınca itkinin yeniden silahlandırma istemeden dönmesi istenen davranış mı sorusu kullanıcı kararı bekliyor.</li>
+    <li><strong>Öteki.</strong> Fizik tekrarı arayüzden başlatılamaz. 3B pencerede pervaneler dönmez ve şamandıra görünmez. Önceki çalıştırmadan kalan <code>ida_sim</code> süreçleri portları tutabilir. Kamera sensörü hattı yazılmadı; atış kontrol komutları kapsam dışıdır.</li>
+  </ul>
+  <p class="atif">Ayrıntı: Kılavuz, Bölüm 23 – Bilinen sınırlar.</p>
+</section>

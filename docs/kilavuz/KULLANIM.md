@@ -1,5 +1,7 @@
 # İDA laboratuvarı: kullanım kılavuzu (operatör)
 
+> Not (2026-12-01): bu belge eskidi (yedi panel ve "tekrar yok" diyor). Güncel kılavuz: [IDA-Windows-Kullanim-Kilavuzu.pdf](IDA-Windows-Kullanim-Kilavuzu.pdf), özeti: [IDA-Windows-Kilavuz-Ozeti.pdf](IDA-Windows-Kilavuz-Ozeti.pdf).
+
 Canlı gösterim üç parçadır: simülatör `ida_sim` (fizik, sensörler, sonar; HIL'de karta bağlı), tarayıcıdaki web panelleri ve Godot'daki 3B pencere. `tools/canli.sh` (macOS) ve `tools/canli.ps1` (Windows) üçünü tek komutla başlatır ve Ctrl-C ile hepsini kapatır. Bu kılavuz yalnız kodda ve belgelerde var olanı anlatır; bu oturumda denenmeyenler sonunda "Doğrulanmayanlar"da toplandı.
 
 ## 1. Bir kez yapılacaklar (ön koşullar)

@@ -1,0 +1,579 @@
+<section class="bolum" id="giris">
+  <h1>İDA nedir, bu kılavuz neyi anlatır</h1>
+  <p class="giris">İDA, su üstünde seyreden ve dalabilen tek bir hibrit insansız deniz aracının simülasyon laboratuvarıdır. Bu bölüm laboratuvarın parçalarını ve iki çalışma kipini tanıtır; sonraki bölümler kurulumu, çalıştırmayı ve kartla çalışmayı adım adım anlatır.</p>
+
+  <h2>Laboratuvarın amacı</h2>
+  <p>Gerçek otopilot yazılımı bir STM32 kartında koşar; deniz, araç dinamiği, sensörler (sonar dahil) ve aktüatörler bilgisayarda simüle edilir. Kart yazılımı simülasyonda olduğunu bilmez. Aynı çekirdek kod bilgisayarda da derlenip koşar; bu sayede kart olmadan da çalışılır. Öncelik, simülasyonun olabildiğince gerçekçi olmasıdır. Proje bir araştırma ödevidir.</p>
+
+  <h2>Parçalar</h2>
+  <table>
+    <thead><tr><th>Parça</th><th>Ne yapar</th><th>Nasıl başlar</th></tr></thead>
+    <tbody>
+      <tr><td>Simülatör <code>ida_sim</code></td><td>Fizik, sensör modelleri ve sonar burada koşar. Başsızdır: kendi penceresi yoktur; panellere ve 3B pencereye veri verir.</td><td><code>ida_sim.exe</code>; çoğunlukla başlatıcı açar</td></tr>
+      <tr><td>Web panelleri</td><td>Tarayıcıda açılır; durum, grafik, harita gibi görünümleri gösterir; koşu panelden başlatılır ve durdurulur. Kullanımı için bkz. Paneller bölümü.</td><td>Simülatör adres yazar; başlatıcı tarayıcıyı açar</td></tr>
+      <tr><td>3B görünüm</td><td>Godot 4.7.2 ile açılan pencere; <code>ida_sim</code>'e bağlanıp aracı çizer. Bugün fizik dünyasından 3B pencereye yalnız aracın kendisi aktarılır. Ayrıntısı için bkz. 3B görünüm bölümü.</td><td>Başlatıcı açar (<code>-B3Yok</code> ile açılmaz)</td></tr>
+      <tr><td>Kart (isteğe bağlı)</td><td>STM32U5A9J-DK; gerçek otopilot yazılımı bunun üzerinde koşar. Ekranında sonar görüntüsü çizilir.</td><td>Yalnız kartlı (HIL) çalışmada</td></tr>
+      <tr><td>Başlatıcı <code>tools\canli.ps1</code></td><td>Simülatörü, paneli ve 3B pencereyi tek komutla açar; <kbd>Ctrl</kbd>+<kbd>C</kbd> ile hepsini kapatır.</td><td>PowerShell'den</td></tr>
+    </tbody>
+  </table>
+
+  <h2>İki çalışma kipi</h2>
+  <table>
+    <thead><tr><th></th><th>Kartsız (SIL)</th><th>Kartlı (HIL)</th></tr></thead>
+    <tbody>
+      <tr><td>Otopilot kodu nerede koşar</td><td>Bilgisayarda, <code>ida_sim</code> içinde</td><td>STM32U5A9J-DK kartında</td></tr>
+      <tr><td>Gerekenler</td><td>Yalnız bilgisayar</td><td>Bilgisayar, kart, ST-LINK portuna giden tek kablo</td></tr>
+      <tr><td>Başlatıcıda</td><td><code>-Sil</code></td><td><code>-Sil</code> verilmez (varsayılan kip)</td></tr>
+      <tr><td>Varsayılan senaryo</td><td><code>scenarios/gorev-acik-su-sil.toml</code></td><td><code>scenarios/gorev-acik-su-hil.toml</code></td></tr>
+      <tr><td>Hız</td><td>Senaryoda gerçek zaman (<code>sil_hiz_carpani = 1.0</code>)</td><td>Gerçek zaman; HIL'de hız çarpanı verilemez</td></tr>
+    </tbody>
+  </table>
+  <p>Her iki senaryo da 600 s sürer: yüzeyde kısa seyir, 3 m'ye dalış, dört noktalı güzergâhta iki tur, yüzeye çıkış ve <code>DISARM</code>. Başlatıcı sonarı varsayılan olarak açar (<code>-SonarYok</code> ile kapatılır).</p>
+
+  <h2>Parçalar birbirine nasıl bağlanır</h2>
+  <table>
+    <thead><tr><th>Bağlantı</th><th>Yol</th><th>Adres</th></tr></thead>
+    <tbody>
+      <tr><td>Kart ve simülatör</td><td>ST-LINK sanal seri portu (tek kablo; yükleme de aynı kablodan yapılır)</td><td>Windows'ta <code>COMn</code>; 3 000 000 baud</td></tr>
+      <tr><td>Simülatör ve paneller</td><td>Simülatörün kendi yerel web sunucusu</td><td><code>127.0.0.1</code>, varsayılan port 47100</td></tr>
+      <tr><td>Simülatör ve 3B pencere</td><td>Simülatörün yerel görselleştirici yayını</td><td><code>127.0.0.1</code>, varsayılan port 47210</td></tr>
+    </tbody>
+  </table>
+  <p>Simülatör yalnız <code>127.0.0.1</code>'e bağlanır; ağdaki başka bilgisayarlara açık değildir. Koşu kendiliğinden başlamaz: paneldeki <strong>Başlat</strong> düğmesine basılınca başlar; 3B pencere de o zaman sahneyi çizmeye başlar.</p>
+
+  <h2>Bu kılavuzun yeri</h2>
+  <ul>
+    <li><strong>Bu bölüm grubu:</strong> gerekenler, kaynak koddan derleme, taşınabilir paket, çalıştırma, kartla çalışma, sorun giderme ve bilinen sınırlar.</li>
+    <li><strong>Başka bölümlerde:</strong> panellerin kullanımı (bkz. Paneller bölümü) ve 3B pencerenin kullanımı (bkz. 3B görünüm bölümü).</li>
+    <li>Atış kontrol komutları bu kılavuzun kapsamı dışındadır.</li>
+  </ul>
+  <p>İlk kurulumda bölümleri sırayla izle: Gerekenler, Kaynak koddan derleme, Çalıştırma. Kartlı çalışma, kartsız çalışma düzgün açıldıktan sonra denenir.</p>
+
+  <aside class="not"><strong>Durum.</strong> Bu depo Windows'ta yalnız GitHub'ın Windows makinesinde (GitHub Actions) derlendi ve test edildi. Bu kılavuzdaki başlatıcı ve paket betikleri hiçbir gerçek Windows bilgisayarında koşturulmadı; yalnız söz dizimi macOS'ta PowerShell 7 ile denetlendi. İlk çalıştırmada hata çıkması olasıdır. Çıkarsa hatanın tam metnini kopyala ve Sorun giderme bölümündeki "Hata olursa" listesine göre geri bildir. Neyin denendiği, neyin denenmediği Bilinen sınırlar bölümünde ayrıca sayılmıştır.</aside>
+</section>
+
+<section class="bolum" id="gerekenler">
+  <h1>Gerekenler</h1>
+  <p class="giris">Kartsız çalışma için bir Windows bilgisayarı yeter; kart yalnız kartlı çalışmada gerekir. Derleme araçlarını kurmak istemeyen, taşınabilir paketi kullanabilir (bkz. "Derleme araçları olmadan: taşınabilir paket").</p>
+
+  <h2>Donanım</h2>
+  <ul>
+    <li><strong>Bilgisayar:</strong> Windows 10 ya da 11, x64. Hedef bilgisayar düşük donanımlıdır: 8 GB bellek, dahili ekran kartı. 3B pencerenin bu bilgisayardaki hızı ölçülmedi.</li>
+    <li><strong>Disk:</strong> gereken boş alan ölçülmedi. Derleme dizini, vcpkg ve godot-cpp çıktıları büyük yer tutar; ilk derlemeden önce boş disk alanına bak.</li>
+    <li><strong>İnternet:</strong> ilk yapılandırmada indirmeler yapılır (aşağıdaki tabloda "İnternet" satırı).</li>
+    <li><strong>Kart (yalnız kartlı çalışma):</strong> STM32U5A9J-DK ve kartın ST-LINK portuna giden tek kablo. Kartın kullanıcı USB girişi kullanılmaz.</li>
+  </ul>
+
+  <h2>Yazılım</h2>
+  <table>
+    <thead><tr><th>Gereken</th><th>Sürüm</th><th>Nereden</th><th>Ne için</th></tr></thead>
+    <tbody>
+      <tr><td>Windows</td><td>10/11, x64</td><td>—</td><td>İşletim sistemi</td></tr>
+      <tr><td>PowerShell</td><td>Windows PowerShell 5.1 ya da PowerShell 7</td><td>Windows'la gelir (genel bilgi)</td><td>Başlatıcı ve paket betikleri</td></tr>
+      <tr><td>Visual Studio 2022 Build Tools</td><td>VS 2022; tam sürüm depoda sabit değil</td><td>Microsoft'un Visual Studio indirme sayfası. Yükleyicide "C++ ile masaüstü geliştirme" iş yükü ve "C++ CMake araçları" bileşeni</td><td>MSVC (<code>cl</code>), bağlayıcı, <code>dumpbin</code></td></tr>
+      <tr><td>CMake</td><td>3.25 ya da üstü</td><td>cmake.org ya da VS'nin "C++ CMake araçları" bileşeni. O sürümün 3.25'i karşılayıp karşılamadığı depoda yazmıyor; <code>cmake --version</code> ile bak</td><td>Yapılandırma ve derleme</td></tr>
+      <tr><td>Ninja</td><td>Sürüm sabit değil</td><td>VS'nin CMake bileşeniyle gelir; ayrı kurulum da olur</td><td><code>CMakePresets.json</code> üreteci</td></tr>
+      <tr><td>Git</td><td>Sürüm sabit değil</td><td>Git for Windows (git-scm.com; genel bilgi)</td><td>Depoyu almak; vcpkg'nin <code>builtin-baseline</code> çözümü de git ister</td></tr>
+      <tr><td>vcpkg</td><td>Araç sürümü sabit değil; paket sürümleri <code>vcpkg.json</code>'daki <code>builtin-baseline</code> ve <code>overrides</code> ile sabit</td><td>github.com/microsoft/vcpkg (kurulum "Kaynak koddan derleme" Adım 2; genel bilgi)</td><td><code>ida_sim</code> bağımlılıkları (Eigen, toml++, nlohmann-json, mcap, zstd); <code>VCPKG_ROOT</code> vcpkg'nin köküdür</td></tr>
+      <tr><td>Python</td><td>3.9 ya da üstü; CI 3.12.10</td><td>python.org (genel bilgi); <code>python</code> PATH'te olmalı</td><td>Derleme zamanı kod üreteçleri (MAVLink başlıkları) ve godot-cpp bağlama üreticisi; ek paket gerekmez</td></tr>
+      <tr><td>Node.js (npm dahil)</td><td>22.4 ya da üstü; CI 22.23.2</td><td>nodejs.org (genel bilgi)</td><td>Web panellerinin derlemesi</td></tr>
+      <tr><td>Godot</td><td>4.7.2-stable, Windows x64 ikilisi (<code>Godot_v4.7.2-stable_win64.exe</code>)</td><td>godotengine/godot-builds sürüm sayfası; indirme komutu Adım 6'da</td><td>Yalnız 3B pencere</td></tr>
+      <tr><td>İnternet</td><td>—</td><td>—</td><td>İlk yapılandırmada indirilenler: vcpkg bağımlılık kaynakları, Unity ve pymavlink (PyPI), 3B için godot-cpp (GitHub), npm paketleri, Godot</td></tr>
+      <tr><td>Tarayıcı</td><td>Chrome 110, Edge 110, Safari 16 ve üstü hedeflenir</td><td>—</td><td>Web panelleri. Firefox hedefte yazılı değil, denenmedi</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Hangi kurulum ne için</h2>
+  <ul>
+    <li><strong>Yalnız simülatör ve paneller (3B'siz, kartsız):</strong> Visual Studio Build Tools, CMake, Ninja, Git, vcpkg, Python ve Node.js. Godot ve 3B eklentisi gerekmez ("Kaynak koddan derleme" Adım 6 ve 7 atlanır).</li>
+    <li><strong>3B pencere de isteniyorsa:</strong> ek olarak Godot 4.7.2 ve 3B eklentisi (<code>ida_viz.dll</code>) gerekir.</li>
+    <li><strong>Kartlı çalışma:</strong> yukarıdakilere ek olarak kart ve ST-LINK sanal seri port sürücüsü (bkz. "Kartla çalışma (HIL)"). Kart yazılımını derlemek ve yüklemek için gereken araçlar (Arm GNU Toolchain 14.3.rel1, STM32CubeProgrammer) kartsız çalışma için gerekmez.</li>
+  </ul>
+
+  <aside class="not"><strong>Not.</strong> Derleme <code>/W4 /WX</code> ile yapılır: derleyici sürümü CI'dakinden farklıysa yeni bir uyarı derlemeyi durdurabilir. CI'ın hangi sürümlerle yeşil olduğu GitHub Actions günlüğündeki "Sürümler" adımında yazılıdır. CI, C++ araçları kurulu en yeni Visual Studio'yu <code>Microsoft.VisualStudio.Component.VC.Tools.x86.x64</code> bileşeniyle bulur.</aside>
+  <aside class="ipucu"><strong>İpucu.</strong> Depo ve vcpkg için kısa, boşluksuz, Türkçe karaktersiz yollar kullan (bu kılavuzda <code>C:\ida</code> ve <code>C:\vcpkg</code>). Bu bir öneridir (genel bilgi; denenmedi): uzun yollar, boşluk ve Türkçe karakter bazı araçlarda sorun çıkarır. <code>ida_sim</code>'in Unicode yollarını işleyip işlemediği doğrulanmadı.</aside>
+</section>
+
+<section class="bolum" id="derleme">
+  <h1>Kurulum: kaynak koddan derleme</h1>
+  <p class="giris">Aşağıdaki yedi adım tek PowerShell penceresinde, sırayla yapılır. Ağır adımlar (vcpkg paketleri, godot-cpp) ilk seferde uzun sürer; bu bilgisayardaki süre ölçülmedi. Godot'lu 3B parçası istenmiyorsa Adım 6 ve 7 atlanır.</p>
+
+  <table>
+    <thead><tr><th>Adım</th><th>Ne yapılır</th><th>Sonunda ne oluşur</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>Depoyu al</td><td><code>C:\ida</code> klasörü</td></tr>
+      <tr><td>2</td><td>vcpkg'yi kur (bir kez)</td><td><code>C:\vcpkg\vcpkg.exe</code></td></tr>
+      <tr><td>3</td><td>Ortamı hazırla (her yeni pencerede)</td><td><code>cl</code>, <code>cmake</code>, <code>ninja</code> çalışır</td></tr>
+      <tr><td>4</td><td>Simülatörü derle</td><td><code>build\host-release\sim\sunucu\ida_sim.exe</code></td></tr>
+      <tr><td>5</td><td>Web panellerini derle</td><td><code>web\dist\index.html</code></td></tr>
+      <tr><td>6</td><td>Godot 4.7.2'yi indir (yalnız 3B)</td><td><code>Godot_v4.7.2-stable_win64.exe</code></td></tr>
+      <tr><td>7</td><td>3B eklentisini derle (yalnız 3B)</td><td><code>viz\proje\bin\ida_viz.dll</code></td></tr>
+    </tbody>
+  </table>
+
+  <h2>Adım 1: depoyu al</h2>
+  <p>PowerShell'i aç ve depoyu <code>C:\ida</code> klasörüne klonla. Çalışma şu an <code>main</code>'e birleşmemiş bir dalda duruyor (GitHub'da taslak çekme isteği #62); bu yüzden dal adı verilir. Dal <code>main</code>'e birleşince <code>--branch …</code> kısmı atılır.</p>
+  <pre><code class="powershell">git clone --branch claude/fable-improvements-review-124bc4 &lt;depo-adresi&gt; C:\ida
+Set-Location C:\ida</code></pre>
+  <p><code>&lt;depo-adresi&gt;</code>: GitHub'daki depo sayfasının "Code" düğmesinden kopyalanan HTTPS adresidir. Depo özelse Git oturum açmayı ister (genel bilgi).</p>
+  <p><strong>Beklenen:</strong> komut hatasız biter; <code>git branch --show-current</code> dal adını yazar. Bundan sonraki komutların hepsi <code>C:\ida</code> içinden verilir.</p>
+  <p><strong>Görülmezse:</strong> "branch not found" benzeri bir hata dal adının yanlış yazıldığını ya da dalın birleşip silindiğini gösterebilir (genel bilgi); dal adını GitHub'daki depo sayfasından denetle.</p>
+
+  <h2>Adım 2: vcpkg'yi kur (bir kez)</h2>
+  <p>Depoda vcpkg kurulum komutu yok; aşağısı vcpkg'nin olağan kurulumudur (genel bilgi; bu depoda denenmedi). Klon <strong>tam</strong> olmalı, <code>--depth</code> verilmemeli: <code>vcpkg.json</code> eski bir commit'e (<code>builtin-baseline</code>) bağlıdır ve sığ klon sürüm çözümünde reddedilebilir.</p>
+  <pre><code class="powershell">git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
+C:\vcpkg\bootstrap-vcpkg.bat</code></pre>
+  <p><strong>Beklenen:</strong> <code>C:\vcpkg\vcpkg.exe</code> oluşur. Oluşmazsa <code>bootstrap-vcpkg.bat</code>'ın çıktısındaki hata iletisini kaydet ve bildir.</p>
+
+  <h2>Adım 3: ortamı hazırla (her yeni PowerShell penceresinde)</h2>
+  <p>Aşağıdaki blok vcpkg'yi tanıtır ve Visual Studio'nun x64 ortamını bu pencereye aktarır. CI'ın kullandığı ortam betiği (<code>tools/ci/msvc-ortam.ps1</code>) ve <code>viz\calistir.ps1</code> aynı mantığı kullanır. <code>CC</code> ve <code>CXX</code> değerlerini CI de <code>cl</code> yapar.</p>
+  <pre><code class="powershell">$env:VCPKG_ROOT = 'C:\vcpkg'
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$vs = &amp; $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+$vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+foreach ($satir in (&amp; cmd.exe /d /s /c "`"$vcvars`" &gt;nul &amp;&amp; set")) {
+    if ($satir -match '^([^=]+)=(.*)$') { Set-Item -Path ("env:" + $Matches[1]) -Value $Matches[2] }
+}
+$env:CC = 'cl'; $env:CXX = 'cl'</code></pre>
+  <p><strong>Beklenen:</strong> şu üçü de çalışır: <code>cl</code> (derleyici başlığını yazar; x64 için olmalı), <code>cmake --version</code> (3.25 ya da üstü), <code>ninja --version</code>.</p>
+  <aside class="uyari"><strong>Dikkat.</strong> Bu ortam yalnız bloğu çalıştırdığın pencerede geçerlidir. PowerShell penceresini kapatıp yenisini açtığında, derleme komutlarından önce bu bloğu yeniden çalıştır. Blok çalışmazsa derlemede <code>cl</code> tanınmaz ya da <code>No CMAKE_C_COMPILER could be found</code> hatası çıkar.</aside>
+  <aside class="ipucu"><strong>İpucu.</strong> <code>VCPKG_ROOT</code>'u kalıcı yapmak için: <code>[Environment]::SetEnvironmentVariable('VCPKG_ROOT', 'C:\vcpkg', 'User')</code> (genel bilgi; yeni pencerelerde geçerli olur). Visual Studio'nun Başlat menüsündeki "x64 Native Tools" istemini açıp içinde <code>powershell</code> yazmak da aynı ortamı verir (genel bilgi); asıl koşul <code>cl</code>'nin PATH'te olmasıdır.</aside>
+
+  <h2>Adım 4: simülatörü derle</h2>
+  <pre><code class="powershell">cmake --preset host-release
+cmake --build --preset host-release --target ida_sim</code></pre>
+  <p>İlk yapılandırmada vcpkg bağımlılıkları indirilip derlenir; bu uzun sürer. Bellek yetmezse derleme <code>-j 2</code> ile sınırlanabilir (genel bilgi; denenmedi):</p>
+  <pre><code class="powershell">cmake --build --preset host-release --target ida_sim -j 2</code></pre>
+  <p><strong>Beklenen:</strong> derleme hatasız biter ve şu iki komut doğru sonuç verir:</p>
+  <pre><code class="powershell">Test-Path build\host-release\sim\sunucu\ida_sim.exe      # True
+build\host-release\sim\sunucu\ida_sim.exe --yardim       # kullanım metnini yazar</code></pre>
+  <p>Yapılandırma çıktısında <code>vcpkg etkin değil (VCPKG_ROOT yok): … atlandı</code> satırı <strong>olmamalıdır</strong>. Varsa <code>ida_sim</code> derlenmez; çözüm "Sorun giderme" bölümündedir.</p>
+  <aside class="not"><strong>Not.</strong> Bu depodaki CI da <code>host-release</code>'i derler (yalnız derleme, test koşmaz). Yine de derleyici CI'dakinden farklıysa <code>/WX</code> yüzünden yalnız burada çıkan bir hata olabilir. Çıkarsa hatanın tam metnini bildir; geçici çıkış yolu Sorun giderme bölümündedir.</aside>
+  <aside class="ipucu"><strong>İpucu.</strong> CI yapılandırma komutuna <code>-DIDA_BAGIMLILIK_ZORUNLU=ON</code> ekler; bu seçenek açıkken <code>VCPKG_ROOT</code> yoksa yapılandırma sessizce atlamak yerine hatayla durur (<code>CMakeLists.txt</code>). README bu seçeneği vermez ve Windows'ta bu haliyle denenmedi; ama vcpkg eksikliğini erken görmek için kullanılabilir.</aside>
+
+  <h2>Adım 5: web panellerini derle</h2>
+  <pre><code class="powershell">npm --prefix web ci
+npm --prefix web run derle</code></pre>
+  <p><strong>Beklenen:</strong> <code>Test-Path web\dist\index.html</code> <code>True</code> verir. Node.js 22.4 ya da üstü gerekir; <code>npm ci</code> internetten paket indirir.</p>
+  <p><strong>Görülmezse:</strong> <code>node --version</code> ile Node.js sürümünü denetle; sürüm uygunsa <code>npm</code>'in hata çıktısının tamamını bildir. Bu komutun Windows'ta çalışması denenmedi (CI yalnız <code>npm ci</code> yapar ve Node testlerini koşar).</p>
+
+  <h2>Adım 6: Godot 4.7.2'yi indir (yalnız 3B için)</h2>
+  <p>Aşağıdaki blok dosyayı <code>tools\canli.ps1</code>'in varsayılan olarak aradığı yere koyar ve <code>.github/workflows/viz-windows.yml</code>'deki SHA-512 ile doğrular. İndirilen dosya güvenilmez veridir: özet tutmazsa dosyayı kullanma. Aynı dosya tarayıcıdan godotengine/godot-builds sürüm sayfasından da indirilebilir.</p>
+  <pre><code class="powershell">$godotDizin = Join-Path $env:LOCALAPPDATA 'ida\godot\4.7.2'
+New-Item -ItemType Directory -Force -Path $godotDizin | Out-Null
+$zip = Join-Path $godotDizin 'Godot_v4.7.2-stable_win64.exe.zip'
+Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip'
+$beklenen = '83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993'
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA512).Hash -ne $beklenen) { throw 'SHA-512 tutmadı; dosyayı kullanmayın' }
+Expand-Archive -LiteralPath $zip -DestinationPath $godotDizin -Force
+Test-Path (Join-Path $godotDizin 'Godot_v4.7.2-stable_win64.exe')      # True</code></pre>
+  <p><strong>Beklenen:</strong> son satır <code>True</code> yazar. İndirme TLS hatası verirse (genel bilgi; Windows PowerShell 5.1) önce şunu çalıştır ya da dosyayı tarayıcıdan indir:</p>
+  <pre><code class="powershell">[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12</code></pre>
+  <p>Godot başka bir yere konmuşsa yol o pencerede <code>$env:GODOT = '&lt;Godot_v4.7.2-stable_win64.exe yolu&gt;'</code> ile verilir. <code>_console.exe</code> verilirse betik GUI ikilisine çevirir.</p>
+  <p><strong>Görülmezse:</strong> özet uyuşmazlığı (<code>SHA-512 tutmadı</code>) ya da indirme hatası durumunda dosyayı silip yeniden indir; özet yine tutmazsa dosyayı kullanma ve durumu bildir.</p>
+
+  <h2>Adım 7: 3B eklentisini derle (yalnız 3B için)</h2>
+  <p>godot-cpp derlemesi uzundur; CI'da soğuk önbellekte onlarca dakika sürebildiği iş akışında yazılıdır. Bu bilgisayardaki süre ölçülmedi.</p>
+  <pre><code class="powershell">cmake --preset host-release -DIDA_VIZ=ON
+cmake --build --preset host-release --target ida_viz_eklenti</code></pre>
+  <p><strong>Beklenen:</strong> <code>Test-Path viz\proje\bin\ida_viz.dll</code> <code>True</code> verir. Görülmezse derleme çıktısındaki ilk <code>FAILED:</code> satırından sonraki bölümü bildir; Python'un PATH'te olduğunu ve internet erişimini (godot-cpp GitHub'dan indirilir) denetle.</p>
+  <aside class="uyari"><strong>Dikkat.</strong> 3B eklentisini iki yoldan biriyle derle, ikisini birden değil (godot-cpp iki kez derlenir). Yukarıdaki yol, taşınabilir paketi üreten <code>tools\paket.ps1</code>'in beklediği tek derleme dizinli yoldur. CI ve <code>viz\BENIOKU.md</code> ise eklentiyi ayrı bir dizinde (<code>cmake -S . -B build\viz -G Ninja -DIDA_HEDEF=host -DCMAKE_BUILD_TYPE=Release -DIDA_VIZ=ON</code>) derler; <code>canli.ps1</code>'in eksik eklenti iletisi de bu komutu önerir. İki yol da aynı <code>ida_viz.dll</code>'i üretir ve başlatıcı yalnız onun varlığına bakar.</aside>
+  <aside class="not">Doğrulanmadı: bu birleşik yapılandırma (vcpkg açık ve <code>IDA_VIZ=ON</code>) CI'da denenmiyor.</aside>
+
+  <h2>Kurulum tamam mı</h2>
+  <p>Kartsız ve 3B'li çalışma için dört dosya var olmalıdır: <code>build\host-release\sim\sunucu\ida_sim.exe</code>, <code>web\dist\index.html</code>, Godot ikilisi ve <code>viz\proje\bin\ida_viz.dll</code>. Başlatıcı eksik olanı kendisi söyler; hiçbir şeyi kendiliğinden derlemez (bkz. Çalıştırma bölümü).</p>
+</section>
+
+<section class="bolum" id="paket">
+  <h1>Derleme araçları olmadan: taşınabilir paket</h1>
+  <p class="giris">Hedef bilgisayara Visual Studio, vcpkg, Node.js ya da Python kurmak istenmiyorsa paket kullanılır: paket bir derleme makinesinde üretilir, hedef makinede yalnız ZIP çıkarılıp çalıştırılır.</p>
+
+  <h2>Paketi üretme (derleme makinesinde)</h2>
+  <p>Önce "Kaynak koddan derleme" bölümündeki Adım 1–3 yapılır. Sonra <strong>aynı pencerede</strong> (MSVC ortamı gerekir: paket betiği <code>dumpbin.exe</code>'yi kullanır) şu komutlar çalıştırılır:</p>
+  <pre><code class="powershell">cmake --preset host-release -DIDA_VIZ=ON
+cmake --build --preset host-release --target ida_sim ida_sil ida_viz_eklenti
+npm --prefix web ci
+npm --prefix web run derle
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\paket.ps1</code></pre>
+  <p>Godot'yu indirmek gerekmez; Godot paketin içinde <strong>yoktur</strong>.</p>
+  <p><strong>Beklenen:</strong> betik "Klasör:" ve "ZIP:" satırlarını yazar ve şu çıktıları oluşturur:</p>
+  <ul>
+    <li><code>out\ida-windows-x64\</code> klasörü</li>
+    <li><code>out\ida-windows-x64.zip</code></li>
+  </ul>
+
+  <h2>Paket betiğinin davranışı</h2>
+  <table>
+    <thead><tr><th>Parametre</th><th>Anlam</th><th>Varsayılan</th></tr></thead>
+    <tbody>
+      <tr><td><code>-DerlemeDizini</code></td><td>Release derlemesinin dizini</td><td><code>build/host-release</code></td></tr>
+      <tr><td><code>-CiktiDizini</code></td><td>Paketin yazılacağı dizin; bir girdi ağacının (<code>web\dist</code>, <code>viz\proje</code>, <code>scenarios</code>, <code>assets</code>) içinde olamaz</td><td><code>out</code></td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Betik Windows PowerShell ister (<code>#Requires -Version 5.1</code>).</li>
+    <li>Release, sanitizer kapalı ve <code>IDA_VIZ</code> açık bir derleme arar; bulamazsa eksik girdiyi ve onu üreten komutu söyleyip çıkar.</li>
+    <li>İkilileri (<code>ida_sim.exe</code>, <code>ida_sil.exe</code>, <code>ida_viz.dll</code>) x64 olarak denetler ve gereken Release DLL'lerini bulup paketler.</li>
+    <li>Var olan çıktının üzerine yazmaz: aynı adlı klasör ya da ZIP varsa durur; yeni bir <code>-CiktiDizini</code> verilir.</li>
+    <li>Paketin içine kartlı çalışma için <code>sonar-havuz-hil.toml</code> adlı bir senaryo üretir: <code>scenarios/sonar-havuz.toml</code>'un HIL 1x eşidir.</li>
+  </ul>
+
+  <h2>Paketin içi</h2>
+  <table>
+    <thead><tr><th>Yol</th><th>İçerik</th></tr></thead>
+    <tbody>
+      <tr><td><code>bin\</code></td><td><code>ida_sim.exe</code>, <code>ida_sil.exe</code> ve gereken Release DLL'leri</td></tr>
+      <tr><td><code>web\</code></td><td>Derlenmiş web panelleri</td></tr>
+      <tr><td><code>viz\</code></td><td>Godot projesi ve <code>bin\ida_viz.dll</code></td></tr>
+      <tr><td><code>scenarios\</code>, <code>assets\</code></td><td>Senaryolar ve 3B varlıklar</td></tr>
+      <tr><td><code>calistir.ps1</code>, <code>BENIOKU.txt</code></td><td>Paketin başlatıcısı ve kısa kullanım notu</td></tr>
+      <tr><td><code>manifest.txt</code></td><td>Her dosyanın SHA-256 özeti</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Hedef makinede</h2>
+  <ol class="adimlar">
+    <li><strong>Gereken programı kur.</strong> Microsoft Visual C++ 2015–2022 Redistributable (x64) sistemde kurulu olmalıdır. 3B isteniyorsa Godot 4.7.2 Windows x64 ikilisi de ayrıca hazırlanır (bu kılavuzdaki Adım 6 gibi); yolu <code>-Godot</code> parametresiyle ya da <code>GODOT</code> ortam değişkeniyle verilir.</li>
+    <li><strong>ZIP'i çıkar.</strong> ZIP, yazılabilir bir klasöre <strong>bütünüyle</strong> çıkarılır. Godot projesi ilk çalıştırmada paket klasörüne içe aktarılır; klasör yazılabilir değilse içe aktarma başarısız olur.</li>
+    <li><strong>Paket klasöründe çalıştır.</strong> PowerShell 5.1 ya da 7 kullan. Komutlar aşağıdadır.</li>
+  </ol>
+
+  <h2>Paketin başlatıcısı: calistir.ps1</h2>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File .\calistir.ps1 -Sil -UcBoyutYok
+powershell -NoProfile -ExecutionPolicy Bypass -File .\calistir.ps1 -Sil -Godot '&lt;Godot yolu&gt;\Godot_v4.7.2-stable_win64.exe'
+powershell -NoProfile -ExecutionPolicy Bypass -File .\calistir.ps1 -Seri &lt;COMn&gt; -UcBoyutYok</code></pre>
+  <p>Sırasıyla: kartsız ve 3B'siz; kartsız ve 3B'li; kartlı ve 3B'siz. Betik panel adresini yazar ve tarayıcıyı açar; panelde <strong>Başlat</strong>'a bas. Durdurmak için betiği başlattığın pencerede <kbd>Ctrl</kbd>+<kbd>C</kbd>'ye bas.</p>
+  <table>
+    <thead><tr><th>Parametre</th><th>Anlam</th><th>Varsayılan</th></tr></thead>
+    <tbody>
+      <tr><td><code>-Sil</code></td><td>Kartsız çalış</td><td>Kapalı (kartlı)</td></tr>
+      <tr><td><code>-Seri COMn</code></td><td>Kartın portu (<code>COM</code> ve bir sayı). Verilmezse tek bir ST-LINK portu aranır; birden çok varsa betik durur ve <code>-Seri</code> ister</td><td>—</td></tr>
+      <tr><td><code>-UcBoyutYok</code></td><td>3B pencere açılmaz</td><td>Kapalı</td></tr>
+      <tr><td><code>-TarayiciYok</code></td><td>Tarayıcı açılmaz; adresi terminalden kopyala</td><td>Kapalı</td></tr>
+      <tr><td><code>-Kademe sade|tam</code></td><td>3B kademesi: <code>sade</code> 1280x720 ve 30 FPS sınırı; <code>tam</code> 1920x1080 ve 120 FPS sınırı</td><td><code>sade</code></td></tr>
+      <tr><td><code>-Senaryo &lt;dosya&gt;</code></td><td><code>scenarios/</code> altından bir ad ya da mutlak yol; <code>.toml</code> olmalı</td><td>Kartsızda <code>sonar-havuz.toml</code>, kartlıda <code>sonar-havuz-hil.toml</code></td></tr>
+      <tr><td><code>-Godot &lt;yol&gt;</code></td><td>Godot ikilisi (3B için)</td><td><code>GODOT</code> ortam değişkeni</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Paketin başlatıcısı <code>tools\canli.ps1</code>'den farklıdır: varsayılan kademesi <code>sade</code>'dir, varsayılan senaryoları <code>canli.ps1</code>'in <code>gorev-acik-su-*</code> senaryoları değil <code>sonar-havuz*.toml</code>'dur, panel ve 3B portları sabittir (47100 ve 47210).</li>
+    <li>3B dosyaları olmayan <code>ornek</code> varlık kümesini kullanan bir senaryo seçilirse <code>-UcBoyutYok</code> verilmelidir; betik aksi halde durur.</li>
+  </ul>
+  <p>Paketleme raporu: <code>docs/gorevler/inceleme/W5-paket-windows-rapor.md</code>.</p>
+  <aside class="not">Doğrulanmadı: paket Windows'ta üretilmedi ve çalıştırılmadı; <code>tools\paket.ps1</code>, <code>tools\paket\calistir.ps1</code> hiçbir Windows makinesinde koşturulmadı. Paketin kartlı çalışması da denenmedi.</aside>
+</section>
+
+<section class="bolum" id="calistirma">
+  <h1>Çalıştırma</h1>
+  <p class="giris">Kurulum bittikten sonra laboratuvar tek komutla açılır: <code>tools\canli.ps1</code> simülatörü, paneli ve 3B pencereyi başlatır; <kbd>Ctrl</kbd>+<kbd>C</kbd> hepsini kapatır.</p>
+
+  <h2>Komut kalıbı</h2>
+  <p>Komutlar depo kökünden (<code>C:\ida</code>) verilir. Betikler imzasız olduğundan komut, yalnız o süreç için yürütme ilkesini aşan şu kalıpla yazılır:</p>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 &lt;parametreler&gt;</code></pre>
+  <p>Betik, eksik bir parçayı (<code>ida_sim.exe</code>, <code>web\dist</code>, Godot, <code>ida_viz.dll</code>) ve onu üreten komutu söyleyip çıkar; kendiliğinden derlemez. Başlatıcının kullanım metnini görmek için:</p>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Yardim</code></pre>
+
+  <h2>Parametreler</h2>
+  <table>
+    <thead><tr><th>Parametre</th><th>Anlam</th><th>Varsayılan</th></tr></thead>
+    <tbody>
+      <tr><td><code>-Sil</code></td><td>Kartsız (SIL) çalış. <code>-Seri</code> ile birlikte verilemez</td><td>Kapalı: kartlı (HIL)</td></tr>
+      <tr><td><code>-Seri &lt;COMn&gt;</code></td><td>Kartın sanal seri portu</td><td><code>IDA_SERI_UC</code>, o da yoksa ST-LINK portu aranır</td></tr>
+      <tr><td><code>-SeriBul</code></td><td>ST-LINK portunu bulup yazar ve çıkar; aygıtı açmaz</td><td>—</td></tr>
+      <tr><td><code>-Senaryo &lt;dosya&gt;</code></td><td>Senaryo dosyası; yol depo köküne göre göreli verilir. Dosyanın <code>calistirma.kip</code> değeri seçilen kipe uymalıdır (HIL eşleri <code>*-hil.toml</code>)</td><td>Kartsızda <code>scenarios/gorev-acik-su-sil.toml</code>, kartlıda <code>scenarios/gorev-acik-su-hil.toml</code></td></tr>
+      <tr><td><code>-B3Yok</code></td><td>3B pencere açılmaz (simülatörün 3B yayını da açılmaz)</td><td>Kapalı</td></tr>
+      <tr><td><code>-TarayiciYok</code></td><td>Tarayıcı açılmaz; adresi terminalden kopyala</td><td>Kapalı</td></tr>
+      <tr><td><code>-SonarYok</code></td><td>Sonar kurulmaz</td><td>Kapalı: sonar açık</td></tr>
+      <tr><td><code>-Kademe sade|tam</code></td><td>3B kalite kademesi</td><td>Verilmezse senaryodaki değer (iki varsayılan senaryoda <code>tam</code>)</td></tr>
+      <tr><td><code>-KayitDizini &lt;dizin&gt;</code></td><td>Simülatörün kayıt dosyalarını yazacağı dizin</td><td>Verilmezse betik bu seçeneği simülatöre göndermez</td></tr>
+      <tr><td><code>-A3Port &lt;n&gt;</code></td><td>Panel portu</td><td>47100</td></tr>
+      <tr><td><code>-A2Port &lt;n&gt;</code></td><td>3B pencere portu</td><td>47210</td></tr>
+      <tr><td><code>-Cozunurluk &lt;G&gt;x&lt;Y&gt;</code></td><td>3B pencere çözünürlüğü</td><td>1920x1080</td></tr>
+      <tr><td><code>-Yardim</code></td><td>Betiğin başındaki kullanım metnini yazar</td><td>—</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Portlar 1024–65535 arasında olmalıdır; <code>-B3Yok</code> yoksa <code>-A3Port</code> ile <code>-A2Port</code> aynı olamaz.</li>
+    <li><code>-B3Yok</code> ile <code>-Kademe</code> birlikte verilirse betik uyarı yazar ve kademeyi yok sayar.</li>
+    <li>Çıkış kodları: parametre hatasında 2; öteki hatalarda (eksik parça, simülatörün açılışta sonlanması vb.) 1. <code>-Yardim</code> ve başarılı <code>-SeriBul</code> 0 verir.</li>
+  </ul>
+
+  <h2>Ortam değişkenleri</h2>
+  <table>
+    <thead><tr><th>Değişken</th><th>Anlam</th></tr></thead>
+    <tbody>
+      <tr><td><code>GODOT</code></td><td>Godot 4.7.2 ikilisinin yolu. Verilmezse <code>%IDA_CACHE%</code> (o da yoksa <code>%LOCALAPPDATA%\ida</code>) altında <code>godot\4.7.2\Godot_v4.7.2-stable_win64.exe</code> aranır</td></tr>
+      <tr><td><code>IDA_SIM</code></td><td><code>ida_sim.exe</code>'nin yolu. Verilmezse <code>build\host-release</code>, sonra <code>build\host-debug</code> altındaki aranır</td></tr>
+      <tr><td><code>IDA_SERI_UC</code></td><td>Kartın sanal seri portu (ör. <code>COM5</code>); verilirse ST-LINK araması yapılmaz</td></tr>
+      <tr><td><code>IDA_SIM_SECENEKLER</code></td><td><code>ida_sim</code>'e boşlukla ayrılmış ek seçenekler (ör. <code>"--csv kos.csv"</code>)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Kartsız çalıştırma: paneller ve 3B pencere</h2>
+  <p>Düşük donanımlı bilgisayar için önerilen komut budur:</p>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -Kademe sade -Cozunurluk 1280x720</code></pre>
+  <ul>
+    <li><code>-Kademe sade</code> düşük donanımda <strong>unutulmamalıdır</strong>. Varsayılan senaryolarda <code>kalite.gorunum = "tam"</code> yazılıdır; <code>-Kademe</code> verilmezse ağır 3B kademesi açılır. Başlatıcı kademeyi senaryonun yanındaki geçici <code>scenarios/.canli-gecici-&lt;pid&gt;.toml</code> kopyasında değiştirir ve çıkışta siler (süreci ölmüş kalıntılar sonraki başlatmada silinir).</li>
+    <li><code>-Cozunurluk 1280x720</code>, taşınabilir paketteki <code>sade</code> kademenin kullandığı çözünürlüktür. Kademelerin düşük donanımdaki başarımı ölçülmedi.</li>
+    <li>Paketin başlatıcısı <code>sade</code> kademede 30 FPS sınırı koyar; <code>canli.ps1</code> kare sınırı vermez (Godot projesinin kendi sınırı 120 FPS'tir, <code>viz\BENIOKU.md</code>). Kare sınırı gerekiyorsa Godot'yu elle açıp <code>--max-fps=30</code> vermek mümkündür (bkz. "Betiksiz elle başlatma"; paket başlatıcısından çıkarım, elle denenmedi).</li>
+  </ul>
+
+  <h3>Başlatıcı neyi açar, hangi sırayla</h3>
+  <ol class="adimlar">
+    <li><strong>Denetler.</strong> Parametreleri, senaryo dosyasını ve senaryonun kipinin seçilen kipe uyup uymadığını denetler. Ardından <code>ida_sim.exe</code>, <code>web\dist\index.html</code> ve (3B için) Godot ile <code>viz\proje\bin\ida_viz.dll</code> var mı bakar; kartlıda seri port arar. Eksik varsa hepsini listeleyip çıkar.</li>
+    <li><strong>Kademeyi uygular.</strong> <code>-Kademe</code> verildiyse ve senaryodaki değer farklıysa geçici senaryo kopyası yazar.</li>
+    <li><strong>Godot projesini hazırlar.</strong> Proje ilk kez açılıyorsa "canli.ps1: Godot projesi ilk kez içe aktarılıyor" yazar ve en çok 180 s bekler.</li>
+    <li><strong>Simülatörü başlatır.</strong> <code>ida_sim.exe</code>'yi ayrı bir süreç grubunda açar ve panel adresini en çok 60 s bekler.</li>
+    <li><strong>3B pencereyi açar.</strong> Simülatör 3B yayınını açtıysa Godot başlar.</li>
+    <li><strong>Tarayıcıyı açar.</strong> Varsayılan tarayıcıda panel adresini açar.</li>
+  </ol>
+  <p><strong>Beklenen:</strong> başlangıçta şuna benzer bir satır çıkar: <code>canli.ps1: başlatılıyor: kartsız (SIL); senaryo scenarios/gorev-acik-su-sil.toml; 3B kademesi sade</code>. Sonra üç satır görürsün ve tarayıcıda panel açılır:</p>
+  <pre><code>  Panel : http://127.0.0.1:47100/#erisim=&lt;jeton&gt;
+  3B    : pencere açıldı; panelden Başlat verince bağlanır
+  Durdur: Ctrl-C</code></pre>
+
+  <h3>Koşuyu başlatma</h3>
+  <p>Koşu kendiliğinden başlamaz. Her panelde durum şeridinin altındaki çalıştırma denetimi satırında <strong>Başlat</strong>'a bas; 3B pencere o zaman sahneyi çizmeye başlar. Senaryo gerçek zamanda 600 s sürer. Panellerin ve 3B pencerenin kullanımı için bkz. Paneller ve 3B görünüm bölümleri.</p>
+  <ul>
+    <li>Adresteki <code>#erisim=</code> jetonu simülatör her başladığında yenilenir. Eski bir sekme "Erişim reddedildi" derse betiğin yazdığı son adresi aç.</li>
+    <li>Koşu bitince simülatör açık kalır. Yeni bir koşu için panelden önce <strong>Sıfırla</strong>, sonra yeniden <strong>Başlat</strong> kullanılır.</li>
+  </ul>
+
+  <h2>Daha hafif seçenek: yalnız simülatör ve paneller</h2>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -B3Yok</code></pre>
+  <p>Godot ve <code>ida_viz.dll</code> gerekmez (Kaynak koddan derleme Adım 6 ve 7 atlanır). Koşu yine panelden <strong>Başlat</strong> ile başlar. Ekranda panel adresi, "3B    : kapalı (-B3Yok); panelden Başlat verince koşu başlar" ve "Durdur: Ctrl-C" satırları görünür.</p>
+
+  <h2>Kartlı çalıştırma</h2>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Seri &lt;COMn&gt; -B3Yok</code></pre>
+  <p><code>&lt;COMn&gt;</code>, kartın portudur (ör. <code>COM5</code>). <code>-Seri</code> verilmezse betik ST-LINK portunu kendisi arar. Kartı bağlama, portu bulma ve ilk deneme sırası "Kartla çalışma (HIL)" bölümündedir; kartlıda önce <code>-B3Yok</code> ile başla. Kart sonra 3B ile de denenebilir:</p>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Seri &lt;COMn&gt; -Kademe sade -Cozunurluk 1280x720</code></pre>
+
+  <h2>Başka senaryo seçme</h2>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Sil -Senaryo scenarios/&lt;dosya&gt;.toml</code></pre>
+  <p>Yol depo köküne göre göreli verilir. Senaryonun kipi seçilen kiple çelişirse betik durur: kartsız bir senaryo (<code>calistirma.kip = "sil"</code>) için <code>-Sil</code> gerekir; kartlı bir senaryo (<code>hil_1x</code> ya da <code>hil_bariyer</code>) için <code>-Sil</code> verilmez.</p>
+
+  <h2>Kapatma</h2>
+  <p>Betiği başlattığın pencerede <kbd>Ctrl</kbd>+<kbd>C</kbd>'ye bas. Betik simülatörün süreç grubuna Ctrl-Break, Godot'ya pencere kapatma isteği gönderir; simülatör için en çok 5 s, Godot için en çok 3 s bekler, kapanmayanı sonlandırır. Çıkarken simülatör günlüğünün son satırlarını ve (varsa) Godot günlüğünün yolunu yazar.</p>
+  <ul>
+    <li>3B pencereyi kapatmak simülatörü ve paneli kapatmaz; betik "3B penceresi kapandı … Ctrl-C ile durdurun" yazar.</li>
+    <li>Koşu bitince simülatör kendiliğinden kapanmaz (<code>--a3-surekli</code>); betik çalışmaya devam eder ve kapatmak için <kbd>Ctrl</kbd>+<kbd>C</kbd> gerekir.</li>
+    <li>Önceki bir çalıştırmadan boşta kalan bir <code>ida_sim</code> A2 ya da A3 portunu tutuyor olabilir. Listelemek için <code>Get-Process ida_sim</code>; kapatmak için Görev Yöneticisi ya da <code>Stop-Process -Id &lt;PID&gt;</code> (genel PowerShell bilgisi).</li>
+  </ul>
+  <aside class="not">Doğrulanmadı: Windows'ta <kbd>Ctrl</kbd>+<kbd>C</kbd> ile kapanış hiç denenmedi; yukarıdaki kapanış sırası betik kodundan okunmuştur.</aside>
+
+  <h2>Betiksiz elle başlatma</h2>
+  <p>Başlatıcı çalışmazsa sorunun betikte mi simülatörde mi olduğunu ayırmak için simülatör doğrudan başlatılabilir. Komut, <code>canli.ps1</code>'in <code>ida_sim</code>'e verdiği seçeneklerin 3B'siz karşılığıdır (depo kökünden, kartsız):</p>
+  <pre><code class="powershell">build\host-release\sim\sunucu\ida_sim.exe --senaryo scenarios/gorev-acik-su-sil.toml --kok . --sonar --a3-port 47100 --a3-kok web\dist --a3-bekle --a3-surekli --gunluk 1</code></pre>
+  <p>Simülatör standart çıktıya <code>http://127.0.0.1:47100/#erisim=&lt;jeton&gt;</code> adresini yazar; adresi tarayıcıda aç ve <strong>Başlat</strong>'a bas. Durdurmak için <kbd>Ctrl</kbd>+<kbd>C</kbd>.</p>
+  <p>Kartlı elle başlatma, <code>canli.ps1</code>'in verdiği seçeneklerden çıkarılmıştır: <code>--seri &lt;COMn&gt;</code> eklenir ve senaryo HIL eşi olur.</p>
+  <pre><code class="powershell">build\host-release\sim\sunucu\ida_sim.exe --senaryo scenarios/gorev-acik-su-hil.toml --kok . --sonar --seri &lt;COMn&gt; --a3-port 47100 --a3-kok web\dist --a3-bekle --a3-surekli --gunluk 1</code></pre>
+  <p>3B pencereyi elle açmak için simülatöre <code>--a2-port 47210</code> eklenir; Godot ise <code>canli.ps1</code>'in verdiği şu argümanlarla başlatılır (Godot projesi daha önce hiç açılmadıysa önce <code>Godot --headless --path viz\proje --import</code> ile içe aktarılır):</p>
+  <pre><code class="powershell">&lt;Godot yolu&gt; --path viz\proje --resolution 1280x720 -- --a2-port 47210</code></pre>
+  <p>Paketin başlatıcısı bunun sonuna kare sınırı olarak <code>--max-fps=30</code> ekler (<code>sade</code> kademede); düşük donanımda elle açarken aynısı denenebilir.</p>
+  <p>3B pencereyi simülatörsüz, sahte veriyle denemek için <code>viz\calistir.ps1</code> vardır (bkz. 3B görünüm bölümü); o betik kendi <code>build\viz</code> dizinini kullanır ve eklenti ya da sahte kaynak orada yoksa derler (uzun).</p>
+  <aside class="not">Doğrulanmadı: elle başlatmanın 3B'li ve kartlı biçimleri Windows'ta denenmedi; seçenekler <code>tools/canli.ps1</code>'den alınmıştır. Başlatıcıyı çalıştıran <code>powershell</code> komutu Windows PowerShell 5.1'i açar (genel bilgi); 5.1 ile koşu da denenmedi.</aside>
+</section>
+
+<section class="bolum" id="kart">
+  <h1>Kartla çalışma (HIL)</h1>
+  <p class="giris">Kartlı kipte otopilot yazılımı STM32U5A9J-DK kartında koşar; simülatör kartla ST-LINK sanal seri portu üzerinden konuşur. Bu bölüm kartı bağlamayı, portu bulmayı, kart yazılımının durumunu ve kartın ekranını anlatır.</p>
+
+  <h2>Bağlantı</h2>
+  <ul>
+    <li><strong>Tek kablo.</strong> Kart yalnız kendi ST-LINK USB portundan bilgisayara bağlanır. Yükleme, hata ayıklama ve simülatör bağlantısı aynı kablodan geçer; kartın kullanıcı USB girişi kullanılmaz.</li>
+    <li><strong>Sürücü.</strong> ST-LINK sanal seri portunun sürücüsü Windows 10/11'de genellikle kendiliğinden gelir; gelmezse ST'nin ST-LINK sürücüsü gerekir (genel bilgi; denenmedi).</li>
+    <li><strong>Port.</strong> Port, Aygıt Yöneticisi'nde "Bağlantı Noktaları (COM ve LPT)" altında görünür (genel bilgi). Baud hızını elle ayarlamak gerekmez; simülatör portu 3 000 000 baud ile kendisi açar.</li>
+  </ul>
+
+  <h2>Portu bulma</h2>
+  <p>Başlatıcı kartın portunu kendisi bulabilir. Önce yalnız portu görmek için:</p>
+  <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -SeriBul</code></pre>
+  <p><strong>Beklenen:</strong> bulunan <code>COMn</code> adı (birden çoksa her biri ayrı satırda) yazılır ve betik çıkar; aygıt açılmaz. Hiçbiri bulunamazsa betik "canli.ps1: ST-LINK sanal seri portu bulunamadı; kart bağlı ve açık mı? (IDA_SERI_UC ile elle verilebilir)" yazar.</p>
+  <ul>
+    <li>Arama, adı <code>ST-LINK</code> içeren (bitişik ya da boşluklu yazım dahil, büyük küçük harf fark etmez) ve adın sonunda <code>(COMn)</code> bulunan portlara bakar. Sürücü hatası bildiren aygıtlar aranmaz.</li>
+    <li>Port adı farklıysa Aygıt Yöneticisi'ndeki <code>COMn</code> numarasını <code>-Seri</code> ile elle ver.</li>
+    <li><code>IDA_SERI_UC</code> ortam değişkeni verilmişse arama yapılmaz; o değer kullanılır.</li>
+    <li><code>-Seri</code> verilmeden başlatıldığında birden çok ST-LINK portu varsa betik ilkini seçer ve "birden çok ST-LINK sanal portu var, ilki seçildi (COMn); başkasını -Seri ile verin" diye söyler.</li>
+    <li>Portu başka bir program (ör. bir seri izleyici) tutuyorsa onu kapat.</li>
+  </ul>
+  <aside class="not">Doğrulanmadı: betiğin kendi başlığında da "DOĞRULANMADI" yazar. ST-LINK sanal portunun bulunması Windows'ta hiç denenmedi.</aside>
+
+  <h2>Kart yazılımı</h2>
+  <p>Depoda kart yazılımını Windows'tan yüklemek için betik yok. Yükleme betiği <code>firmware/araclar/yukle.sh</code> bir POSIX <code>sh</code> betiğidir; <code>STM32_Programmer_CLI</code>'yi varsayılan olarak macOS'taki STM32CubeIDE eklenti yolunda arar ve yüklemeden önce fabrika yedeği denetimi yapar. Duman aracı da Windows'ta çalışmaz.</p>
+  <ul>
+    <li><strong>Şu anki durum.</strong> Kart yazılımı şu an macOS'ta yüklendi: protokol 1.1 yazılımı, ekranlı imajla (<code>docs/DURUM.md</code>, 2026-12-01 akşam kaydı). README'nin önerdiği pratik yol da budur: kartı macOS'ta yükleyip Windows bilgisayara getirmek; Windows'ta kart yalnız bağlanır.</li>
+    <li><strong>Derleme.</strong> Kart yazılımının derlemesi Windows CI'da yapılır (<code>fw-debug</code>, <code>fw-release</code>; Arm GNU Toolchain 14.3.rel1); yüklemesi CI'da yapılmaz.</li>
+    <li><strong>Yükleme komutu.</strong> <code>yukle.sh</code>'in çağırdığı programlama komutu <code>STM32_Programmer_CLI -c port=SWD mode=UR reset=HWrst -w &lt;ida_fw.elf&gt; -v -rst</code>'dir. Windows'ta elle denenmedi; fabrika yedeği denetimini <code>yukle.sh</code> yapar, bu komut yapmaz.</li>
+  </ul>
+  <aside class="uyari"><strong>Dikkat.</strong> Simülatör ile kart yazılımı aynı protokol sürümünü konuşmalıdır; şu an 1.1. Sürüm tam eşitlik ister: eski (1.0) yazılımlı kart yeni simülatörle <code>REJECT_PROTO</code> ile reddedilir ve oturum kurulmaz. Böyle bir kart, bu depo sürümünden derlenmiş yazılımla yeniden yüklenmelidir. Kartta yüklü yazılımın bu depo sürümüyle uyumlu olduğu bu belgeden doğrulanamaz; sürüm macOS'ta <code>python3 -I firmware/araclar/duman.py izle --sure 5</code> ile <code>BOARD_HELLO</code> içindeki <code>proto_major</code> ve <code>proto_minor</code> alanlarından okunur (Windows'ta çalışmaz).</aside>
+  <aside class="not">Doğrulanmadı: <code>REJECT_PROTO</code> reddinin Windows'ta panelde ve simülatör günlüğünde tam olarak nasıl görüneceği; eski bir kart imajıyla fiziksel deneme yapılmadı (<code>docs/gorevler/inceleme/W5-param-zincir-2-sozlesme-rapor.md</code>).</aside>
+
+  <h2>İlk kartlı çalıştırma</h2>
+  <ol class="adimlar">
+    <li><strong>Kartı bağla.</strong> Kartı ST-LINK portundan bilgisayara bağla ve aç. Aygıt Yöneticisi'nde ST-LINK portunun göründüğünü doğrula.</li>
+    <li><strong>Portu bul.</strong> <code>tools\canli.ps1 -SeriBul</code> ile <code>COMn</code> adını öğren (yukarıdaki komut).</li>
+    <li><strong>3B'siz başlat.</strong> İlk denemeyi 3B olmadan yap; 3B yükünün kartlı zamanlamaya etkisi ölçülmedi:
+      <pre><code class="powershell">powershell -NoProfile -ExecutionPolicy Bypass -File tools\canli.ps1 -Seri &lt;COMn&gt; -B3Yok</code></pre></li>
+    <li><strong>Panelde Başlat'a bas.</strong> Koşu, kart bağlıyken senaryoyu gerçek zamanda yürütür (varsayılan senaryo <code>scenarios/gorev-acik-su-hil.toml</code>, 600 s).</li>
+    <li><strong>İsteğe bağlı: 3B'yi ekle.</strong> Kartlı koşu çalışıyorsa bir sonraki denemede <code>-Kademe sade -Cozunurluk 1280x720</code> ile 3B pencereyi ekle.</li>
+  </ol>
+  <h3>İlk koşuda görülebilecekler</h3>
+  <ul>
+    <li><strong>"parametre bloğu uyuşmuyor: hazırlık oturumu"</strong> iletisi simülatör günlüğünde görülebilir. Hata değildir: kartın parametre bloğu senaryodakinden farklıysa (ilk koşu, yeni kart yazılımı ya da yeni senaryo) simülatör önce bir hazırlık oturumunda parametreleri eşitler, sonra kartı yeniden başlatıp çalıştırmaya geçer.</li>
+    <li><strong>Panelde "Geçerlilik: geçersiz".</strong> Simülatör koşuyu zamanlama bakımından geçersiz saymıştır (kaçırılan parti, geç kalan yanıt, simülatör gecikmesi gibi). Nedenler panelde adlarıyla (<code>sim_gecikmesi</code>, <code>cagri_cakismasi</code> gibi) listelenir. Koşu sürer ve gösterilebilir, ama zamanlama kabulü için kullanılamaz. Nedenleri geri bildir.</li>
+    <li><strong>Kartlıda duraklatma.</strong> Duraklat, koşuyu zamanlama bakımından geçersiz kıldığı için onay ister; Adımla ve Hız kartlıda kapalıdır. Ayrıntı için bkz. Paneller bölümü.</li>
+  </ul>
+  <p>Ölçülen durum (mimarın bildirdiği; hepsi macOS'ta, 2026-12-01 akşamı; her sayı tek koşudur, bağımsız doğrulanmadı):</p>
+  <ul>
+    <li>Kartta eski (1.0) yazılımla, sonar açıkken, 600 s'lik iki HIL koşusunun ikisi de geçerli çıktı (<code>0x0</code>; <code>sim_gecikmesi</code>, kaçırılan parti ve geç yanıt 0). Ping1D işçisinden önceki 600 s'lik koşu geçersizdi (<code>0x424</code>).</li>
+    <li>Protokol 1.1 yazılımı ve birleşik simülatörle, <code>scenarios/gorev-acik-su-hil.toml</code>, sonar açık, sim zamanı 60,39 s'de durdurulan tek koşu geçerli çıktı (kaçırılan parti 0).</li>
+    <li>Panel, 3B ve kayıt açıkken kartlı koşu ile Windows'ta kartlı koşu denenmedi.</li>
+  </ul>
+
+  <h2>Kartın ekranı</h2>
+  <p>Kart yazılımı ekranlı imajla derlendiyse (<code>IDA_DISPLAY=ON</code>) kartın 480 × 480 ekranında sonar haritası çizilir. Ekran yalnız gösterimdir: karttan hiçbir yere çıktı vermez ve kartın komutlarını etkilemez. Ekranda şunlar görülür:</p>
+  <ul>
+    <li><strong>Harita:</strong> Ping360 sonar satırlarından çizilen kutupsal harita; pruva yukarıdadır ve açı pruvadan saat yönünde artar (web panelindeki sonar ekranıyla aynı yön). Menzil halkaları, güncel tarama çizgisi ve geride sönen iki iz çizgisi görünür. Güçlü bir yankı bulunursa harita üzerinde bir temas işareti ve yanında kerteriz ile menzil yazısı çıkar; temas eşikleri ilk tahmindir, ayarlanmadı.</li>
+    <li><strong>Üst bant:</strong> "BAGLANTI: AKTIF", "BAGLANTI: IDLE" ya da "BAGLANTI: YOK" ve "MENZIL … M" (haritanın dış halkasına karşılık gelen ölçek; yoksa "MENZIL --").</li>
+    <li><strong>Alt bant:</strong> Ping1D dip mesafesi ("DIP … M" ya da "DIP --") ve saniyedeki sonar satırı sayısı ile atlanan satır sayısı ("SAT:…/S ATL:…").</li>
+    <li><strong>"VERI YOK":</strong> 2 s boyunca sonar verisi gelmezse ekranda "VERI YOK" yazar.</li>
+  </ul>
+  <p>Ekran, simülatörün ürettiği sonar verisini çizer; bu yüzden ekranda görüntü olması için kartlı koşuda sonarın açık olması gerekir (<code>-SonarYok</code> verilmez). Kartsız çalışmada kart olmadığından ekran da yoktur.</p>
+  <aside class="not">Doğrulanmadı: kartın fiziksel panelindeki görüntü kullanıcının gözüyle hiç doğrulanmadı; ekran içeriği kartın belleğinden ST-LINK üzerinden okunarak denenmiştir (AB-300). Yukarıdaki açıklama <code>firmware/app/sonar_resim.c</code> ve <code>sonar_resim.h</code> başlıklarından alınmıştır.</aside>
+</section>
+
+<section class="bolum" id="sorun-giderme">
+  <h1>Sorun giderme</h1>
+  <p class="giris">Aşağıdaki tablolar betiklerin gerçekten yazdığı iletileri ve README'nin bildiği sorunları toplar. "Genel bilgi" işaretliler bu depoda denenmedi. Çözülmeyen sorun için bölümün sonundaki "Hata olursa" listesine göre geri bildir.</p>
+
+  <h2>Derleme ve ortam</h2>
+  <table>
+    <thead><tr><th>Belirti</th><th>Olası neden</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td>Betik çalıştırmanın devre dışı olduğunu söyleyen PowerShell hatası (genel bilgi)</td><td>Betikler imzasız</td><td>Komutu <code>powershell -NoProfile -ExecutionPolicy Bypass -File &lt;betik&gt;</code> biçiminde ver; yalnız o süreç için geçerlidir</td></tr>
+      <tr><td>Yapılandırmada <code>vcpkg etkin değil (VCPKG_ROOT yok): sim/fizik atlandı</code>; derlemede <code>unknown target 'ida_sim'</code> (ikincisi genel bilgi)</td><td>O pencerede <code>VCPKG_ROOT</code> ayarlı değildi (Adım 3)</td><td><code>VCPKG_ROOT</code>'u ayarla, <code>Remove-Item -Recurse -Force build\host-release</code> ile dizini sil (araç zinciri ilk yapılandırmada belirlenir; genel bilgi) ve Adım 4'ü yinele</td></tr>
+      <tr><td><code>No CMAKE_C_COMPILER could be found</code> ya da <code>cl</code> tanınmıyor (genel bilgi)</td><td>MSVC ortamı bu pencereye aktarılmadı</td><td>Adım 3'ün bloğunu çalıştır</td></tr>
+      <tr><td>MSVC <code>C2220</code> ("uyarı hata sayıldı") benzeri derleme hatası</td><td>Derleme <code>/W4 /WX</code> ile yapılır; derleyici sürümün CI'dakinden farklı olabilir</td><td>Hatanın tam metnini bildir. Geçici çıkış: <code>cmake --preset host-debug</code> ve <code>cmake --build --preset host-debug --target ida_sim</code> (CI'da doğrulanan ön ayar; <code>canli.ps1</code> <code>build\host-debug</code> altındakini de bulur). 3B eklentisini yine Release derle</td></tr>
+      <tr><td>Godot indirmesi TLS hatası verir (genel bilgi)</td><td>Windows PowerShell 5.1 varsayılan TLS sürümü</td><td>Adım 6'daki <code>Tls12</code> satırını çalıştır ya da dosyayı tarayıcıdan indir</td></tr>
+      <tr><td>Boşluklu klasör yolu ya da Türkçe karakterli kullanıcı adı</td><td><code>canli.ps1</code> argümanları tırnaklar; ama vcpkg, CMake, <code>ida_sim</code> ve Godot'nun böyle yollarla çalıştığı denenmedi</td><td>Depo ve vcpkg için kısa ASCII yol kullan. Godot varsayılan yolu (<code>%LOCALAPPDATA%</code>) ve günlükler (<code>%TEMP%</code>) kullanıcı adını içerir: Godot'yu ASCII bir klasöre koyup <code>GODOT</code> ver</td></tr>
+      <tr><td>Windows Güvenlik Duvarı istemi (genel bilgi)</td><td>Bir programın ağ erişimi soruluyor. Simülatör yalnız <code>127.0.0.1</code>'e bağlanır; dışarıya açık değildir</td><td>Bir istem çıkarsa hangi programın hangi bağlantı için sorduğunu bildir</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Başlatıcı: başlamadan çıkma</h2>
+  <table>
+    <thead><tr><th>Belirti (betiğin iletisi)</th><th>Olası neden</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td><code>canli.ps1: başlatılamadı; eksikler …</code></td><td>Listelenen parça yok</td><td>Her maddenin altındaki komutu çalıştır; betik kendiliğinden derlemez</td></tr>
+      <tr><td><code>ida_sim.exe yok …</code></td><td>Simülatör derlenmemiş</td><td>Adım 4; farklı yerdeyse <code>IDA_SIM</code> ver</td></tr>
+      <tr><td><code>web panelleri derlenmemiş (web\dist yok)</code></td><td>Adım 5 yapılmamış</td><td>Adım 5</td></tr>
+      <tr><td><code>Godot 4.7.2 ikilisi yok: …</code></td><td>Godot indirilmemiş ya da farklı yerde</td><td>Adım 6 ya da <code>$env:GODOT = '&lt;yol&gt;'</code>; 3B istenmiyorsa <code>-B3Yok</code></td></tr>
+      <tr><td><code>3B eklentisi derlenmemiş (viz\proje\bin\ida_viz.dll yok)</code></td><td>Adım 7 yapılmamış</td><td>Adım 7. Betiğin önerdiği <code>build\viz</code> komutu da aynı dosyayı üretir; ikisini birden derleme</td></tr>
+      <tr><td><code>ST-LINK sanal seri portu bulunamadı</code></td><td>Kart kapalı ya da bağlı değil, port görünmüyor ya da sürücü eksik</td><td>Kartlı çalışma bölümüne bak. Kart yoksa <code>-Sil</code></td></tr>
+      <tr><td><code>senaryo dosyası bulunamadı: … (yol depo köküne göre göreli verilir)</code></td><td>Yol yanlış ya da depo kökünden çalıştırılmıyor</td><td>Yolu <code>scenarios/…</code> biçiminde, depo kökünden ver</td></tr>
+      <tr><td><code>… kartsız (calistirma.kip = "sil") bir senaryo; …</code> ya da <code>… kartlı (calistirma.kip = "hil_…") bir senaryo; …</code></td><td>Senaryonun kipi seçilen kiple çelişiyor</td><td>Kartsız senaryoya <code>-Sil</code> ver; kartlı çalışmada HIL eşini (<code>*-hil.toml</code>) ver</td></tr>
+      <tr><td><code>-Sil (kartsız) ile -Seri birlikte verilmez</code>; <code>-A3Port ile -A2Port aynı olamaz</code>; <code>-A3Port 1024-65535 arasında olmalı</code>; <code>-Cozunurluk &lt;G&gt;x&lt;Y&gt; biçiminde olmalı</code></td><td>Parametre hatası (çıkış kodu 2)</td><td>Parametreyi düzelt</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Başlatıcı: başladıktan sonra</h2>
+  <table>
+    <thead><tr><th>Belirti</th><th>Olası neden</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td><code>ida_sim açılışta sonlandı (çıkış kodu …)</code> ya da <code>ida_sim 60 s içinde panel adresini vermedi</code></td><td>Panel portu (47100) başka süreçte olabilir; ya da simülatör başka bir nedenle düştü</td><td>Çıkışta yazılan günlük bloğuna bak. Port doluysa <code>-A3Port 47101</code> ver; <code>Get-Process ida_sim</code> ile boşta kalan simülatörü ara</td></tr>
+      <tr><td><code>uyarı: sim A2 dinleyicisini açamadı; 3B pencere açılmayacak (panel çalışır)</code></td><td>Başka bir <code>ida_sim</code> (önceki çalıştırmadan kalan dahil) 3B portunu tutuyor ya da <code>-A2Port</code> meşgul</td><td>O simülatörü kapat (<code>Get-Process ida_sim</code>). Panel yine çalışır; nedeni günlükte</td></tr>
+      <tr><td><code>uyarı: Godot projesi içe aktarılamadı …</code> (180 s içinde bitmedi; çıkış kodu; eklenti listesi oluşmadı)</td><td>Godot yolu yanlış ya da klasör yazılabilir değil ya da içe aktarma uzun sürdü</td><td>Godot yolunu ve klasörün yazılabilirliğini denetle; <code>-B3Yok</code> ile paneller yine çalışır</td></tr>
+      <tr><td><code>uyarı: tarayıcı açılamadı; adresi elle açın</code></td><td>Varsayılan tarayıcı açılamadı</td><td>Betiğin yazdığı <code>Panel :</code> adresini tarayıcıya yapıştır</td></tr>
+      <tr><td><code>canli.ps1: 3B penceresi kapandı (çıkış kodu …); sim ve panel çalışıyor</code></td><td>3B pencere kapatıldı ya da düştü</td><td>Panel çalışmaya devam eder; durdurmak için <kbd>Ctrl</kbd>+<kbd>C</kbd>. Düştüyse Godot günlüğünü bildir</td></tr>
+      <tr><td><code>canli.ps1: ida_sim beklenmedik biçimde sonlandı (çıkış kodu …)</code></td><td>Simülatör çöktü ya da dışarıdan kapatıldı</td><td>Çıkışta yazılan <code>--- ida_sim günlüğünün son satırları (…) ---</code> bloğunu bildir</td></tr>
+      <tr><td><code>Uyarı: süreç kapatılamadı</code> ya da <code>ida_sim süreç grubuna Ctrl-Break gönderilemedi</code></td><td>Kapatma isteği sürece ulaşmadı</td><td><code>Get-Process ida_sim</code> ve Godot süreçlerini kontrol et; kalan varsa kapat</td></tr>
+      <tr><td>3B pencere açılmıyor ya da hemen kapanıyor</td><td>Görselleştirici Forward+ çiziciyi kullanır; dahili ekran kartında açılıp açılmayacağı denenmedi</td><td><code>canli.ps1: Godot günlüğü: &lt;yol&gt;</code> dosyasını bildir. <code>-B3Yok</code> ile paneller yine çalışır</td></tr>
+      <tr><td>3B pencere açık ama sahne gelmiyor</td><td>Çalıştırma henüz başlamadı</td><td>Panelden <strong>Başlat</strong>'a bas</td></tr>
+      <tr><td>Panelde "Erişim reddedildi: Jeton geçersiz"</td><td>Jeton her başlatmada yenilenir; eski sekme kalmış</td><td>Betiğin yazdığı son adresi aç</td></tr>
+      <tr><td>Simülatör günlüğünde "parametre bloğu uyuşmuyor: hazırlık oturumu"</td><td>Hata değil: kartlı çalışmada parametre eşitleme</td><td>Bir şey yapma (bkz. Kartla çalışma)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Kartlı çalışma</h2>
+  <table>
+    <thead><tr><th>Belirti</th><th>Olası neden</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td><code>ST-LINK sanal seri portu bulunamadı</code></td><td>Kart açık ve ST-LINK portundan bağlı değil; portta sürücü sorunu; portu başka program tutuyor</td><td>Kartın açık ve ST-LINK portundan bağlı olduğunu denetle; Aygıt Yöneticisi'nde "Bağlantı Noktaları"nda portu ara; seri izleyici gibi programları kapat. Adı <code>ST-LINK</code> içermiyorsa <code>-Seri &lt;COMn&gt;</code> ile elle ver. Kart yoksa <code>-Sil</code></td></tr>
+      <tr><td>Simülatör günlüğünde <code>seri_ac(&lt;COMn&gt;): CreateFile: hata &lt;kod&gt;</code></td><td>Port açılamadı. Genel Windows hata kodları: 2 genellikle "port yok", 5 genellikle "başka bir program tutuyor"</td><td>Port adını ve tutan programı denetle</td></tr>
+      <tr><td>Günlükte <code>SetCommState: hata &lt;kod&gt;</code></td><td>3 000 000 baud kurulamadı; Windows'ta hiç denenmedi</td><td>Çıktıyı bildir</td></tr>
+      <tr><td>Kart el sıkışmada reddediliyor (<code>REJECT_PROTO</code>)</td><td>Kart yazılımı ile simülatörün protokol sürümü farklı (şu an 1.1 bekleniyor)</td><td>Kartı bu depo sürümünden derlenmiş yazılımla yeniden yükle (macOS'ta; bkz. Kartla çalışma)</td></tr>
+      <tr><td>Panelde "Geçerlilik: geçersiz"</td><td>Koşu zamanlama bakımından geçersiz sayıldı</td><td>Panelde listelenen nedenleri (<code>sim_gecikmesi</code>, <code>cagri_cakismasi</code> …) bildir; koşu yine de gösterilebilir</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Taşınabilir paket</h2>
+  <table>
+    <thead><tr><th>Belirti (betiğin iletisi)</th><th>Olası neden</th><th>Ne yapılır</th></tr></thead>
+    <tbody>
+      <tr><td><code>paket.ps1: Girdi eksik veya boş: …</code></td><td>Paketin girdilerinden biri (ikili, <code>web\dist</code>, vb.) üretilmemiş</td><td>İleti sonundaki komutu çalıştır (derleme ya da web komutu)</td></tr>
+      <tr><td><code>Paket için IDA_VIZ açık bir Release derlemesi gerekli</code></td><td>Derleme <code>-DIDA_VIZ=ON</code> olmadan yapılandırılmış</td><td>Paket bölümündeki derleme komutlarını çalıştır</td></tr>
+      <tr><td><code>DLL bağımlılıklarını okumak için paketi Visual Studio x64 Native Tools ortamında üretin (dumpbin.exe)</code></td><td>MSVC ortamı pencereye aktarılmamış</td><td>Adım 3'ün bloğunu aynı pencerede çalıştır</td></tr>
+      <tr><td><code>Çıktı zaten var: … Yeni bir -CiktiDizini belirtin.</code> ya da <code>Paket çıktısı bir girdi ağacının içinde olamaz</code></td><td>Aynı adlı paket var ya da çıktı dizini yanlış</td><td>Başka bir <code>-CiktiDizini</code> ver</td></tr>
+      <tr><td><code>… bulunamadı. ZIP dosyasını bütünüyle yeniden çıkarın …</code> (<code>calistir.ps1</code>)</td><td>ZIP eksik çıkarılmış</td><td>ZIP'i bütünüyle yeniden çıkar</td></tr>
+      <tr><td><code>Godot 4.7.2 Windows x64 ikilisinin yolunu -Godot ile veya GODOT ortam değişkeninde verin.</code></td><td>3B isteniyor ama Godot yolu verilmedi</td><td><code>-Godot</code> ver ya da <code>-UcBoyutYok</code> kullan</td></tr>
+      <tr><td><code>Birden çok ST-LINK seri portu bulundu (…). -Seri COMx ile seçin.</code></td><td>Paketin başlatıcısı birden çok portta seçim yapmaz</td><td><code>-Seri COMn</code> ver</td></tr>
+      <tr><td><code>Bu senaryo, 3B dosyaları olmayan ornek varlık kümesini kullanıyor …</code></td><td>Seçilen senaryonun varlıkları 3B için eksik</td><td><code>-UcBoyutYok</code> ver ya da tam varlık içeren bir senaryo seç</td></tr>
+      <tr><td><code>ida_sim gerekli A3/A2 dinleyicilerini açamadı.</code></td><td>47100 ya da 47210 portu başka süreçte</td><td>Boşta kalan <code>ida_sim</code>'i kapat (<code>Get-Process ida_sim</code>); iletinin altındaki günlüğe bak</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Hata olursa</h2>
+  <p>Aşağıdakileri <strong>metin olarak</strong> (ekran görüntüsü yerine kopyala-yapıştır) geri bildir:</p>
+  <ol class="adimlar">
+    <li><strong>Adım ve komut.</strong> Hangi adımda (bu kılavuzdaki adım ya da Çalıştırma kolu) ve çalıştırdığın komutun kendisi.</li>
+    <li><strong>Hatanın tam metni.</strong> Derlemede <code>cmake --preset …</code> çıktısının sonu ve Ninja'nın ilk <code>FAILED:</code> satırından sonraki çıktı.</li>
+    <li><strong>Başlatıcı hatalarında</strong> betiğin çıkışta yazdığı <code>--- ida_sim günlüğünün son satırları (&lt;yol&gt;) ---</code> bloğu (günlük geçici klasörde <code>ida_canli_sim.*.err</code> adıyla kalır) ve <code>canli.ps1: Godot günlüğü: &lt;yol&gt;</code> yazdıysa o dosya; ya da <code>canli.ps1: ida_sim beklenmedik biçimde sonlandı (çıkış kodu &lt;n&gt;)</code> satırı. Paket başlatıcısı simülatör günlüğünü hata iletisine ekler.</li>
+    <li><strong>Kartlı koşuda</strong> <code>tools\canli.ps1 -SeriBul</code> çıktısı ve Aygıt Yöneticisi'ndeki ST-LINK portunun adı.</li>
+    <li><strong>Geçersiz koşuda</strong> panelde "Geçerlilik: geçersiz" ise listelenen nedenler.</li>
+    <li><strong>Sürümler:</strong>
+      <pre><code class="powershell">$PSVersionTable.PSVersion
+[Environment]::OSVersion.VersionString
+cl 2&gt;&amp;1 | Select-Object -First 1
+cmake --version | Select-Object -First 1
+ninja --version
+git --version
+python --version
+node --version</code></pre></li>
+  </ol>
+</section>
+
+<section class="bolum" id="sinirlar">
+  <h1>Bilinen sınırlar</h1>
+  <p class="giris">Bu liste dürüstçe neyin denendiğini ve neyin denenmediğini söyler. Olgular <code>docs/DURUM.md</code> (2026-12-01 kayıtları) ve <code>docs/mimari/acik-bulgular.md</code>'den alınmıştır; sayılar çoğunlukla tek ölçümdür.</p>
+
+  <h2>Windows</h2>
+  <ul>
+    <li><strong>Windows'ta yalnız CI'da denendi.</strong> Windows x64 derlemesi ve testleri GitHub'ın Windows makinesinde geçti (PR #62); gerçek bir Windows bilgisayarında hiçbir şey elle çalıştırılmadı. <code>tools\canli.ps1</code>, <code>tools\paket.ps1</code>, <code>tools\paket\calistir.ps1</code> ve <code>viz\calistir.ps1</code> hiçbir Windows makinesinde koşturulmadı; yalnız söz dizimi macOS'ta PowerShell 7 ile denetlendi (AB-274).</li>
+    <li><strong>Denenmeyenler.</strong> Windows PowerShell 5.1 ile koşu; <code>host-release</code> ön ayarının Windows'ta derlenmesi (CI yalnız derler); <code>npm run derle</code>'nin Windows'ta çalışması (CI yalnız <code>npm ci</code> yapar ve Node testlerini koşar); Ctrl-C ile kapanış; 3B pencerenin dahili ekran kartında açılması ve hızı.</li>
+    <li><strong>Hedef bilgisayar.</strong> 8 GB bellek ve dahili ekran kartıyla çalıştırma, ayrıca kart panelinin gözle denetimi yapılmadı; bunlar kullanıcıda bekliyor (AB-300). <code>sade</code> kademenin düşük donanımdaki başarımı ölçülmedi.</li>
+    <li><strong>Kod, <code>main</code>'de değil.</strong> Çalışma, birleşmemiş bir dalda ve taslak çekme isteğinde (#62) duruyor. Testler şimdilik durduruldu; yapılan doğrulamalar derleme ve elle deneme düzeyindedir.</li>
+    <li><strong>Windows'ta Ping1D sonar işçisi.</strong> MSVC'de <code>atomic::wait</code> davranışı doğrulanmadı (AB-303).</li>
+  </ul>
+
+  <h2>Kart</h2>
+  <ul>
+    <li><strong>Yükleme Windows'ta yok.</strong> Kart yazılımı macOS'ta yüklendi; Windows'ta yükleme betiği ve yükleme denemesi yok. ST-LINK portunun bulunması ve 3 000 000 baud'luk bağlantı Windows'ta hiç denenmedi.</li>
+    <li><strong>Fiziksel ekran.</strong> Kart ekranındaki sonar görüntüsü gözle doğrulanmadı (AB-300).</li>
+    <li><strong>Son kart ölçümünde</strong> panel, 3B ve kayıt açıkken kartlı koşu ile HIL bariyer kipi kartta denenmedi; kartın kendi ölçüm bloğu (ekran dilimi bütçesi) yeni yazılımla yeniden okunmadı.</li>
+    <li><strong>Kartta sonar işleme.</strong> Çekirdekteki sonar işleme kartta yer tutucudur; kartın sonar kabul ölçümü hâlâ açıktır (AB-235).</li>
+    <li><strong>HIL ile SIL süre farkı.</strong> Aynı görev HIL'de yüzeye dönüşü 231,6 s'de, SIL'de 418 s'de yapıyor; nedeni araştırılmadı (AB-280 ve AB-296; tek ölçüm).</li>
+    <li><strong>Sonar işçisi.</strong> Tek işçi iki sonar türünü sırayla yürüttüğü için kartsız koşunun duvar süresi uzadı (görev 8,8 s'den 10,2 s'ye; tek ölçüm; AB-303).</li>
+    <li><strong>Geçersizlik bitleri.</strong> Köprünün geçersizlik bit numaraları A3 sözleşme tablosuyla birebir denetlenmedi; panelde gösterilen nedenler buna güvenir (AB-295).</li>
+  </ul>
+
+  <h2>Panel, kayıt ve emniyet davranışı</h2>
+  <ul>
+    <li><strong>Sanal acil durdurma.</strong> Sunucu ve panel tarafındaki kalan sınırlar kayıtlıdır: kapasite dolduğunda bekleme, bazı hata yollarında yeniden denememe ve en kötü gecikmenin ölçülmemiş olması (AB-297 ve AB-298). Acil durdurma bırakılınca itkinin yeniden silahlandırma istemeden dönmesi istenen davranış mı sorusu kullanıcı kararı bekliyor (AB-276).</li>
+    <li><strong>Kayıt ve tekrar.</strong> Büyük kayıt dosyasında konum arama (seek) simülatörün dünya iş parçacığında koşar (AB-292). <code>tekrar_fizik</code> eksiktir: sanal acil durdurmayı reddeder, "girdi" ve "yeniden kurma" düzeyleri yazılmadı (AB-293).</li>
+    <li><strong>Boşta kalan simülatör.</strong> Önceki çalıştırmadan kalan <code>ida_sim</code> süreçleri portları tutabilir; geliştirme makinesinde böyle iki süreç kapatılamadı (AB-302). Windows'ta <code>Get-Process ida_sim</code> ile denetle.</li>
+    <li><strong>Henüz olmayan.</strong> Kamera sensörü hattı yazılmadı.</li>
+  </ul>
+
+  <aside class="not">Doğrulanmadı: bu bölümdeki sayılar mimarın bildirdiği ölçümlerdir ve bağımsız olarak doğrulanmadı. Güncel durum için <code>docs/DURUM.md</code>'ye bak.</aside>
+</section>

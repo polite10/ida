@@ -1,0 +1,901 @@
+<section class="bolum" id="ilk-tur">
+  <h1>İlk tur: Başlat'tan Durdur'a</h1>
+  <p class="giris">Simülatör başlatıldığında tarayıcıda açılan ilk sayfa on paneli sıralar. Bu bölüm, bir panele girip varsayılan açık deniz senaryosunu baştan sona yürütmeyi, üst şeridi okumayı ve çalıştırma düğmelerinin kurallarını adım adım anlatır.</p>
+
+  <aside class="not"><strong>Not.</strong> Bu depo Windows x64 üzerinde yalnız GitHub Actions ortamında derlenip test edildi; bir Windows bilgisayarında elle henüz çalıştırılmadı. Paneller standart bir web tarayıcısında çalışır; olağan dışı bir hata görürsen ekran görüntüsünü ve sim günlüğünü sakla.</aside>
+
+  <h2>Panel listesi ve bir panele giriş</h2>
+  <p>Canlı başlatıcı (<code>tools\canli.ps1</code>) simülatörü <code>--a3-bekle</code> seçeneğiyle açar; çalıştırma kendiliğinden başlamaz. Tarayıcı <code>http://127.0.0.1:47100/#erisim=&lt;jeton&gt;</code> açılış adresine gittiğinde <strong>Laboratuvar panelleri</strong> sayfası görünür. Sayfada numaralı on panel kartı bulunur. Bu sayfa sunucuya canlı bağlantı açmaz; görevi panellere girmek ve adresin <code>#erisim=</code> erişim jetonunu bağlantılara taşımaktır.</p>
+
+  <figure>
+    <img src="gorsel/panel-listesi.jpg" alt="Laboratuvar panelleri açılış sayfası ve on panel kartı">
+    <figcaption>Laboratuvar panelleri kök sayfası: on panel kartı ve altta erişim jetonu bilgisi. Her panel ayrı sekmede ya da pencerede açılabilir.</figcaption>
+  </figure>
+
+  <p>Başlığın yanındaki notun söylediği gibi her paneli ayrı sekmede ya da ayrı tarayıcı penceresinde açabilirsin (örneğin bir pencerede Harita, diğerinde Grafik ve Durum). Düşük donanımlı (8 GB bellekli, dahili ekran kartlı) bir Windows bilgisayarında aynı anda çok sayıda ağır sekme açık tutmak yerine gerektiğinde üstteki sekmelerden paneller arasında geçmek daha rahattır.</p>
+
+  <h2>Üst şeridi okuma</h2>
+  <p>İlk tur için panel listesinden <strong>01 Araç ve sistem</strong> kartına tıkla. Panel açıldığında üstte dört yatay blok görünür: en üstte sekmeler, onun altında durum şeridi, ardından <strong>Çalıştırma</strong> şeridi ve <strong>Acil durdurma</strong> şeridi. Çalıştırmayı başlatmadan önce durum şeridindeki dokuz alana göz at:</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Alan</th>
+        <th>Başlatmadan önce ne görünür</th>
+        <th>Anlamı</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Bağlantı</strong></td>
+        <td>Yeşil nokta, <code>BAĞLI</code></td>
+        <td>Tarayıcının sim sunucusuyla canlı bağlantısı kurulu.</td>
+      </tr>
+      <tr>
+        <td><strong>Çalıştırma</strong></td>
+        <td><code>YÜKLENDİ</code></td>
+        <td>Senaryo yüklü, koşu <strong>Başlat</strong> komutunu bekliyor.</td>
+      </tr>
+      <tr>
+        <td><strong>Zaman kipi</strong></td>
+        <td><code>SIL</code> veya <code>HIL 1×</code></td>
+        <td>Kartsız (SIL) ya da kartlı gerçek zaman (HIL 1×) çalışma kipi.</td>
+      </tr>
+      <tr>
+        <td><strong>Sim zamanı</strong></td>
+        <td><code>00:00.000</code></td>
+        <td>Simülasyon saati (saat varsa <code>ss:dd:ss.mmm</code>, yoksa <code>dd:ss.mmm</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>Çarpan</strong></td>
+        <td><code>—× hedef 1,00×</code></td>
+        <td>Gerçekleşen hız çarpanı ve hedeflenen hız çarpanı (<code>0</code>: hedef azami).</td>
+      </tr>
+      <tr>
+        <td><strong>Geçerlilik</strong></td>
+        <td><code>GEÇERLİ</code></td>
+        <td>Çalıştırmanın zamanlama bakımından geçerli olup olmadığı.</td>
+      </tr>
+      <tr>
+        <td><strong>Gerçek zaman · kaçırılan adım</strong></td>
+        <td><code>0</code> · <code>ihlal 0 · azami 0 ns</code></td>
+        <td>Gecikmesi bir fizik adımını aşan adım sayısı, son tarih ihlali ve en büyük adım gecikmesi.</td>
+      </tr>
+      <tr>
+        <td><strong>A1 oturumu</strong></td>
+        <td>HIL'de oturum durumu; SIL'de gizli</td>
+        <td>Kart ile simülatör arasındaki A1 oturumunun durumu (SIL'de uygulanmadığı için gizlenir).</td>
+      </tr>
+      <tr>
+        <td><strong>Çalıştırma kimliği</strong></td>
+        <td><code>—</code> (başlayınca kimlik gelir)</td>
+        <td>Her koşuya verilen benzersiz <code>run_id</code> (ör. <code>20261201-181100-c0f73a</code>).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Başlat'tan Durdur'a adım adım</h2>
+  <ol class="adimlar">
+    <li><strong>Bağlantıyı ve durumu doğrula.</strong> <strong>Bağlantı</strong> hücresinde yeşil ışıkla <code>BAĞLI</code>, <strong>Çalıştırma</strong> hücresinde <code>YÜKLENDİ</code> ve <strong>Acil durdurma</strong> şeridinde <code>sunucu: serbest</code> görülmesini bekle. <code>BAĞLANIYOR</code> ya da <code>KOPUK</code> görüyorsan sim sunucusu henüz hazır değildir veya kapanmıştır; terminal çıktısını kontrol et.</li>
+    <li><strong>Koşuyu başlat.</strong> Çalıştırma şeridinde <strong>Başlat</strong> düğmesine tıkla. Komut satırı önce <code>Başlat — gönderiliyor</code>, ardından <code>kuyrukta · uygulanmadı</code> ve kısa süre içinde <code>Başlat #1 — uygulandı (adım 0)</code> yazar. Durum şeridi <code>HAZIRLANIYOR</code> (ön denetim sürerken) üzerinden <code>KOŞUYOR</code> durumuna geçer, <strong>Çalıştırma kimliği</strong> dolar ve <strong>Sim zamanı</strong> ilerlemeye başlar. 3B görünüm penceresi açıksa bu anda sim sunucusuna bağlanır.</li>
+    <li><strong>Varsayılan açık deniz görevini izle.</strong> Başlatıcı kartsız kipte <code>scenarios/gorev-acik-su-sil.toml</code>, kartlı kipte <code>scenarios/gorev-acik-su-hil.toml</code> senaryosunu yükler. İkisi de 600 saniyelik açık deniz görevidir ve araç görevi kendiliğinden yürütür:
+      <ul>
+        <li>1. saniyede senaryodaki görev öğeleri karta yüklenir.</li>
+        <li>10. saniyede <code>ARM</code>, 10,5. saniyede <code>AUTO</code> komutu senaryo olayı olarak verilir ve araç göreve başlar.</li>
+        <li>Öğe 0: Yüzeyde kuzeye 8 m kısa seyir (0,4 m/s).</li>
+        <li>Öğe 1: Bulunduğu yerde 3 m derinliğe dalış (0,2 m/s).</li>
+        <li>Öğeler 2–9: 3 m derinlikte dört köşeli (A–B–C–D) kare güzergâhta iki tur.</li>
+        <li>Öğe 10: Yüzeye çıkış (0,2 m/s); görev tamamlanınca araç 590. saniyedeki <code>DISARM</code> olayına kadar yüzeyde bekler.</li>
+      </ul>
+      <p>Deniz tabanı 6 m derinliktedir; araç 3 m'de seyrederken sonar tabanı yaklaşık 3 m aşağıda görür. Başka bir bilgisayarda kartsız SIL koşusunda (<code>--sil-hiz 0</code>) ölçülen tek örnekte araç 41,7 s'de 0,5 m derinliği geçmiş, 53,7 s'de 2,8 m'ye ulaşmış ve 418 s'de yüzeye çıkmıştır; bu süreler HIL kipinde ve hedef Windows bilgisayarında ölçülmemiştir.</p>
+    </li>
+    <li><strong>Paneller arasında gez.</strong> Üstteki sekmelere tıklayarak aynı koşuyu farklı açılardan izle. Sekme değiştirince çalışan simülasyon kesilmez; yeni panel mevcut bağlantıyı açıp canlı akışa katılır.</li>
+    <li><strong>Koşuyu durdur ya da bitmesini bekle.</strong> Koşuyu 600 saniye dolmadan kesmek istersen çalıştırma şeridinde <strong>Durdur</strong> düğmesine tıkla. Çalıştırma durumu <code>DURDURULDU</code> olur, sim zamanı durur ve <strong>Başlat</strong> kapalı kalır. 600 saniye dolduğunda durum kendiliğinden <code>BİTTİ</code> olur.</li>
+    <li><strong>Yeni koşu için sıfırla.</strong> Aynı senaryoyu baştan koşmak için <strong>Sıfırla</strong> düğmesine tıkla. Sim dünyası başlangıç durumuna döner, durum <code>YÜKLENDİ</code> olur ve <strong>Başlat</strong> düğmesi yeniden açılır. Yeni bir koşu için tekrar <strong>Başlat</strong>'a tıkla.</li>
+  </ol>
+
+  <h2>Hangi panelde ne izlenir</h2>
+  <p>Her panel aynı sim sunucusundan kendi uzmanlık alanındaki veriyi gösterir. İlk turda özellikle ilk dört paneli gezerek sistemin bütününü görebilirsin:</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Sekme</th>
+        <th>Ne izlenir / yapılır</th>
+        <th>En yararlı olduğu an</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>01 Durum</strong></td>
+        <td>Derinlik, yön, hız, güç, iticiler, kart sağlığı, gerçek zaman sayaçları, ön denetim ve olay günlüğü.</td>
+        <td>Koşuyu başlatırken, kart sağlığını ve zamanlamayı denetlerken.</td>
+      </tr>
+      <tr>
+        <td><strong>02 Grafik</strong></td>
+        <td>Seçilen 15 büyüklüğün zaman serileri; yer gerçeği, kart kestirimi ve sensör ölçümü karşılaştırması.</td>
+        <td>Dalış eğrisini, kestirim sapmasını ya da arıza etkisini incelerken.</td>
+      </tr>
+      <tr>
+        <td><strong>03 Harita</strong></td>
+        <td>NED düzleminde yol noktaları, gerçek ve kestirim izi; görev yükleme ve elle kumanda.</td>
+        <td>Kare güzergâhtaki seyri izlerken, yeni görev yüklerken veya elle sürerken.</td>
+      </tr>
+      <tr>
+        <td><strong>04 Sonar</strong></td>
+        <td>Ping360 kutupsal tarama, Ping1D zaman–menzil şeridi ve dibe mesafe.</td>
+        <td>Araç dalışa geçip 3 m derinlikte seyrederken taban yankısını görmek için.</td>
+      </tr>
+      <tr>
+        <td><strong>05 Emniyet</strong></td>
+        <td>Yalnız gösterim; bu kılavuzun kapsamı dışındadır.</td>
+        <td>Kapsam dışı.</td>
+      </tr>
+      <tr>
+        <td><strong>06 Girdiler</strong></td>
+        <td>Sanal acil durdurma ve yer istasyonu komutları (öteki girdiler kapsam dışıdır).</td>
+        <td>Karta <code>set_mode</code>, <code>disarm</code> gibi tekil komut yollarken.</td>
+      </tr>
+      <tr>
+        <td><strong>07 Senaryo</strong></td>
+        <td>Senaryo dosyalarını okuma, A5 doğrulama, yeni senaryo yükleme ve ayrıntılı ön denetim raporu.</td>
+        <td>Başka bir senaryoya geçerken ya da senaryo hatasını incelerken.</td>
+      </tr>
+      <tr>
+        <td><strong>08 Arızalar</strong></td>
+        <td>Sensör, aktüatör ve güç arızaları enjekte etme ve etkin arızaları kaldırma.</td>
+        <td>Koşu sürerken sensör ofseti veya itici arızası denerken.</td>
+      </tr>
+      <tr>
+        <td><strong>09 Kayıtlar</strong></td>
+        <td>Kayıt dosyalarını listeleme, indirme, silme ve tüm panellerde kayıttan izleme.</td>
+        <td>Biten bir koşuyu geriye dönük incelerken veya <code>.mcap</code> indirirken.</td>
+      </tr>
+      <tr>
+        <td><strong>10 Parametreler</strong></td>
+        <td>Kartın 219 parametresini okuma, yeni değer uygulama ve kalıcı belleğe kaydetme.</td>
+        <td>Kontrol veya kestirim parametrelerini gözden geçirip değiştirirken.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Çalıştırma düğmeleri: hangi durum ve kipte geçerlidir</h2>
+  <p>Çalıştırma şeridindeki düğmelerin etkinliği yalnız sunucunun bildirdiği çalıştırma durumu ve zaman kipine göre belirlenir. Kullanılamayan düğme soluk görünür; imleci üzerine getirdiğinde ya da tıkladığında şeridin sağında kapalı olma nedeni açıkça yazılır. Bağlantı kopukken ya da kayıttan <code>İZLEME</code> sürerken çalıştırma düğmelerinin tamamı kapalıdır.</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Düğme</th>
+        <th>Geçerli durumlar</th>
+        <th>SIL ve HIL farkı</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Başlat</strong></td>
+        <td><code>Yüklendi</code></td>
+        <td>İki kipte de geçerli.</td>
+      </tr>
+      <tr>
+        <td><strong>Duraklat</strong></td>
+        <td><code>Koşuyor</code></td>
+        <td>SIL'de doğrudan duraklatır. HIL'de onay ister ve çalıştırmayı geçersiz kılar.</td>
+      </tr>
+      <tr>
+        <td><strong>Sürdür</strong></td>
+        <td><code>Duraklatıldı</code></td>
+        <td>İki kipte de geçerli.</td>
+      </tr>
+      <tr>
+        <td><strong>Adımla</strong></td>
+        <td><code>Duraklatıldı</code></td>
+        <td>Yalnız SIL'de geçerli (1–10 000 adım; 1 adım = 5 ms). HIL'de kapalı.</td>
+      </tr>
+      <tr>
+        <td><strong>Hız uygula</strong></td>
+        <td><code>Koşuyor</code>, <code>Duraklatıldı</code></td>
+        <td>Yalnız SIL'de geçerli (<code>0</code> = olabildiğince hızlı ya da <code>0,01</code>–<code>100</code>). HIL'de kapalı.</td>
+      </tr>
+      <tr>
+        <td><strong>Durdur</strong></td>
+        <td><code>Hazırlanıyor</code>, <code>Koşuyor</code>, <code>Duraklatıldı</code></td>
+        <td>İki kipte de geçerli.</td>
+      </tr>
+      <tr>
+        <td><strong>Sıfırla</strong></td>
+        <td><code>Boş</code> ve <code>İzleme</code> dışındaki tüm durumlar</td>
+        <td>İki kipte de geçerli.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <aside class="uyari"><strong>Dikkat.</strong> HIL kipinde (<code>hil_1x</code> ve <code>hil_bariyer</code>) zaman gerçek karta bağlı aktığı için hız değiştirilemez (yalnız 1×) ve adımlama yapılamaz. HIL kipinde <strong>Duraklat</strong> düğmesine bastığında tarayıcı şu onayı açar: <em>"HIL kipinde duraklatma çalıştırmayı zamanlama bakımından geçersiz kılar (hil_duraklatma). Yine de duraklatılsın mı?"</em> Onaylarsan koşu duraklatılır ve <strong>Geçerlilik</strong> hücresi <code>GEÇERSİZ</code> (<code>hil_duraklatma</code>) olarak işaretlenir.</aside>
+
+  <aside class="ipucu"><strong>İpucu.</strong> SIL kipinde uzun bir görevi hızla geçmek için <strong>Hız uygula</strong> kutusuna örneğin <code>5</code> yazıp <strong>Hız uygula</strong>'ya basabilir ya da <code>0</code> girerek olabildiğince hızlı koşturabilirsin. İncelemek istediğin ana gelince <code>1</code> girip gerçek zamana dön ya da <strong>Duraklat</strong> ardından <strong>Adımla</strong> (ör. <code>10</code> × 5 ms = 50 ms) ile adım adım ilerle.</aside>
+</section>
+
+<section class="bolum" id="ortak">
+  <h1>Her panelde ortak olanlar</h1>
+  <p class="giris">On panelin her biri aynı üst kabuk içinde açılır. Sekme çubuğu, durum şeridi, çalıştırma denetimi, acil durdurma şeridi ve erişim jetonu davranışı tüm panellerde aynıdır.</p>
+
+  <h2>Üst çubuk ve sekmeler</h2>
+  <p>En üstteki çubuğun solunda <strong>İDA Laboratuvar</strong> logosu yer alır; tıklandığında kök panel listesi sayfasına (<code>/</code>) döner ve adresin <code>#erisim=</code> jetonunu korur. Ortada <strong>01 Durum</strong>'dan <strong>10 Parametreler</strong>'e kadar on sekme bulunur; açık olan panel vurgulanır, diğer sekmelerin üzerine gelindiğinde o panelin kısa açıklaması görünür.</p>
+  <p>Çubuğun en sağında olağan çalışmada hiçbir rozet görünmez. Yalnız geliştirme amaçlı sahte A3 sunucusuna bağlanıldığında kırmızı/turuncu bir <strong>SAHTE VERİ</strong> rozeti belirir; bu rozet değerlerin gerçek fizikten değil basit bir kinematik senaryodan geldiğini belirtir.</p>
+
+  <h2>Durum şeridi ve bağlantı kopması</h2>
+  <p>Sekmelerin hemen altındaki durum şeridi sunucudan gelen canlı <code>calistirma/durum</code> ve <code>sayac/gercek_zaman</code> akışlarını gösterir. Her hücre yalnız sunucunun bildirdiği değeri yansıtır; panel kendi başına tahmin yapmaz.</p>
+
+  <dl class="terimler">
+    <dt>Bağlantı</dt>
+    <dd>Altı durumdan birini gösterir: <code>BAĞLI</code> (yeşil nokta; sunucu küçük sürüm ya da katalog uyarısı bildirdiyse yanında <code>⚠</code> ile uyarı metni), <code>BAĞLANIYOR</code> (yanıp sönen sarı nokta), <code>KOPUK</code> (yanıp sönen kırmızı nokta, deneme sayısı ve sonraki denemeye kalan saniye), <code>ERİŞİM YOK</code> (<code>jeton geçersiz</code>), <code>SÜRÜM</code> (protokol sürüm uyuşmazlığı) ve <code>KAPALI</code>.</dd>
+    <dt>Çalıştırma</dt>
+    <dd>Sunucunun bildirdiği koşu durumu: <code>BOŞ</code>, <code>YÜKLENDİ</code>, <code>HAZIRLANIYOR</code> (mavi vurgu), <code>KOŞUYOR</code> (yeşil), <code>DURAKLATILDI</code> (sarı), <code>BİTTİ</code>, <code>DURDURULDU</code>, <code>HATA</code> (kırmızı) veya <code>İZLEME</code> (mavi vurgu).</dd>
+    <dt>Zaman kipi</dt>
+    <dd>Çalıştırma kipi: <code>SIL</code>, <code>HIL 1×</code>, <code>HIL bariyer</code> ya da tekrar kipleri (<code>Tekrar · fizik</code>, <code>Tekrar · girdi</code>, <code>Tekrar · yeniden kurma</code>). Senaryo yüklü değilse <code>—</code> görünür.</dd>
+    <dt>Sim zamanı</dt>
+    <dd>Son durum çerçevesinin simülasyon zamanı. Kayıttan izleme sürerken oynatılan kayıttaki anlık konumu gösterir.</dd>
+    <dt>Çarpan</dt>
+    <dd>İlk sayı gerçekleşen simülasyon hız çarpanını (ör. <code>1,00×</code>), altındaki küçük yazı hedeflenen çarpanı (<code>hedef 1,00×</code> veya <code>hedef azami</code>) verir.</dd>
+    <dt>Geçerlilik</dt>
+    <dd><code>GEÇERLİ</code> (yeşil) ya da <code>GEÇERSİZ</code> (kırmızı). Geçersizse yanında bit maskesinden çözülen neden kodları (ör. <code>parti_kacirildi</code>, <code>son_tarih_kacirildi</code>, <code>sim_gecikmesi</code>, <code>cagri_cakismasi</code>, <code>hil_duraklatma</code>, <code>sonar_gec</code>) yazılır; tam liste hücrenin üzerine gelince ipucunda da görünür.</dd>
+    <dt>Gerçek zaman · kaçırılan adım</dt>
+    <dd>Gecikmesi en az bir fizik adımı olan adım sayısı; yanında <code>ihlal</code> (son tarih ihlali) ve <code>azami</code> (en büyük adım gecikmesi). HIL kiplerinde sıfırdan büyük kaçırılan adım kırmızı görünür; SIL kipinde tanısal olduğundan gri kalır. Üzerine gelince kaçırılan parti ve bariyer bekleme sayıları da ipucunda çıkar.</dd>
+    <dt>A1 oturumu</dt>
+    <dd>Kart ile simülatör arasındaki oturumun durumu: <code>KAPALI</code>, <code>EL SIKIŞMA</code>, <code>HAZIR</code>, <code>KOŞUYOR</code> veya <code>KOPUK</code>. SIL kipinde uygulanmadığı için hücre gizlenir.</dd>
+    <dt>Çalıştırma kimliği</dt>
+    <dd>Çalıştırmanın benzersiz <code>run_id</code> kodu. Dar pencerede kısaltılırsa tam değer hücrenin üzerine gelince görünür.</dd>
+  </dl>
+
+  <p>Bağlantı daha önce kurulmuşken koparsa durum şeridi soluklaşır ve sağ altta kırmızı ışıklı bir uyarı bandı açılır: <em>"Sim sunucusuyla bağlantı koptu; ekrandaki değerler bayat. Yeniden deneme … s içinde."</em> Beklemek istemezsen bandın üzerindeki <strong>Şimdi dene</strong> düğmesine tıklayarak hemen yeniden bağlanma denemesi başlatabilirsin.</p>
+
+  <h2>Çalıştırma şeridi</h2>
+  <p>Durum şeridinin altındaki <strong>Çalıştırma</strong> satırında <strong>Başlat</strong>, <strong>Duraklat</strong>, <strong>Sürdür</strong>, <strong>Adımla</strong> (yanında adım sayısı kutusu ve <code>× 5 ms</code> birimi), <strong>Hız uygula</strong> (yanında çarpan kutusu ve <code>× (0 = azami)</code> etiketi), <strong>Durdur</strong> ve <strong>Sıfırla</strong> yer alır.</p>
+  <p>Panellerde iyimser gösterim yoktur: bir düğmeye basmak üstteki durum şeridini kendiliğinden değiştirmez. İsteğin yaşam döngüsü şeridin sağındaki komut satırında ayrı izlenir:</p>
+  <ul>
+    <li><code>gönderiliyor</code> — HTTP isteği sunucuya yollanıyor.</li>
+    <li><code>kuyrukta · uygulanmadı</code> — Sunucu isteği kuyruğa aldı (HTTP 202), henüz çalıştırmaya uygulanmadı.</li>
+    <li><code>uygulandı (adım N)</code> — Sunucu komutu N. adımda uyguladığını bildirdi; durum şeridi sunucu yeni durumu yayınlayınca güncellenir.</li>
+    <li><code>reddedildi: &lt;neden&gt;</code> — Sunucu komutu reddetti (örneğin başka bir pencere durumu az önce değiştirdiyse).</li>
+    <li><code>sonuç bilinmiyor: &lt;neden&gt;</code> — Yanıt süre sınırında gelmedi ya da bağlantı koptu; sonuç sonradan öğrenilirse kayıt düzelir.</li>
+  </ul>
+  <p>Birden fazla komut gönderildiğinde sağda <code>· önceki: N</code> yazar; komut satırının üzerine gelindiğinde son 8 komutun saatli geçmişi görünür. Adım sayısı <code>1</code>–<code>10 000</code> aralığında bir tamsayı, hız çarpanı ise <code>0</code> veya <code>0,01</code>–<code>100</code> arasında bir sayı (virgül ya da nokta ile) olmalıdır; kural dışı girişte komut sunucuya gönderilmez ve hata iletisi şeridin sağında belirir.</p>
+
+  <h2>Acil durdurma şeridi</h2>
+  <p>Üst bloğun en altında kırmızı <strong>ACİL DURDUR</strong> düğmesi, onun yanında sunucudan gelen acil durdurma göstergesi ve en sağda son acil durdurma isteğinin sonuç satırı bulunur.</p>
+  <ul>
+    <li><strong>Ne yapar:</strong> <strong>ACİL DURDUR</strong> düğmesi sanal acil durdurmayı basılı duruma geçirir (emniyeti artıran yön). Tek adımdır ve onay istemez. Klavye kısayolu yoktur; yalnız fare ile tıklanarak etkinleştirilir.</li>
+    <li><strong>Gösterge nasıl güncellenir:</strong> Düğmeye basmak göstergeyi kendiliğinden değiştirmez. Gösterge yalnız sunucunun <code>emniyet/girdiler</code> kanalından gelen çerçeveyle değişir.</li>
+  </ul>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Gösterge yazısı</th>
+        <th>Renk</th>
+        <th>Anlamı</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>sunucu: serbest</code></td>
+        <td>Yeşil</td>
+        <td>Sunucu canlı acil durdurmanın serbest olduğunu bildiriyor.</td>
+      </tr>
+      <tr>
+        <td><code>sunucu: basılı</code> (kısıtlayan durum)</td>
+        <td>Kırmızı</td>
+        <td>Sunucu canlı acil durdurmanın basılı (etkin) olduğunu bildiriyor.</td>
+      </tr>
+      <tr>
+        <td><code>sunucu: durum henüz gelmedi</code></td>
+        <td>Sarı (uyarı)</td>
+        <td>Sunucudan henüz <code>emniyet/girdiler</code> çerçevesi gelmedi.</td>
+      </tr>
+      <tr>
+        <td><code>… · BAYAT (bağlantı yok)</code></td>
+        <td>Sarı (uyarı)</td>
+        <td>Telemetri bağlantısı kopuk; gösterilen son değer artık bayat.</td>
+      </tr>
+      <tr>
+        <td><code>KAYITTAN (canlı durum değil): kayıtta …</code></td>
+        <td>Sarı (uyarı)</td>
+        <td>Kayıttan izleme sırasında kayıttaki değer gösteriliyor; canlı durum değildir ve canlı renklerini almaz.</td>
+      </tr>
+      <tr>
+        <td><code>sunucu (izleme öncesi son canlı değer): …</code></td>
+        <td>Sarı (uyarı)</td>
+        <td>İzleme sürerken sunucu canlı emniyet çerçevesi yayınlamıyor; ekrandaki değer izleme öncesinden kalma.</td>
+      </tr>
+      <tr>
+        <td><code>kayıttan izleme: canlı durum bildirilmiyor</code></td>
+        <td>Sarı (uyarı)</td>
+        <td>İzleme sürüyor ve elde emniyet çerçevesi yok.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p><strong>ACİL DURDUR</strong> düğmesi kayıttan izleme sırasında ve WebSocket telemetri bağlantısı kopukken de basılabilir kalır:</p>
+  <ul>
+    <li><strong>İzleme sırasında basılırsa:</strong> İstek yine sunucuya gider; sunucu izleme sırasında reddederse sonuç satırı <code>UYGULANMADI</code> yazar.</li>
+    <li><strong>WebSocket kopukken basılırsa:</strong> Basış telemetri soketinin durumuna bakmadan isteği hemen HTTP üzerinden gönderir. Sonuç canlı olaydan ya da <code>GET /komutlar/{komut_no}</code> sorgusundan doğrulanır; doğrulanamazsa sonuç satırı <code>GÖNDERİLDİ, SONUÇ DOĞRULANMADI</code> yazar, hiçbir zaman <code>UYGULANDI</code> yazmaz. Soket kopuk olduğu sürece gösterge <code>BAYAT</code> kalır.</li>
+    <li><strong>İstek hiç gönderilemezse:</strong> Sayfa istemci kimliğini kısa aralıklı denemelerde alamazsa istek sunucuya hiç gitmemiştir. Sonuç satırı kırmızı renkte şu uyarıyı yazar: <code>ACİL DURDURMA GÖNDERİLEMEDİ: &lt;ileti&gt; — acil durdurma İSTENMEDİ, sunucuda hiçbir şey değişmedi. YENİDEN BASIN.</code> Düğme basılabilir kalır; yeniden tıklamak yeni bir deneme zinciri başlatır.</li>
+  </ul>
+
+  <h2>Erişim jetonu ve açılış adresi</h2>
+  <p>Sim sunucusu her başlatıldığında 64 onaltılık karakterlik yeni bir erişim jetonu üretir ve açılış adresini <code>http://127.0.0.1:47100/#erisim=&lt;jeton&gt;</code> biçiminde yazar. Jeton adresin <code>#</code> (fragment) parçasındadır; tarayıcı bunu sayfa URL'si içinde tutar, HTTP adres satırıyla sunucuya göndermez ve paneller arasında sekme değiştirdikçe bağlantılara kendiliğinden aktarır.</p>
+
+  <aside class="uyari"><strong>Dikkat.</strong> Erişim jetonu içeren açılış adresini başkalarıyla paylaşma; ekran görüntüsü ya da günlük paylaşırken adres çubuğundaki <code>#erisim=</code> parçasını gizle. Sim sunucusunu kapatıp yeniden açtığında eski tarayıcı sekmeleri <strong>Erişim reddedildi</strong> (<em>"Jeton geçersiz. Sim sunucusu her başlatmada yeni jeton üretir; sunucunun yazdığı son açılış adresini kullanın."</em>) ekranına düşer; bu durumda terminalde yazılan yeni adresi aç. Adreste jeton hiç yoksa <strong>Erişim jetonu yok</strong>, panel derlemesi sunucuyla uyumsuzsa <strong>A3 sürüm uyuşmazlığı</strong> ekranı görünür.</aside>
+</section>
+
+<section class="bolum" id="panel-01">
+  <h1>Panel 01 – Durum</h1>
+  <p class="giris"><strong>Durum</strong> paneli (<code>Araç ve sistem</code>), aracın anlık kinematik durumunu, güç ve itici çıkışlarını, STM32 kartının sağlık bitlerini, gerçek zaman sayaçlarını, etkin arızaları, ön denetim maddelerini ve olay günlüğünü tek ekranda toplar.</p>
+
+  <figure>
+    <img src="gorsel/panel-01-durum.jpg" alt="Panel 01 Durum ekran görüntüsü: yedi bilgi kartı">
+    <figcaption>Panel 01 – Durum: Araç, Güç ve iticiler, Kart sağlığı, Gerçek zaman ve bağlantı, Etkin arızalar, Ön denetim ve Olay günlüğü kartları.</figcaption>
+  </figure>
+
+  <h2>Ekrandaki kartlar ve anlamları</h2>
+
+  <h3>Araç</h3>
+  <p>Kart başlığının sağında iki rozet bulunur: otopilot kipi (<code>KİP INIT</code>, <code>DISARMED</code>, <code>MANUAL</code>, <code>STABILIZE</code>, <code>DEPTH_HOLD</code>, <code>STATION_KEEP</code>, <code>GUIDED</code>, <code>AUTO</code> ya da <code>KİP ?</code>) ve motor silahlılık durumu (<code>SİLAHLI</code>, <code>SİLAHSIZ</code> ya da <code>ARM ?</code>). Bu rozet otopilotun motor silahlandırmasını (<em>arm</em> durumunu) gösterir. Kayıttan izleme sırasında kart başlığında <code>KAYITTAN · canlı durum değil</code>, izleme bittikten sonra canlı veri gelmediyse <code>CANLI DEĞER YOK</code> rozeti çıkar.</p>
+  <p>Kart içindeki sekiz okumanın üst satırı simülatörün <strong>yer gerçeği</strong> değerini, alt satırı <strong>kart kestirimi</strong> değerini (<code>kart …</code>) gösterir:</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Okuma</th>
+        <th>Birim</th>
+        <th>Ne gösterir</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Derinlik</strong></td>
+        <td>m</td>
+        <td>Gerçek derinlik ve kartın kestirdiği derinlik.</td>
+      </tr>
+      <tr>
+        <td><strong>Yön</strong></td>
+        <td>°</td>
+        <td>Pruva açısı ([0, 360) derece; kuzey 0°, doğu 90°).</td>
+      </tr>
+      <tr>
+        <td><strong>Yatay hız</strong></td>
+        <td>m/s</td>
+        <td>NED yatay hız büyüklüğü (kuzey ve doğu bileşenlerinin bileşkesi).</td>
+      </tr>
+      <tr>
+        <td><strong>Dikey hız</strong></td>
+        <td>m/s</td>
+        <td>İşaretli dikey hız (aşağı yön artı).</td>
+      </tr>
+      <tr>
+        <td><strong>Yatış / yunuslama</strong></td>
+        <td>°</td>
+        <td>Gövde yatış (roll) ve yunuslama (pitch) açıları.</td>
+      </tr>
+      <tr>
+        <td><strong>Konum farkı</strong></td>
+        <td>m</td>
+        <td>Kestirim ile yer gerçeği arasındaki 3B uzaklık (<code>kestirim − gerçek, 3B</code>). Düşey fark 1 m'yi aşarsa kırmızı (geçersiz), düşey fark eşik altındayken yatay fark 5 m'yi aşarsa sarı (uyarı) renge döner.</td>
+      </tr>
+      <tr>
+        <td><strong>Kütle durumu</strong></td>
+        <td>—</td>
+        <td>Fizik modelindeki gövde kütle durumu (<code>İki torpido</code>, <code>Bir torpido</code>, <code>Boş</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>Kestirim</strong></td>
+        <td>—</td>
+        <td>Kart kestiriminin geçerliliği (<code>Geçerli</code>, <code>Geçersiz</code>, <code>Bilinmiyor</code>) ve kart zaman damgası (<code>kart t</code>).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Güç ve iticiler</h3>
+  <p>Üst satırda bataryanın <strong>Bara gerilimi</strong> (V), <strong>Paket akımı</strong> (A) ve <strong>Şarj</strong> (% — alt satırda kartın bildirdiği <code>kart … %</code>) değerleri yer alır. Altında <strong>T1</strong>–<strong>T8</strong> sekiz itici çubuğu bulunur: orta çizgi sıfır noktasıdır; bir katman normalleştirilmiş istek <code>u ∈ [−1, 1]</code> değerini, diğer katman üretilen itkinin azami itkiye oranını gösterir. Çubukların altında Newton (<code>N</code>) cinsinden anlık itki yazar; bir itici sütununun üzerine gelindiğinde <code>istek u</code>, <code>itki</code> ve <code>akım</code> ayrıntıları ipucunda görünür. İstek büyüklüğü <code>0,25</code>'in üzerindeyken üretilen itki isteğin %60'ından küçük kalırsa o itici sütunu zayıf olarak işaretlenir.</p>
+
+  <h3>Kart sağlığı</h3>
+  <p>Kart çekirdeğinin sekiz sağlık bitini LED'lerle gösterir:</p>
+  <ul>
+    <li><code>core_ok</code> ve <code>data_ok</code>: Sağlıklı durumda <code>1</code> (yeşil); <code>0</code> olursa kırmızıya döner.</li>
+    <li><code>imu_rejected</code>, <code>imu_lag</code>, <code>input_dropped</code>, <code>narrowed</code>, <code>sample_conflict</code>, <code>bg_bad_input</code>: Normalde <code>0</code> (nötr); <code>1</code> olursa sarı (uyarı) yanar.</li>
+  </ul>
+  <p>LED'lerin altında tanısal <strong>Adım süresi</strong> (<code>µs</code>), <strong>Açılış sayacı</strong> ve 22 çekirdek sayacının özeti bulunur. Sayaçların tümü sıfırsa <code>22 çekirdek sayacının hepsi sıfır.</code> yazar; herhangi biri artarsa yalnız sıfır olmayan sayaçlar ad ve değerleriyle listelenir.</p>
+
+  <h3>Gerçek zaman ve bağlantı</h3>
+  <p>On satırlık tanı tablosudur: <strong>Kaçırılan adım</strong>, <strong>Son tarih ihlali</strong>, <strong>Azami adım gecikmesi</strong>, <strong>Kaçırılan parti</strong>, <strong>Bariyer bekleme</strong>, <strong>A1 oturumu</strong> (oturum numarasıyla birlikte; SIL'de <code>uygulanamaz (SIL)</code>), <strong>Emülatör kuyruğu (araç→yer)</strong> (bayt), <strong>Bu bağlantı: ezilen / düşen</strong> (yavaş istemcide sunucunun ezdiği durum ve düşürdüğü dizi çerçeveleri), <strong>İstemci: bozuk / geçersiz alan</strong> (tarayıcı çözücüsünün sayaçları) ve <strong>Yeniden bağlanma</strong> (bu sekmenin yeniden bağlanma sayısı).</p>
+
+  <h3>Etkin arızalar, Ön denetim ve Olay günlüğü</h3>
+  <ul>
+    <li><strong>Etkin arızalar:</strong> Başlıktaki rozet etkin arıza sayısını verir; tablo <code>Kimlik</code>, <code>Sınıf</code>, <code>Tür</code> ve <code>Hedef</code> sütunlarını listeler. Satırın üzerine gelince arızanın kaynağı (<code>senaryo</code> / <code>elle</code>) ve başlangıç–bitiş adımları görünür. Arıza yoksa <code>Etkin arıza yok</code> yazar.</li>
+    <li><strong>Ön denetim:</strong> Başlıktaki rozet <code>GEÇTİ</code> (yeşil), <code>KALDI</code> (kırmızı) ya da <code>YOK</code> gösterir. Altta her ön denetim maddesi (<code>senaryo_gecerli</code>, <code>kayit_disk_alani</code>, <code>surum_uyumu</code>, <code>kontrol_hizi</code>, <code>a1_bant_payi</code> vb.) LED'i ve durumu (<code>geçti</code>, <code>kaldı</code>, <code>uyarı</code>, <code>atlandı</code>) ile sıralanır. Yeni senaryo yüklendiğinde kart temizlenir ve <strong>Başlat</strong> sonrasında yeniden dolar.</li>
+    <li><strong>Olay günlüğü:</strong> En yeni olay en üstte olmak üzere en çok 300 olay tutar (panel ilk bağlandığında sunucudan son 200 geçmiş olayı çeker). Her satırda sim zamanı, önem rozeti (<code>bilgi</code>, <code>uyarı</code>, <code>hata</code>, <code>emniyet</code>), olay türü ve kısa özet yer alır. Yeni çalıştırma başlangıcı <code>yeni çalıştırma</code> ayırıcısıyla belirtilir; kayıttan izleme olaylarının başında <code>KAYITTAN</code> etiketi bulunur.</li>
+  </ul>
+
+  <h2>Nasıl kullanılır</h2>
+  <ol class="adimlar">
+    <li><strong>Koşu öncesi denetim yap.</strong> Panele gir, <strong>Bağlantı</strong>'nın <code>BAĞLI</code> ve <strong>Çalıştırma</strong>'nın <code>YÜKLENDİ</code> olduğunu doğrula.</li>
+    <li><strong>Başlat ve ön denetimi kontrol et.</strong> <strong>Başlat</strong>'a tıkla; <strong>Ön denetim</strong> rozetinin <code>GEÇTİ</code> olduğunu ve <strong>Olay günlüğü</strong>'nde <code>Çalıştırma durumu hazırlanıyor → koşuyor</code> satırının belirdiğini doğrula.</li>
+    <li><strong>Sağlık ve zamanlamayı izle.</strong> <strong>Kart sağlığı</strong>'nda <code>core_ok</code> ve <code>data_ok</code> LED'lerinin yeşil kaldığını, <strong>Araç</strong> kartında <strong>Kestirim</strong>'in <code>Geçerli</code> olduğunu ve HIL'de <strong>Kaçırılan adım</strong>'ın <code>0</code> kaldığını gözle.</li>
+    <li><strong>İtici ve güç tepkisini takip et.</strong> Araç 10. saniyede silahlanıp <code>AUTO</code> kipine geçtiğinde <code>SİLAHLI</code> rozetini, <code>T1</code>–<code>T8</code> çubuklarının hareketini ve <strong>Paket akımı</strong> artışını izle.</li>
+  </ol>
+
+  <aside class="not"><strong>Not.</strong> <strong>Durum</strong> paneli salt gözlem amaçlıdır; üstteki ortak çalıştırma ve acil durdurma şeritleri dışında veri değiştiren düğme içermez. <strong>Ön denetim</strong> <code>KALDI</code> verirse ayrıntılı ölçülen değer ve sınırları görmek için <strong>07 Senaryo</strong> panelindeki <strong>Ön denetim raporu</strong> kartına geç.</aside>
+</section>
+
+<section class="bolum" id="panel-02">
+  <h1>Panel 02 – Grafik</h1>
+  <p class="giris"><strong>Grafik</strong> paneli (<code>Canlı grafikler</code>), seçilen araç, güç, itici ve sonar büyüklüklerini sim zamanına göre canlı eğriler olarak çizer. Yer gerçeği, kart kestirimi ve sensör ölçümü ayrı renk ve çizgi biçimiyle üst üste gösterilir.</p>
+
+  <figure>
+    <img src="gorsel/panel-02-grafik.jpg" alt="Panel 02 Grafik ekran görüntüsü: solda büyüklük seçici, sağda üç canlı grafik">
+    <figcaption>Panel 02 – Grafik: solda Büyüklükler listesi, üstte pencere uzunluğu ile Dondur düğmesi ve sağda Derinlik, Yön (pruva) ve Yatay hız grafikleri.</figcaption>
+  </figure>
+
+  <h2>Ekrandaki bölümler ve anlamları</h2>
+  <p>Panel iki ana alandan oluşur: solda <strong>Büyüklükler</strong> seçim listesi, sağda zaman penceresi çubuğu ve seçilen her büyüklük için birer grafik kartı. Varsayılan olarak <strong>Derinlik</strong>, <strong>Yön (pruva)</strong> ve <strong>Yatay hız</strong> seçilidir; seçimlerin ve pencere uzunluğun tarayıcıda saklanır.</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Grup</th>
+        <th>Büyüklük ve birim</th>
+        <th>Çizilen seriler</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Konum ve yönelim</strong></td>
+        <td><code>Derinlik</code> (m)</td>
+        <td>Yer gerçeği, kart kestirimi, basınç sensörü (<code>ρ = 1000 kg/m³</code> varsayımı). Eksen aşağı artar.</td>
+      </tr>
+      <tr>
+        <td><strong>Konum ve yönelim</strong></td>
+        <td><code>Kuzey konumu</code> (m), <code>Doğu konumu</code> (m)</td>
+        <td>Yer gerçeği ve kart kestirimi.</td>
+      </tr>
+      <tr>
+        <td><strong>Konum ve yönelim</strong></td>
+        <td><code>Yön (pruva)</code> (°), <code>Yatış</code> (°), <code>Yunuslama</code> (°)</td>
+        <td>Yer gerçeği ve kart kestirimi.</td>
+      </tr>
+      <tr>
+        <td><strong>Hız</strong></td>
+        <td><code>Yatay hız</code> (m/s)</td>
+        <td>Yer gerçeği, kart kestirimi ve DVL (dibe göre, sensör çerçevesi).</td>
+      </tr>
+      <tr>
+        <td><strong>Hız</strong></td>
+        <td><code>Dikey hız (aşağı +)</code> (m/s)</td>
+        <td>Yer gerçeği ve kart kestirimi.</td>
+      </tr>
+      <tr>
+        <td><strong>İticiler ve güç</strong></td>
+        <td><code>İtici isteği u</code> (—), <code>İtici itkisi</code> (N)</td>
+        <td>Sekiz itici (<code>T1</code>–<code>T8</code>) ayrı renklerde.</td>
+      </tr>
+      <tr>
+        <td><strong>İticiler ve güç</strong></td>
+        <td><code>Bara gerilimi</code> (V), <code>Paket akımı</code> (A)</td>
+        <td>Yer gerçeği ve batarya ölçer.</td>
+      </tr>
+      <tr>
+        <td><strong>İticiler ve güç</strong></td>
+        <td><code>Şarj durumu</code> (%)</td>
+        <td>Yer gerçeği ve kartın bildirdiği şarj.</td>
+      </tr>
+      <tr>
+        <td><strong>Sonar</strong></td>
+        <td><code>Ping1D dibe mesafe</code> (m), <code>Ping1D güven</code> (0–1)</td>
+        <td>Ping1D ölçümü (satır zamanı: darbe gönderimi).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>Grafiklerin üstündeki şeritte şu denetimler yer alır:</p>
+  <ul>
+    <li><strong>Pencere</strong> (<strong>10 s</strong>, <strong>30 s</strong>, <strong>1 dk</strong>, <strong>2 dk</strong>, <strong>5 dk</strong>): Yatay sim zamanı ekseninin genişliğini seçer (varsayılan <strong>1 dk</strong>).</li>
+    <li><strong>Dondur</strong>: Çizimi o anda durdurur; arka planda veri tampona toplanmaya devam eder. Yeniden tıklandığında çizim kaldığı yerden güncellenir.</li>
+    <li><strong>Seri renk açıklaması:</strong> Sağda <code>yer gerçeği</code> (kalın düz çizgi, en üstte çizilir), <code>kart kestirimi</code> (kesik çizgi) ve <code>sensör ölçümü</code> (ince çizgi) renk anahtarları bulunur.</li>
+  </ul>
+
+  <h2>Nasıl kullanılır</h2>
+  <ol class="adimlar">
+    <li><strong>İzlemek istediğin büyüklükleri seç.</strong> Soldaki <strong>Büyüklükler</strong> listesinde kutuları işaretle ya da kaldır. Hiçbiri seçili değilse sağ alanda <em>"Soldan en az bir büyüklük seçin."</em> yazar.</li>
+    <li><strong>Zaman penceresini ayarla.</strong> Hızlı salınımları incelemek için <strong>10 s</strong> veya <strong>30 s</strong>, uzun dalış–seyir davranışını görmek için <strong>2 dk</strong> veya <strong>5 dk</strong> seç.</li>
+    <li><strong>Sayısal değer oku.</strong> Fare imlecini bir grafik üzerinde gezdir; kart başlığındaki lejant, imlecin bulunduğu sim zamanındaki her serinin anlık sayısal değerini canlı gösterir.</li>
+    <li><strong>Ayrıntı incelemek için dondur.</strong> Hızlı geçen bir olayı (örneğin bir arıza anını) rahatça okumak için <strong>Dondur</strong>'a tıkla, incelemen bitince tekrar tıklayarak canlı akışa dön.</li>
+  </ol>
+
+  <aside class="not"><strong>Not.</strong> Tampon en çok 5 dakika (300 s) ve ölçü başına 40 000 örnek saklar; yeni bir çalıştırma başladığında (<code>run_id</code> değişince) veya kayıttan izleme bittiğinde eğriler kendiliğinden temizlenir. Düşük donanımlı bilgisayarlarda işlemci yükünü azaltmak için çizim yaklaşık 12 kare/s ile sınırlıdır ve sekme arka plandayken çizim durur.</aside>
+
+  <aside class="ipucu"><strong>İpucu.</strong> <strong>Derinlik</strong> grafiğindeki <code>basınç sensörü</code> eğrisi sabit tatlı su yoğunluğuyla (<code>ρ = 1000 kg/m³</code>) hesaplanır. Deniz suyu (<code>1025 kg/m³</code>) kullanan açık deniz senaryolarında bu eğrinin yer gerçeğinden biraz farklı çıkması normaldir; kart kestirimi ise senaryodaki <code>SU_RHO</code> parametresini kullandığı için yer gerçeğine yakın seyreder.</aside>
+</section>
+
+<section class="bolum" id="panel-03">
+  <h1>Panel 03 – Harita</h1>
+  <p class="giris"><strong>Harita</strong> paneli, aracın yerel NED (Kuzey–Doğu–Derinlik) düzlemindeki hareketini, kart kestirimi izini ve yüklü senaryonun görev yol noktalarını çizer. Aynı ekrandaki açılır çekmece üzerinden karta yeni görev yükleyebilir ve aracı elle kumanda edebilirsin.</p>
+
+  <figure>
+    <img src="gorsel/panel-03-harita.jpg" alt="Panel 03 Harita ekran görüntüsü: NED ızgarası, görev yol noktaları, araç simgeleri ve Araç bilgi kutusu">
+    <figcaption>Panel 03 – Harita: üstte görev durumu özeti ve harita düğmeleri, ortada NED düzlemi ve yol noktaları, sağda Araç kutusu.</figcaption>
+  </figure>
+
+  <h2>Ekrandaki bölümler ve anlamları</h2>
+  <ul>
+    <li><strong>Görev özeti şeridi (en üstte):</strong> Yüklü senaryodaki görev planı ile karttan gelen görev ilerlemesini birleştirir (ör. <code>Yürütülüyor · öğe 3 / 11 · yol noktası · hedef derinliği 3,0 m</code> veya <code>Tamamlandı</code>). Senaryoda görev yoksa <code>Görev planı yok</code> yazar.</li>
+    <li><strong>Harita denetimleri (sol üst):</strong> <strong>+</strong> (yakınlaştır), <strong>−</strong> (uzaklaştır), <strong>Sığdır</strong> (yol noktalarını, hedefleri, aracı ve izi kadraja alır; <code>Aracı izle</code> açıksa kapatır), <strong>Aracı izle</strong> (aracı haritanın ortasında tutar; haritayı sürükleyince kendiliğinden kapanır) ve <strong>İzleri sil</strong> (yalnız bu pencerede biriken iz çizgilerini temizler).</li>
+    <li><strong>NED harita tuvali:</strong> Kuzey yukarı, doğu sağa bakar. Izgara üzerinde metre cinsinden <code>K</code> (kuzey) ve <code>D</code> (doğu) etiketleri, <code>O</code> orijin işareti, sağ üstte kuzey oku, sağ altta ölçek çubuğu ve fare imlecinin anlık koordinatı (<code>K … D … m</code>) bulunur. Fare tekerleği ve çift tıklama yakınlaştırır; sol tuşla sürükleme haritayı kaydırır.</li>
+    <li><strong>Lejant (sol alt) ve semboller:</strong>
+      <ul>
+        <li><code>yer gerçeği izi</code> — Düz çizgi ve içi dolu araç üçgeni.</li>
+        <li><code>kart kestirimi izi</code> — Kesik çizgi ve içi boş araç üçgeni; gerçek araç ile kestirim arasında ince noktalı fark çizgisi çizilir.</li>
+        <li><code>görev yol noktaları</code> — Noktalı güzergâh çizgisi ve numaralı daireler. Birbirine çok yakın ya da çakışan noktalar tek kümede birleşir (ör. <code>3, 7 · 3,0 m</code>). Tamamlanan öğeler soluklaşır, kartın o an yürüttüğü öğe vurgulu görünür ve araçtan ona yönelme çizgisi uzanır.</li>
+        <li><code>hedef (senaryo)</code> — Senaryoda tanımlı hedef varsa baklava biçiminde ve derinlik etiketiyle gösterilir (varsayılan açık deniz senaryosunda tanımlı hedef yoktur).</li>
+      </ul>
+    </li>
+    <li><strong>Araç kutusu (sağ üst):</strong> <code>Kuzey</code> (m), <code>Doğu</code> (m), <code>Derinlik</code> (m), <code>Yön</code> (°), <code>Hız</code> (m/s) ve <code>Kestirim farkı</code> (m, yatay) değerlerini gösterir; kuzey, doğu ve yön için alt satırda <code>kart …</code> kestirim değeri de yer alır. En altta gerçek izin toplam uzunluğu ve sim zamanı (<code>iz … m · sim …</code>) bulunur.</li>
+    <li><strong>Görev yükle · Elle kumanda (sol üst, açılır çekmece):</strong> Panel açıldığında kapalı gelir. Tıklandığında <strong>Görev yükle</strong> ve <strong>Elle kumanda</strong> adlı iki daraltılabilir alt bölüm açılır.</li>
+  </ul>
+
+  <figure>
+    <img src="gorsel/panel-03-harita-gorev-yukle.jpg" alt="Panel 03 Harita üzerinde açılmış Görev yükle bölümü">
+    <figcaption>Harita panelinde açılmış <strong>Görev yükle · Elle kumanda</strong> çekmecesi: Kaynak seçicisi, Oku ve denetle, Görevi karta yükle ve Son yükleme alanı.</figcaption>
+  </figure>
+
+  <h2>Görev yükle nasıl kullanılır</h2>
+  <p><strong>Görev yükle</strong> bölümü, yüklü senaryodaki görev öğelerini ya da yapıştırdığın bir JSON öğe listesini tek bir <code>mission_upload</code> yer istasyonu komutu olarak karta gönderir. Ağ geçidi <code>MISSION_BEGIN</code>, öğeler ve <code>MISSION_END</code> iletilerini sırayla, her birinin <code>ACCEPTED</code> yanıtını bekleyerek karta aktarır.</p>
+
+  <ol class="adimlar">
+    <li><strong>Canlı koşunun açık olduğunu doğrula.</strong> Görev yükleme yalnız canlı bir çalıştırma (<code>hazırlanıyor</code>, <code>koşuyor</code> veya <code>duraklatıldı</code>) varken ve tekrar oynatma kipi açık değilken yapılabilir.</li>
+    <li><strong>Çekmeceyi ve bölümü aç.</strong> <strong>Görev yükle · Elle kumanda</strong> başlığına, ardından <strong>Görev yükle</strong> başlığına tıkla.</li>
+    <li><strong>Kaynak seç.</strong> <strong>Kaynak</strong> seçicisinden <code>Yüklü senaryonun görevi</code> ya da <code>Yapıştırılan öğe listesi (JSON)</code> seçeneğini seç. İkinci seçeneği seçtiğinde açılan metin kutusuna öğe dizisini (ya da <code>{"items":[…]}</code> nesnesini) yapıştır.</li>
+    <li><strong>Oku ve denetle.</strong> <strong>Oku ve denetle</strong> düğmesine tıkla. Panel öğe sayısını, öğe türlerini, en derin noktayı, ilk ve son öğeyi önizleme kutusunda gösterir. Hata varsa kırmızı kutuda sıralanır ve <strong>Görevi karta yükle</strong> kapalı kalır.</li>
+    <li><strong>Karta yükle ve sonucu bekle.</strong> Önizleme temizse <strong>Görevi karta yükle</strong> düğmesine tıkla. <strong>Son yükleme</strong> alanındaki rozet sırayla <code>GÖNDERİLİYOR</code>, <code>KUYRUKTA</code> ve <code>KARTIN YANITI BEKLENİYOR</code> durumlarından geçer. Görev ancak rozet <code>KART KABUL ETTİ</code> olduğunda kabul edilmiş sayılır. Ret gelirse <code>KART REDDETTİ</code> ve başarısız adım numarası görünür; iletiler düşerse <code>KARTA ULAŞMADI</code>, yanıt bekleme eşiği (60 s) aşılırsa <code>SONUÇ BİLİNMİYOR</code> yazar.</li>
+  </ol>
+
+  <aside class="not"><strong>Not.</strong> Senaryodan okunan önizleme, okunduğu andaki senaryo ve çalıştırmaya bağlıdır. Bağlantı koparsa, yeni senaryo yüklenirse ya da başka bir çalıştırmada farklı senaryoya geçilirse önizleme geçersiz olur; yüklemeden önce yeniden <strong>Oku ve denetle</strong> düğmesine basman gerekir. Hiçbir görev yükleme isteği kendiliğinden yinelenmez; önceki yükleme sonuçlanmadan yenisi gönderilmez.</aside>
+
+  <h2>Elle kumanda nasıl kullanılır</h2>
+  <p><strong>Elle kumanda</strong> bölümü karta yalnız <code>manual</code> (altı eksenli gövde komutu) gönderir. Dört eksen kaydırıcısı (−1 ile +1 arası, 0,05 adımlı; her birinin yanında tek tıkla sıfırlayan <strong>0</strong> düğmesi) bulunur:</p>
+  <ul>
+    <li><strong>İleri · X:</strong> <code>− geri · + ileri</code></li>
+    <li><strong>Yan · Y:</strong> <code>− iskele · + sancak</code></li>
+    <li><strong>Dikey · Z:</strong> <code>− yukarı · + aşağı</code></li>
+    <li><strong>Yön · N:</strong> <code>− iskeleye dön · + sancağa dön</code></li>
+  </ul>
+  <p>Bölümün <code>Etkinlik</code> rozetinin <code>ETKİN</code> olması için sunucunun bildirdiği şu koşulların tümü aynı anda sağlanmalıdır: sunucu <code>BAĞLI</code>, çalıştırma <code>KOŞUYOR</code> (tekrar ya da izleme kipi değil), kart kipi <code>MANUAL</code> (ve kart durum çerçevesi taze), kart <code>silahlı</code>, sunucunun bildirdiği canlı acil durdurma <code>serbest</code> ve komut kataloğunda <code>manual</code> mevcut. Herhangi biri eksikse rozet <code>ETKİN DEĞİL</code> yazar ve hemen altında eksik koşul açıkça belirtilir.</p>
+
+  <ol class="adimlar">
+    <li><strong>Ön koşulları hazırla.</strong> Çalıştırmanın <code>KOŞUYOR</code>, kartın <code>SİLAHLI</code> ve kipinin <code>MANUAL</code> olmasını sağla (gerektiğinde <strong>06 Girdiler</strong> panelinden <code>set_mode</code> ile <code>MANUAL</code> seçebilirsin).</li>
+    <li><strong>Eksenleri ve sıklığı ayarla.</strong> Kaydırıcıları istediğin değere çek (kaydırıcıyı oynatmak tek başına komut göndermez). <strong>Sıklık</strong> seçicisinden <code>5 Hz</code>, <code>10 Hz</code> (varsayılan) veya <code>20 Hz</code> seç.</li>
+    <li><strong>Basılı tutarak gönder.</strong> <strong>Basılı tut: gönder</strong> düğmesini basılı tut. Etkinlik rozeti <code>GÖNDERİLİYOR (bu pencere)</code> olur ve alttaki sayaç satırında gönderilen, kuyruğa alınan, reddedilen, atlanan ve düşen istek sayıları canlı artar. İstersen <code>Boşluk tuşu da "gönder" olsun</code> kutusunu işaretleyip odak bu bölümün içindeyken <kbd>Space</kbd> tuşunu da basılı tutabilirsin (kutucuk varsayılan olarak kapalıdır ve metin alanlarında çalışmaz).</li>
+    <li><strong>Bırak ve sıfır doğrulamasını gör.</strong> Düğmeyi ya da tuşu bıraktığında akış hemen durur ve panel aracı nötrlemek için otomatik olarak sıfır eksen (<code>[0, 0, 0, 0, 0, 0]</code>) komutu gönderir. Aynı koruma pencere odağını kaybettiğinde, sekme gizlendiğinde, çekmece daraltıldığında ya da sayfa kapandığında da tetiklenir. Alttaki satırda <code>Sıfır eksen (komut #…): KART KABUL ETTİ</code> yazısını bekle.</li>
+    <li><strong>Kaydırıcıları sıfırla.</strong> Dört kaydırıcıyı birden <code>0</code> konumuna çekmek için <strong>Kaydırıcıları sıfırla</strong>'ya (komut göndermez), elden sıfır komutu yollamak için <strong>Sıfır eksen gönder</strong>'e tıkla.</li>
+  </ol>
+
+  <aside class="uyari"><strong>Dikkat.</strong> Bırakma sonrasında sıfır eksen kart tarafından doğrulanamazsa (ağ hatası, süre aşımı ya da ağ geçidinde ezilme) satır kırmızı renkte <strong>SIFIR KOMUTU DOĞRULANMADI</strong> yazar. Bu durumda karttaki son <code>manual</code> komutu geçerli kalmış olabilir: hemen <strong>Sıfır eksen gönder</strong> düğmesine bas, gerekirse <strong>ACİL DURDUR</strong>'u kullan. Akış sürerken acil durdurma etkinleşir, kart silahsızlanır, kip <code>MANUAL</code> dışına çıkar ya da gönderim aralığı 500 ms'yi aşarsa akış kesilir; koşullar düzelse bile tutulu tuş itkiyi geri getirmez, yeniden basman gerekir.</aside>
+</section>
+
+<section class="bolum" id="panel-04">
+  <h1>Panel 04 – Sonar</h1>
+  <p class="giris"><strong>Sonar</strong> paneli, simülatör sonar açık (<code>--sonar</code>) başlatıldığında aracın üzerindeki <strong>Ping360</strong> tarama sonarı ile aşağı bakan <strong>Ping1D</strong> mesafe sonarının canlı akustik verilerini görselleştirir.</p>
+
+  <figure>
+    <img src="gorsel/panel-04-sonar.jpg" alt="Panel 04 Sonar ekran görüntüsü: Ping360 kutupsal tarama, Ping1D zaman-menzil şeridi ve Okumalar kutusu">
+    <figcaption>Panel 04 – Sonar: solda Ping360 kutupsal tarama, sağ üstte Ping1D zaman–menzil şeridi ve dibe mesafe çizgisi, sağ altta Okumalar kutusu.</figcaption>
+  </figure>
+
+  <h2>Ekrandaki bölümler ve anlamları</h2>
+
+  <h3>Ping360 · kutupsal tarama</h3>
+  <p>Aracın çevresindeki akustik yankıları gövde çerçevesinde, <strong>pruva yukarı</strong> (<code>PRUVA</code> üstte, saat yönünde 30° aralıklarla <code>30°</code>–<code>330°</code> kerteriz çizgileri) olacak biçimde dairesel tarama olarak çizer. Merkezdeki beyaz üçgen aracı, eş merkezli daireler metre cinsinden menzil halkalarını, mavi ışın ise en son alınan tarama açısını gösterir. Kart başlığının sağında son satırın sim zamanı ve örnek sayısı (ör. <code>01:01.357 · 1200 örnek</code>) yazılır.</p>
+
+  <h3>Ping1D · zaman–menzil şeridi</h3>
+  <p>Sağ üstteki kart iki şeritten oluşur ve yatay eksende son 60 saniyeyi (<code>−60 s</code>'den sağda <code>şimdi</code>'ye, 100 ms'lik sütunlar halinde) kaydırır:</p>
+  <ul>
+    <li><strong>Üst şerit (profil penceresi):</strong> <code>başı</code>ndan <code>sonu</code>na kadar her darbenin yankı şiddetini renk paletiyle çizer; tabandan gelen güçlü yankı yatay parlak bir bant oluşturur.</li>
+    <li><strong>Alt şerit (dibe mesafe):</strong> Ping1D'nin metre cinsinden hesapladığı dibe mesafeyi zamana karşı çizgi grafik olarak gösterir (dikey eksen aşağı doğru artar ve aralığını gelen ölçümlere göre otomatik ayarlar).</li>
+  </ul>
+
+  <h3>Okumalar</h3>
+  <p>Kart başlığında yankı şiddeti renk çubuğu (koyu lacivert en düşük şiddet, su yeşili orta, açık sarı en güçlü yankı) yer alır. Kart içindeki sekiz okuma şunlardır:</p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Okuma</th>
+        <th>Birim</th>
+        <th>Anlamı</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Ping360 açı</strong></td>
+        <td>°</td>
+        <td>Son tarama ışınının açısı; alt satırda <code>grad</code> cinsinden (0–399 grad) değeri.</td>
+      </tr>
+      <tr>
+        <td><strong>Menzil</strong></td>
+        <td>m</td>
+        <td>Örnek periyodu ve ses hızından hesaplanan azami menzil; altta <code>c = … m/s</code>. İpucunda sonar kademesi (<code>sade</code> / <code>tam</code>) görünür.</td>
+      </tr>
+      <tr>
+        <td><strong>Satır hızı</strong></td>
+        <td>Hz</td>
+        <td>Son 2 saniyedeki ortalama Ping360 satır geliş hızı; altta toplam alınan satır sayısı.</td>
+      </tr>
+      <tr>
+        <td><strong>Düşen satır</strong></td>
+        <td>—</td>
+        <td>Kuyrukta düşen satır sayısı (<code>kuyrukta düşme</code>); sıfırdan büyükse uyarı rengine döner.</td>
+      </tr>
+      <tr>
+        <td><strong>Ping1D mesafe</strong></td>
+        <td>m</td>
+        <td>Ölçülen dibe mesafe.</td>
+      </tr>
+      <tr>
+        <td><strong>Güven</strong></td>
+        <td>%</td>
+        <td>Ping1D mesafe kestiriminin güven yüzdesi.</td>
+      </tr>
+      <tr>
+        <td><strong>Frekans</strong></td>
+        <td>kHz</td>
+        <td>Ping360 çalışma frekansı; altta darbe süresi (<code>darbe … µs</code>), ipucunda cihaz kazanç kodu.</td>
+      </tr>
+      <tr>
+        <td><strong>Geçersiz satır</strong></td>
+        <td>—</td>
+        <td>Geçersiz alan nedeniyle çizime alınmayan Ping360 satır sayısı (<code>çizilmedi</code>).</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Nasıl kullanılır</h2>
+  <ol class="adimlar">
+    <li><strong>Sonarın açık olduğunu doğrula.</strong> Canlı başlatıcı sonarı varsayılan olarak açar. Araç koşuya başladıktan kısa süre sonra <strong>Ping360</strong> tarama ışınının döndüğünü ve <strong>Satır hızı</strong> ile <strong>Ping1D mesafe</strong> değerlerinin dolduğunu gözle.</li>
+    <li><strong>Dalışta taban mesafesini izle.</strong> Varsayılan açık deniz senaryosunda taban 6 m derinliktedir: araç yüzeydeyken <strong>Ping1D mesafe</strong> yaklaşık 6 m, araç 3 m derinliğe indiğinde yaklaşık 3 m civarında görünür ve profil şeridinde parlak taban bandı yukarı yaklaşır.</li>
+    <li><strong>Veri kaybı olup olmadığını denetle.</strong> <strong>Düşen satır</strong> ve <strong>Geçersiz satır</strong> sayaçlarının <code>0</code> kalmasına dikkat et.</li>
+  </ol>
+
+  <aside class="not"><strong>Not.</strong> Simülatör <code>-SonarYok</code> (veya <code>--sonar-yok</code>) ile başlatıldıysa sonar kanalları yayınlanmaz ve bu panel boş kalır. Yeni çalıştırma başladığında ya da kayıttan izleme bittiğinde iki tuval de kendiliğinden temizlenir; izleme sırasında her üç kartın başlığında <code>KAYITTAN · canlı durum değil</code> rozeti görünür.</aside>
+</section>
+
+<section class="bolum" id="panel-05">
+  <h1>Panel 05 – Emniyet</h1>
+  <p>Bu panel yalnız gösterim amaçlıdır ve bu kılavuzun kapsamı dışındadır.</p>
+</section>
+
+<section class="bolum" id="panel-06">
+  <h1>Panel 06 – Girdiler</h1>
+  <p class="giris"><strong>Girdiler</strong> paneli, sanal acil durdurma girdisini ve sunucunun sunduğu araç yer istasyonu komutlarını göndermek için kullanılır.</p>
+  <p>Panelde sanal acil durdurma girdisi için <strong>Acil durdurmaya bas</strong> düğmesi bulunur; bu düğme her panelin üstündeki <strong>ACİL DURDUR</strong> şeridiyle aynı işi yapar. Emniyeti azaltan işlemler tek adımda uygulanmaz; iki adımlı onay ister.</p>
+  <p><strong>Yer istasyonu komutu</strong> seçicisinden şu araç komutları seçilip <strong>Gönder</strong> düğmesiyle yollanabilir: <code>disarm</code>, <code>set_mode</code>, <code>manual</code>, <code>guided_sp</code>, <code>mission_upload</code>, <code>mission_ctl</code>, <code>param_get</code>, <code>param_apply</code> ve <code>param_save</code>. Gönderilen komutun durumu ve sunucudan dönen sonucu alttaki listede görünür.</p>
+  <p>Bu paneldeki öteki girdiler ve komutlar bu kılavuzun kapsamı dışındadır.</p>
+</section>
+
+<section class="bolum" id="panel-07">
+  <h1>Panel 07 – Senaryo</h1>
+  <p class="giris"><strong>Senaryo</strong> paneli, sunucunun senaryo dizinindeki <code>.toml</code> dosyalarını incelemeni, yüklemeden önce A5 kurallarına göre doğrulamanı, yeni senaryo yüklemeni ve ön denetim raporunun ayrıntılarını okumanı sağlar.</p>
+
+  <figure>
+    <img src="gorsel/panel-07-senaryo.jpg" alt="Panel 07 Senaryo ekran görüntüsü: dosya listesi, salt okunur metin, doğrulama raporu, yüklü senaryo ve ön denetim raporu">
+    <figcaption>Panel 07 – Senaryo: üstte Senaryo dosyaları, Dosya metni (salt okunur) ve Doğrulama raporu (A5); altta Yüklü senaryo ve Ön denetim raporu.</figcaption>
+  </figure>
+
+  <h2>Ekrandaki kartlar ve anlamları</h2>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Kart</th>
+        <th>İçerik ve denetimler</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Senaryo dosyaları</strong></td>
+        <td>Sunucudaki senaryo dosyalarının adı ve bayt boyutu; altta <strong>Doğrula</strong> ve <strong>Yükle</strong> düğmeleri ile işlem iletisi.</td>
+      </tr>
+      <tr>
+        <td><strong>Dosya metni</strong></td>
+        <td>Seçilen dosyanın satır numaralı, salt okunur metni (panelden dosya düzenlenmez). Doğrulama sonrası hata ya da uyarı çıkan satırlar doğrudan metin üzerinde vurgulanır.</td>
+      </tr>
+      <tr>
+        <td><strong>Doğrulama raporu (A5)</strong></td>
+        <td><code>GEÇERLİ</code> / <code>GEÇERSİZ</code> rozeti, hata ve uyarı sayısı, A5 davranış özeti (<code>sha256:…</code>) ve bulgu varsa <code>Önem</code>, <code>Kural</code>, <code>Konum (yol · satır)</code>, <code>İleti</code> tablosu.</td>
+      </tr>
+      <tr>
+        <td><strong>Yüklü senaryo</strong></td>
+        <td>Şu an sunucuda yüklü senaryonun özeti: <code>Ad</code>, <code>Açıklama</code>, <code>Su derinliği</code>, <code>Hedef sayısı</code>, <code>Görev ögeleri</code>, <code>Üst düzey bölümler</code> ve <code>Davranış özeti</code>. Altta açılır <code>Çözümlenmiş senaryo (A5 kanonik JSON)</code> görünümü bulunur.</td>
+      </tr>
+      <tr>
+        <td><strong>Ön denetim raporu</strong></td>
+        <td>Son <strong>Başlat</strong> komutunun ürettiği ön denetim sonucu (<code>GEÇTİ</code> / <code>KALDI</code>), kip, UTC zaman damgası, rapor kimliği ve her maddenin <code>Madde</code>, <code>Durum</code>, <code>Ölçülen</code>, <code>Sınır</code>, <code>Birim</code> tablosu.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Nasıl kullanılır</h2>
+  <ol class="adimlar">
+    <li><strong>Bir senaryo dosyası seç.</strong> <strong>Senaryo dosyaları</strong> listesinden bir <code>.toml</code> dosyasına tıkla (klavyede <kbd>Enter</kbd> veya <kbd>Space</kbd> de seçer). Dosyanın içeriği ortadaki <strong>Dosya metni</strong> kartında açılır.</li>
+    <li><strong>Yüklemeden önce doğrula.</strong> <strong>Doğrula</strong> düğmesine tıkla. Doğrulama çalıştırmayı etkilemez; sonuç <strong>Doğrulama raporu (A5)</strong> kartında görünür. <code>GEÇERLİ</code> çıkarsa dosya A5 şemasına uygundur; <code>GEÇERSİZ</code> çıkarsa bulgu tablosundaki satır numarasına bakarak <strong>Dosya metni</strong> içinde ilgili yeri görebilirsin.</li>
+    <li><strong>Yeni senaryoyu yükle.</strong> Çalıştırma sürüyorsa önce üstteki <strong>Durdur</strong> düğmesiyle koşuyu durdur (<strong>Yükle</strong> yalnız <code>boş</code>, <code>yüklendi</code>, <code>bitti</code>, <code>durduruldu</code> ya da <code>hata</code> durumunda etkindir). Ardından <strong>Yükle</strong> düğmesine tıkla. İşlem başarılı olunca altta <code>&lt;dosya&gt; yüklendi.</code> yazar ve <strong>Yüklü senaryo</strong> kartı güncellenir.</li>
+    <li><strong>Başlat ve ön denetim raporunu incele.</strong> Üst şeritte <strong>Başlat</strong>'a tıkla. Ön denetim tamamlandığında <strong>Ön denetim raporu</strong> kartı her maddenin ölçülen değerini, sınırını ve <code>geçti</code> / <code>kaldı</code> / <code>uyarı</code> / <code>atlandı</code> sonucunu gösterir.</li>
+  </ol>
+
+  <aside class="uyari"><strong>Dikkat.</strong> Yeni bir senaryo yüklendiğinde <strong>Ön denetim raporu</strong> kartı temizlenir ve <em>"Henüz ön denetim yok: yeni senaryo yüklendi; rapor Başlat komutundan sonra gelir."</em> yazar; önceki koşunun raporu yeni senaryoya taşınmaz. Seçtiğin senaryodaki <code>calistirma.kip</code> alanı sunucunun başlangıç kipiyle (SIL/HIL) uyumlu değilse yükleme ya da başlatma reddedilir.</aside>
+</section>
+
+<section class="bolum" id="panel-08">
+  <h1>Panel 08 – Arızalar</h1>
+  <p class="giris"><strong>Arızalar</strong> paneli, çalışan bir simülasyona sensör, aktüatör veya güç arızaları enjekte etmeni, o anda etkin olan (senaryodan ya da elden gelen) tüm arızaları izlemeni ve istediğin arızayı anında kaldırmanı sağlar.</p>
+
+  <figure>
+    <img src="gorsel/panel-08-ariza.jpg" alt="Panel 08 Arızalar ekran görüntüsü: boş Etkin arızalar listesi ve Elle arıza enjeksiyonu formu">
+    <figcaption>Panel 08 – Arızalar: solda Elle arıza enjeksiyonu formu, sağda Etkin arızalar kartı (etkin arıza yokken).</figcaption>
+  </figure>
+
+  <h2>Ekrandaki kartlar ve anlamları</h2>
+
+  <h3>Elle arıza enjeksiyonu</h3>
+  <p>Formdaki seçenekler doğrudan sunucunun arıza kataloğundan dolar; seçilen sınıfa ve türe göre ilgili alanlar kendiliğinden açılır veya gizlenir:</p>
+
+  <dl class="terimler">
+    <dt>Sınıf</dt>
+    <dd>Arızanın ana kategorisi (katalogdaki sınıflar; örneğin <code>Sensör</code>, <code>Aktüatör</code>, <code>Güç</code>; katalogda varsa <code>Bağlantı</code>, <code>Protokol</code>, <code>Sistem</code>).</dd>
+    <dt>Tür</dt>
+    <dd>Seçilen sınıfa ait arıza türü (örneğin sensörde <code>ofset</code>).</dd>
+    <dt>Hedef</dt>
+    <dd>Arızanın uygulanacağı bileşen (örneğin sensör sınıfında <code>baro0</code>, <code>batarya0</code>, <code>dvl0</code>, <code>gnss0</code>, <code>imu0</code>, <code>mag0</code>). Hedef gerektirmeyen türlerde bu alan gizlenir.</dd>
+    <dt>Şiddet alanları (ör. <code>ofset *</code>)</dt>
+    <dd>Seçilen arıza türüne özgü parametreler. Zorunlu alanlar <code>*</code> ile ve varsa izin verilen sayısal aralıkla gösterilir. Destekleyen türlerde <code>Teslim sırasını boz (sira_boz)</code> onay kutusu da görünür.</dd>
+    <dt>Zaman deseni</dt>
+    <dd>Yalnız <code>Sensör</code> sınıfında görünür: <code>Sürekli</code> (süre boyunca kesintisiz), <code>Bernoulli</code> (<code>Olasılık p (0–1)</code> alanı açılır) veya <code>Gilbert–Elliott</code> (<code>İyi süre (s)</code> ve <code>Kötü süre (s)</code> alanları açılır).</dd>
+    <dt>Süre (s; 0 = süresiz)</dt>
+    <dd>Arızanın saniye cinsinden süresi. <code>0</code> girilirse elle kaldırılana ya da koşu bitene kadar etkin kalır.</dd>
+    <dt>Başlangıç</dt>
+    <dd><code>Hemen (sonraki adım)</code> ya da <code>Sim zamanı (gelecek)</code>. Gelecek seçilirse <code>Başlangıç sim zamanı (s)</code> alanı açılır ve güncel sim zamanından ileri bir değer ister.</dd>
+  </dl>
+
+  <h3>Etkin arızalar</h3>
+  <p>O anda simülasyonda etkin olan arızaları sekiz bilgilik satırlar halinde gösterir: <code>Kimlik</code> (ör. <code>E1</code>), <code>Sınıf</code>, <code>Tür</code>, <code>Hedef</code>, <code>Kaynak</code> (<code>Senaryo</code> ya da <code>Elle</code>), <code>Başlangıç adımı</code>, <code>Bitiş adımı</code> (süre <code>0</code> ise <code>Süresiz</code>) ve satırın sonunda <strong>Kaldır</strong> düğmesi. Kayıttan izleme sırasında kart başlığında <code>KAYITTAN · canlı durum değil</code> rozeti görünür.</p>
+
+  <figure>
+    <img src="gorsel/panel-08-ariza-etkin.jpg" alt="Panel 08 Arızalar ekran görüntüsü: baro0 ofset arızası etkin durumda">
+    <figcaption>Etkin arıza örneği: <code>baro0</code> sensörüne 2000 Pa ofset ve 20 s süreyle uygulanan <code>E1</code> arızası ve Kaldır düğmesi.</figcaption>
+  </figure>
+
+  <h2>Örnek uygulama: basınç sensörüne (baro0) ofset enjekte etme</h2>
+  <ol class="adimlar">
+    <li><strong>Koşunun sürdüğünü doğrula.</strong> Üst şeritte <strong>Çalıştırma</strong> durumunun <code>KOŞUYOR</code> (ya da <code>DURAKLATILDI</code>) olduğundan emin ol. Aksi halde <strong>Arıza enjekte et</strong> düğmesi kapalı kalır.</li>
+    <li><strong>Sınıf, tür ve hedef seç.</strong> <strong>Sınıf</strong> olarak <code>Sensör</code>, <strong>Tür</strong> olarak <code>ofset</code> ve <strong>Hedef</strong> olarak <code>baro0</code> seç.</li>
+    <li><strong>Şiddet, desen ve süreyi gir.</strong> <code>ofset *</code> kutusuna <code>2000</code> (Pa) yaz. <strong>Zaman deseni</strong>'ni <code>Sürekli</code>, <strong>Süre (s; 0 = süresiz)</strong> alanını <code>20</code>, <strong>Başlangıç</strong>'ı <code>Hemen (sonraki adım)</code> yap.</li>
+    <li><strong>Arızayı enjekte et.</strong> <strong>Arıza enjekte et</strong> düğmesine tıkla. Düğmenin altında <code>Arıza enjeksiyonu (E1) uygulandı (adım …).</code> iletisi çıkar ve sağdaki <strong>Etkin arızalar</strong> tablosunda <code>E1 | Sensör | ofset | baro0 | Elle</code> satırı, başlangıç ve bitiş adımlarıyla birlikte görünür.</li>
+    <li><strong>Etkiyi Grafik panelinde gözle.</strong> Üst sekmeden <strong>02 Grafik</strong> paneline geçip <strong>Derinlik</strong> grafiğine bak. <code>2000 Pa</code> basınç ofseti suda yaklaşık <code>0,2 m</code> derinlik karşılığı oluşturur: <code>basınç sensörü</code> eğrisinin <code>yer gerçeği</code> eğrisinden yaklaşık <code>0,2 m</code> ayrıldığını görürsün.</li>
+    <li><strong>Arızanın bitişini izle ya da erken kaldır.</strong> 20 saniye dolduğunda arıza kendiliğinden tablodan düşer ve basınç sensörü eğrisi geri döner. Süre dolmadan bitirmek istersen <strong>08 Arızalar</strong> paneline dönüp <code>E1</code> satırındaki <strong>Kaldır</strong> düğmesine tıkla.</li>
+  </ol>
+
+  <aside class="not"><strong>Not.</strong> Arıza enjeksiyonu ve <strong>Kaldır</strong> düğmesi yalnız çalıştırma <code>koşuyor</code> veya <code>duraklatıldı</code> durumundayken etkindir. Form alanlarından biri aralık dışındaysa veya boşsa istek sunucuya gönderilmez ve geçersiz alanın hemen altında hata iletisi gösterilir.</aside>
+</section>
+
+<section class="bolum" id="panel-09">
+  <h1>Panel 09 – Kayıtlar</h1>
+  <p class="giris"><strong>Kayıtlar</strong> paneli (<code>Kayıtlar ve izleme</code>), sim sunucusunun yazdığı <code>.mcap</code> (A6) kayıt dosyalarını listeler, üst verilerini gösterir, bilgisayarına indirmeni ya da kalıcı silmeni sağlar ve seçtiğin bir kaydı sunucu üzerinden oynatarak bütün panellerde yeniden izlemene olanak verir.</p>
+
+  <figure>
+    <img src="gorsel/panel-09-kayit.jpg" alt="Panel 09 Kayıtlar ekran görüntüsü: Kayıtlar listesi, Seçilen kayıt, İzleme ve İzleme komutlarının sonuçları">
+    <figcaption>Panel 09 – Kayıtlar: üstte Kayıtlar listesi ve Seçilen kayıt; altta İzleme komutlarının sonuçları ve İzleme durum/denetim kartı.</figcaption>
+  </figure>
+
+  <h2>Ekrandaki kartlar ve anlamları</h2>
+
+  <h3>Kayıtlar</h3>
+  <p>Sunucunun kayıt dizinindeki dosyaları en yeni çalıştırma üstte olacak biçimde listeler; sağ üstte toplam kayıt sayısı ve <strong>Yenile</strong> düğmesi yer alır. Liste canlı koşu başladığında, bittiğinde ya da kayıt durumu değiştiğinde kendiliğinden de yenilenir. Tablodaki sütunlar şunları gösterir:</p>
+  <ul>
+    <li><strong>Başlangıç:</strong> Yerel saatle başlangıç tarihi ve altında çalıştırma kimliği (<code>run_id</code>).</li>
+    <li><strong>Süre:</strong> Kaydedilen simülasyon süresi.</li>
+    <li><strong>Kademe:</strong> Kayıt kademesi (<code>olaylar</code>, <code>telemetri</code> veya <code>tam</code>).</li>
+    <li><strong>Kip:</strong> Çalıştırma kipi; sim çalıştırmayı geçersiz saydıysa yanında kırmızı <code>geçersiz</code> rozeti görünür.</li>
+    <li><strong>Tekrar güvencesi:</strong> Kaydın desteklediği tekrar düzeyi (<code>yok</code>, <code>izleme</code>, <code>fizik</code>, <code>girdi</code>).</li>
+    <li><strong>Kayıt:</strong> <code>kapanmış</code> (yeşil) veya <code>kapanmamış</code> (sarı). Halen çalışan koşunun kaydında ayrıca mavi <code>etkin çalıştırma</code> rozeti yer alır.</li>
+    <li><strong>Boyut:</strong> Dosya boyutu (<code>KiB</code> / <code>MiB</code> / <code>GiB</code>).</li>
+  </ul>
+
+  <h3>Seçilen kayıt</h3>
+  <p>Listedeki bir satıra tıkladığında bu kartta üstte <strong>İndir</strong> ve <strong>İzle</strong> düğmeleri, hemen altında silme onay kutusu (<code>Bu kayıt dosyasının sunucudan kalıcı olarak silinmesini onaylıyorum (geri alınamaz).</code>) ve <strong>Sil</strong> düğmesi yer alır. Alt kısımda dosyanın ayrıntılı özeti (çalıştırma kimliği, dosya adı, süre, kademe, kip, geçerlilik, tekrar güvencesi, A6 sürümü, senaryo dosyaları ve varsa tohum, bitiş durumu, sim sürümü, platform, ekler) ile açılır <code>Tüm üst veri (MCAP Metadata kayıtları)</code> bölümü bulunur.</p>
+
+  <h3>İzleme · sunucunun bildirdiği durum ve İzleme komutlarının sonuçları</h3>
+  <p><strong>İzleme</strong> kartı, sunucudan gelen izleme durumunu (<code>Çalıştırma durumu</code>, <code>Oynatılan kayıt</code>, <code>Konum</code>, <code>Oynatma</code> ve <code>Son uygulanan hız</code>) gösterir. Altında konum çubuğu, <strong>Oynat</strong>, <strong>Duraklat</strong>, <strong>Bitir</strong> düğmeleri, <strong>Hız</strong> seçicisi (<code>0,1×</code>, <code>0,25×</code>, <code>0,5×</code>, <code>1×</code>, <code>2×</code>, <code>5×</code>, <code>10×</code>, <code>20×</code>) ve <strong>Hızı uygula</strong> düğmesi bulunur. Sol alttaki <strong>İzleme komutlarının sonuçları</strong> kartı gönderilen her izleme komutunun saatini ve sonucunu (<code>GÖNDERİLİYOR</code>, <code>KUYRUKTA</code>, <code>UYGULANDI</code>, <code>UYGULANMADI</code>, <code>SONUÇ BİLİNMİYOR</code>) listeler.</p>
+
+  <h2>Nasıl kullanılır</h2>
+  <ol class="adimlar">
+    <li><strong>Kayıt oluştur ve listeyi gör.</strong> Canlı başlatıcıyı <code>-KayitDizini kayitlar</code> (veya <code>--kayit-dizini kayitlar</code>) ile çalıştırdığında her koşu bir <code>.mcap</code> dosyası yazar. Koşuyu bitirdikten ya da <strong>Durdur</strong> ile kestikten sonra <strong>09 Kayıtlar</strong> panelini aç; gerekirse <strong>Yenile</strong>'ye tıkla.</li>
+    <li><strong>Bir kayıt seç ve üst verisini incele.</strong> Listeden bir satıra tıkla. Sağdaki <strong>Seçilen kayıt</strong> kartında dosya boyutunu, senaryo adını ve <code>kapanmış</code> rozetini kontrol et.</li>
+    <li><strong>Kaydı indir (isteğe bağlı).</strong> <strong>İndir</strong> düğmesine tıkla. Dosya tarayıcı üzerinden <code>&lt;run_id&gt;.mcap</code> adıyla bilgisayarına kaydedilir.</li>
+    <li><strong>Kayıttan izlemeyi başlat.</strong> Canlı koşu durmuş durumdayken (<code>boş</code>, <code>yüklendi</code>, <code>bitti</code>, <code>durduruldu</code> veya <code>hata</code>) <strong>İzle</strong> düğmesine tıkla. Üst durum şeridinde <strong>Çalıştırma</strong> <code>İZLEME</code> olur ve <strong>İzleme</strong> kartındaki denetimler açılır.</li>
+    <li><strong>Oynat, konuma git ve hızı değiştir.</strong> <strong>Oynat</strong>'a tıkla; <strong>Duraklat</strong> ile istediğin anda durdur. Konum kaydırıcısını sürüklerken yanında <code>hedef: …</code> yazar; fareyi bıraktığında <code>izleme/ara</code> komutu gönderilir ve konum sunucu bildirince güncellenir. Hız değiştirmek için <strong>Hız</strong> listesinden bir çarpan seçip <strong>Hızı uygula</strong>'ya tıkla. Bu sırada <strong>01 Durum</strong>, <strong>02 Grafik</strong>, <strong>03 Harita</strong> veya <strong>04 Sonar</strong> panellerine geçerek kaydı izleyebilirsin; bu panellerde kart başlıkları <code>KAYITTAN · canlı durum değil</code> rozeti gösterir.</li>
+    <li><strong>İzlemeyi bitir.</strong> İncelemen bitince <strong>Bitir</strong> düğmesine tıkla. Sunucu izlemeden önceki duruma döner ve diğer panellerdeki kayıttan kalan veriler temizlenir.</li>
+    <li><strong>Gereksiz kaydı sil (isteğe bağlı).</strong> Listeden silmek istediğin kaydı seç, kalıcı silme onay kutusunu işaretle (hiçbir zaman kendiliğinden işaretli gelmez) ve <strong>Sil</strong> düğmesine tıkla.</li>
+  </ol>
+
+  <aside class="uyari"><strong>Dikkat.</strong> İzleme sürerken canlı çalıştırma, arıza, emniyet ve yer istasyonu komutları sunucuda reddedilir; yeni bir canlı koşu başlatmadan önce mutlaka <strong>Bitir</strong> ile izlemeden çık. Etkin çalıştırmaya ait (<code>etkin çalıştırma</code> rozetli) kayıt silinemez; silme denenirse sunucu reddeder. Kayıt sonuna gelindiğinde oynatma durur; yeniden <strong>Oynat</strong> diyebilmek için önce konum çubuğunu daha erken bir zamana çek.</aside>
+
+  <aside class="not"><strong>Not.</strong> Kapanmamış bir kayıtta yalnız okunabilen önek izlenebilir ve toplam süre bilinmediği için konum kaydırıcısı kapalı kalır. Tarayıcıdan <strong>İndir</strong> ile indirilebilecek dosya boyutu, 8 GB bellekli bilgisayar için bellek önlemi olarak 512 MiB ile sınırlandırılmıştır (tahmin); bundan büyük kayıt dosyalarını doğrudan sunucunun kayıt dizininden kopyala.</aside>
+</section>
+
+<section class="bolum" id="panel-10">
+  <h1>Panel 10 – Parametreler</h1>
+  <p class="giris"><strong>Parametreler</strong> paneli, kartın (veya SIL çekirdeğinin) 219 parametresini süzmeni, karttan tek tek okumanı, düzenlenebilir parametrelere yeni değerler uygulamanı ve değişiklikleri kartın kalıcı belleğine kaydetmeni sağlar.</p>
+
+  <figure>
+    <img src="gorsel/panel-10-parametreler.jpg" alt="Panel 10 Parametreler ekran görüntüsü: süzme kutusu, işlem düğmeleri ve parametre tablosu">
+    <figcaption>Panel 10 – Parametreler: süzme çubuğu, Oku (219), Uygula, kalıcı kaydetme onayı ve 219 parametrelik tablo.</figcaption>
+  </figure>
+
+  <h2>Ekrandaki bölümler ve anlamları</h2>
+  <p>Panel iki karttan oluşur: üstte <strong>Parametreler</strong> tablosu ve araç çubuğu, altta <strong>Parametre komut kaydı</strong>.</p>
+
+  <h3>Araç çubuğu</h3>
+  <ul>
+    <li><strong>Süz:</strong> Ad (ör. <code>R_BARO</code>), onaltılık ya da onluk kimlik (ör. <code>0x021E</code>), tip (<code>F32</code>, <code>U32</code>, <code>I32</code>) veya sınıf (<code>A</code>, <code>B</code>) terimlerine göre satırları anında süzer; boşlukla birden fazla terim yazabilirsin. Yanında görünür, seçili ve hatalı giriş sayacı (<code>219 / 219 görünür · 0 seçili</code>) ile <strong>Seçimi temizle</strong> düğmesi yer alır.</li>
+    <li><strong>Oku (N):</strong> <code>SEÇ</code> kutusu işaretli parametre varsa yalnız onları, hiçbiri seçili değilse o an görünür olan tüm parametreleri (parantez içindeki sayı kadar) sırayla <code>param_get</code> komutuyla karttan okur.</li>
+    <li><strong>Uygula / Uygula (N):</strong> <code>YENİ DEĞER</code> kutusuna geçerli ve mevcut değerden farklı bir değer girdiğin parametrelerin tümünü tek bir <code>param_apply</code> komutuyla karta gönderir.</li>
+    <li><strong>Kalıcı kaydet:</strong> Yanındaki <code>Karttaki parametreleri kalıcı belleğe kaydetmeyi onaylıyorum</code> onay kutusu işaretlenmeden açılmaz. İşaretlenip tıklandığında <code>param_save</code> komutu gönderir ve onay kutusu kendiliğinden temizlenir.</li>
+  </ul>
+
+  <h3>Parametre tablosu ve komut kaydı</h3>
+  <p>Tablodaki her satır sekiz bilgi taşır: <strong>SEÇ</strong> (okuma seçimi), <strong>AD</strong>, <strong>KİMLİK</strong> (onaltılık, ör. <code>0x0101</code>), <strong>TİP</strong> (<code>I32</code>, <code>U32</code>, <code>F32</code>), <strong>SINIF</strong> (<code>A</code>, <code>B</code>, <code>C</code>), <strong>ARALIK</strong> (en küçük … en büyük geçerli değer), <strong>KARTTAN OKUNAN DEĞER</strong> (henüz okunmadıysa <code>—</code>; yazma sonrası bayatladığında <code>(yeniden okuyun)</code> eklenir) ve <strong>YENİ DEĞER</strong>. Değiştirilemeyen parametrelerde girdi kutusu yerine <code>Salt okunur</code> yazar.</p>
+  <p>Alttaki <strong>Parametre komut kaydı</strong> kartı gönderilen her <code>param_get</code>, <code>param_apply</code> ve <code>param_save</code> komutunu sonucuyla (<code>KABUL</code>, <code>RET</code>, <code>SONUÇ BİLİNMİYOR</code> vb.) listeler; satıra tıklayarak komutun özetini açabilirsin.</p>
+
+  <figure>
+    <img src="gorsel/panel-10-parametreler-okunmus.jpg" alt="Panel 10 Parametreler ekran görüntüsü: karttan okuma sürerken okunan değerler">
+    <figcaption>Karttan parametre okuma sürerken: ilerleme satırı (<code>Okunuyor 49 / 219 · P0_V</code>) ve dolan <strong>Karttan okunan değer</strong> sütunu.</figcaption>
+  </figure>
+
+  <h2>Nasıl kullanılır</h2>
+  <ol class="adimlar">
+    <li><strong>Canlı çalıştırmayı aç.</strong> Parametre komutları yalnız canlı bir çalıştırma (<code>hazırlanıyor</code>, <code>koşuyor</code> veya <code>duraklatıldı</code>) varken etkindir; koşu yoksa araç düğmeleri kapalı ve <code>YENİ DEĞER</code> kutuları salt okunur kalır.</li>
+    <li><strong>İlgilendiğin parametreleri süz ya da seç.</strong> <strong>Süz</strong> kutusuna örneğin <code>DEP_KP</code> ya da <code>R_BARO</code> yaz veya istediğin satırların <code>SEÇ</code> kutularını işaretle. (İstekler hız sınırı gereği en az 210 ms aralıkla tek tek gönderildiğinden, 219 parametrenin hepsini birden okumak yerine önce süzmek çok daha hızlıdır.)</li>
+    <li><strong>Karttan oku.</strong> <strong>Oku (N)</strong> düğmesine tıkla. Araç çubuğunun altında <code>Okunuyor k / N · &lt;ad&gt;</code> ilerlemesi görünür ve <strong>Karttan okunan değer</strong> sütunu sırayla dolar. Kart bir istekte yanıt vermezse okuma güvenlik gereği orada durur ve ayrıntılar <strong>Parametre komut kaydı</strong>'nda görünür.</li>
+    <li><strong>Yeni değer gir ve uygula.</strong> Düzenlenebilir bir satırın <strong>YENİ DEĞER</strong> kutusuna <code>ARALIK</code> içinde bir sayı yaz (ondalık ayırıcı olarak virgül ya da nokta kullanılabilir). Hatalı girişte kutunun altında geçerli aralık uyarısı çıkar ve <strong>Uygula</strong> kapalı kalır. Değerler geçerliyse <strong>Uygula (N)</strong> düğmesine tıkla.</li>
+    <li><strong>Uygulamayı doğrula.</strong> Kart kabul edince taslak kutuları temizlenir, okunan değerler <code>(yeniden okuyun)</code> diye işaretlenir ve araç çubuğu <em>"Güncel değerler için Oku'yu kullanın."</em> mesajını verir. Değişikliği doğrulamak için <strong>Oku</strong>'ya yeniden tıkla.</li>
+    <li><strong>Kalıcı belleğe kaydet (isteğe bağlı).</strong> Değişikliğin kart yeniden başladığında da korunmasını istiyorsan önce taslakları <strong>Uygula</strong> ile karta gönder, ardından onay kutusunu işaretle ve <strong>Kalıcı kaydet</strong>'e tıkla.</li>
+  </ol>
+
+  <aside class="uyari"><strong>Dikkat.</strong> Panelde de yazdığı gibi <strong>A sınıfı</strong> parametreler çalışırken değişebilir; <strong>B sınıfı</strong> parametreler yalnız araç silahsızken (<code>SİLAHSIZ</code>) değişebilir. Araç silahlıyken B sınıfı bir parametreyi değiştirmeye çalışırsan kart isteği reddeder. <code>Salt okunur</code> satırlar bu panelden değiştirilemez. Ayrıca önceki bir komuttan kartta bekleyen değerler <strong>Kalıcı kaydet</strong> sırasında uygulanabilir; kaydetmeden önce karttaki değerleri gözden geçir.</aside>
+
+  <aside class="not"><strong>Not.</strong> Çalıştırma kimliği (<code>run_id</code>) veya A1 oturumu değişirse ya da bağlantı koparsa süren okuma/yazma işlemi durur, ekrandaki tüm okunan değerler ve taslaklar temizlenir; yeni koşuda değerleri yeniden okuman gerekir.</aside>
+</section>
+
+<section class="bolum" id="sozluk">
+  <h1>Sözlük</h1>
+  <p class="giris">Web panellerinde ve simülasyon şeritlerinde sık geçen temel terimlerin kısa karşılıkları.</p>
+  <dl class="terimler">
+    <dt>SIL</dt>
+    <dd><em>Software-in-the-Loop</em>; ortak otopilot çekirdeğinin gerçek STM32 kartı olmadan doğrudan PC üzerinde simülatörle birlikte derlenip çalıştırıldığı kip.</dd>
+    <dt>HIL</dt>
+    <dd><em>Hardware-in-the-Loop</em>; gerçek otopilot yazılımının ST-LINK üzerinden bağlı STM32U5A9J-DK kartında koştuğu, deniz, araç dinamiği, sensörler ve aktüatörlerin PC'de simüle edildiği kip.</dd>
+    <dt>Yer gerçeği</dt>
+    <dd>Simülatörün fizik motorunun hesapladığı aracın gerçek konumu, yönelimi, hızı ve güç değerleri (kestirim ile karşılaştırmada başvuru çizgisi).</dd>
+    <dt>Kart kestirimi</dt>
+    <dd>Otopilot çekirdeğinin yalnız sensör ölçümlerinden hesaplayıp <code>kart/durum</code> kanalında bildirdiği konum, derinlik, yönelim ve hız değerleri.</dd>
+    <dt>Geçerlilik</dt>
+    <dd>Çalıştırmanın zamanlama bakımından kabul edilebilir (<code>GEÇERLİ</code>) kalıp kalmadığını gösteren sunucu kararı; kaçırılan parti, son tarih ihlali, sim gecikmesi veya HIL'de duraklatma gibi nedenlerle <code>GEÇERSİZ</code> olur.</dd>
+    <dt>Kaçırılan adım</dt>
+    <dd>Hesaplama gecikmesi en az bir fizik adımına ulaşan simülasyon adımı; HIL kiplerinde zamanlama sorunu olarak kırmızı vurgulanır, SIL'de tanısaldır.</dd>
+    <dt>A1 oturumu</dt>
+    <dd>HIL kipinde simülatör ile STM32 kartı arasında ST-LINK sanal seri portu üzerinden yürütülen A1 protokolü haberleşme oturumu (<code>KAPALI</code>, <code>EL SIKIŞMA</code>, <code>HAZIR</code>, <code>KOŞUYOR</code>, <code>KOPUK</code>).</dd>
+    <dt>Sim zamanı</dt>
+    <dd>Çalıştırmanın başından bu yana simülasyon dünyasında geçen zaman (<code>dd:ss.mmm</code> veya <code>ss:dd:ss.mmm</code>); kayıttan izlemede oynatılan kayıttaki anlık konumu gösterir.</dd>
+    <dt>Çarpan</dt>
+    <dd>Simülasyon zamanının duvar saatine oranı (ör. <code>1,00×</code> gerçek zaman, <code>0</code> hedefi SIL'de olabildiğince hızlı); HIL kiplerinde yalnız <code>1×</code> olarak sabittir.</dd>
+    <dt>Kademe</dt>
+    <dd>Donanım yükünü ve kayıt ayrıntısını ayarlayan düzey seçimi: 3B görünüm ve sonarda <code>kapalı</code> / <code>sade</code> / <code>tam</code>, kayıtta ise <code>olaylar</code> / <code>telemetri</code> / <code>tam</code>.</dd>
+  </dl>
+</section>

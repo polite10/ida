@@ -171,6 +171,8 @@ Seçeneklerin tamamı ve sınırlar [sim/sunucu/BENIOKU.md](sim/sunucu/BENIOKU.m
 
 Bu bölüm, projeyi kendi Windows bilgisayarınızda ilk kez kaynaktan derleyip çalıştırmanız içindir. Her komut ve gereksinim, bağlantısı verilen bir dosyadan alındı; depoda yazmayıp genel bilgiye dayanan yerler "genel bilgi; bu depoda denenmedi" diye işaretlidir. Komutlar PowerShell'dedir; `<…>` içindekiler yer tutucudur, kendi değerinizle değiştirin. Derleme araçları olmayan bir makine için taşınabilir paket aşağıda "Taşınabilir paket" altbaşlığındadır.
 
+Adım adım, ekran görüntülü kılavuz: [docs/kilavuz/IDA-Windows-Kullanim-Kilavuzu.pdf](docs/kilavuz/IDA-Windows-Kullanim-Kilavuzu.pdf) (78 sayfa); kısa özeti: [docs/kilavuz/IDA-Windows-Kilavuz-Ozeti.pdf](docs/kilavuz/IDA-Windows-Kilavuz-Ozeti.pdf) (8 sayfa). İkisi de bu README ve betiklerden yazıldı; Windows bilgisayarda denenmedi.
+
 > **Dürüst durum (2026-12-01)**
 >
 > - **Çalışan:** Windows x64 derlemesi ve testleri GitHub'ın Windows makinesinde (`windows-2025`) geçiyor: `Windows x64` ve `Windows x64 (ASan)` işleri ([derleme.yml](.github/workflows/derleme.yml)); 3B eklentisinin derlemesi ve Godot'lu başsız varlık testi ayrı işte ([viz-windows.yml](.github/workflows/viz-windows.yml)); PR #62.

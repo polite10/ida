@@ -1,0 +1,222 @@
+/* İDA Windows Kullanım Kılavuzu — baskı (A4) biçemi. derle.py bu dosyayı kilavuz.html'e gömer. */
+
+@page {
+  size: A4;
+  margin: 21mm 17mm 20mm 17mm;
+  @bottom-left {
+    content: "İDA · Windows Kullanım Kılavuzu";
+    font: 500 7.5pt "Avenir Next", "Helvetica Neue", sans-serif;
+    color: #7b8794;
+    letter-spacing: .04em;
+  }
+  @bottom-right {
+    content: counter(page);
+    font: 600 8.5pt "Avenir Next", "Helvetica Neue", sans-serif;
+    color: #0e6f80;
+  }
+}
+@page kapak {
+  margin: 0;
+  @bottom-left { content: none; }
+  @bottom-right { content: none; }
+}
+
+:root {
+  --murekkep: #18222e;
+  --ikincil: #55616e;
+  --lacivert: #0b1b2b;
+  --camgobegi: #0e8fa3;
+  --camgobegi-koyu: #0e6f80;
+  --camgobegi-acik: #e3f4f6;
+  --cizgi: #d7dee5;
+  --zemin: #f4f7f9;
+  --kehribar: #b86a00;
+  --kehribar-acik: #fff4df;
+  --yesil: #1c7c4a;
+  --yesil-acik: #e6f5ec;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  margin: 0;
+  font: 400 10.2pt/1.52 "Avenir Next", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: var(--murekkep);
+  hyphens: manual;
+}
+
+/* ------------------------------------------------------------------ kapak */
+.kapak {
+  page: kapak;
+  position: relative;
+  width: 210mm;
+  height: 297mm;
+  overflow: hidden;
+  color: #eaf3f7;
+  background: linear-gradient(180deg, #0b1b2b 0%, #0d2538 46%, #0e3347 100%);
+  break-after: page;
+}
+.kapak svg.resim { position: absolute; left: 0; bottom: 0; width: 210mm; height: 150mm; }
+.kapak .ust { position: absolute; left: 22mm; top: 24mm; right: 22mm; }
+.kapak .marka { font: 700 13pt "Avenir Next", sans-serif; letter-spacing: .42em; color: #7fd6e3; }
+.kapak .marka small { display: block; margin-top: 1.5mm; font: 500 7.5pt "Avenir Next", sans-serif; letter-spacing: .34em; color: #8fa6b6; }
+.kapak h1 {
+  margin: 34mm 0 0; padding: 0; border: 0;
+  font: 700 37pt/1.08 "Avenir Next", sans-serif; letter-spacing: -.01em; color: #fff;
+  break-before: auto;
+}
+.kapak h1 span { display: block; color: #7fd6e3; font-weight: 500; font-size: 21pt; margin-bottom: 4mm; letter-spacing: 0; }
+.kapak p.alt { margin: 8mm 0 0; max-width: 128mm; font: 400 12pt/1.5 "Avenir Next", sans-serif; color: #c6d6e0; }
+.kapak .kunye {
+  position: absolute; left: 22mm; right: 22mm; bottom: 17mm;
+  display: flex; justify-content: space-between; align-items: flex-end;
+  font: 500 8.5pt/1.5 "Avenir Next", sans-serif; color: #a9bfcd;
+}
+.kapak .kunye b { color: #fff; font-weight: 600; }
+
+/* ------------------------------------------------------------ içindekiler */
+.icindekiler { break-after: page; }
+.icindekiler h1 { break-before: auto; }
+.icindekiler .kisim {
+  margin: 4.4mm 0 .8mm; font: 700 7.6pt "Avenir Next", sans-serif; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--camgobegi-koyu);
+}
+.icindekiler ol { list-style: none; margin: 0; padding: 0; }
+.icindekiler li { display: flex; align-items: baseline; gap: 2.5mm; margin: 0; padding: .85mm 0; font-size: 9.6pt; border-bottom: .2mm solid var(--cizgi); }
+.icindekiler li a { color: inherit; text-decoration: none; display: contents; }
+.icindekiler .no { flex: 0 0 8mm; font-weight: 600; color: var(--camgobegi-koyu); font-variant-numeric: tabular-nums; }
+.icindekiler .ad { flex: 1 1 auto; font-weight: 500; }
+.icindekiler .sayfa { flex: 0 0 auto; font-weight: 600; color: var(--ikincil); font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- bölümler */
+section.bolum { break-before: page; }
+section.bolum.kisa { break-before: auto; margin-top: 14mm; break-inside: avoid; }
+
+h1 {
+  margin: 0 0 5mm; padding: 0 0 3.2mm;
+  font: 700 21pt/1.15 "Avenir Next", sans-serif; letter-spacing: -.005em; color: var(--lacivert);
+  border-bottom: .7mm solid var(--camgobegi);
+  break-after: avoid;
+}
+h1 .no {
+  display: block; margin-bottom: 1.6mm;
+  font: 700 8pt "Avenir Next", sans-serif; letter-spacing: .2em; text-transform: uppercase; color: var(--camgobegi-koyu);
+}
+h1 .isaret { font-size: 2pt; letter-spacing: 0; color: #fff; }
+h2 {
+  margin: 7mm 0 2.2mm; font: 700 13pt/1.25 "Avenir Next", sans-serif; color: var(--lacivert);
+  break-after: avoid;
+}
+h2 .no { color: var(--camgobegi-koyu); margin-right: 2mm; font-variant-numeric: tabular-nums; }
+h3 { margin: 5mm 0 1.6mm; font: 700 10.6pt/1.3 "Avenir Next", sans-serif; color: var(--camgobegi-koyu); break-after: avoid; }
+p { margin: 0 0 2.6mm; orphans: 3; widows: 3; }
+p.giris { font-size: 11.2pt; line-height: 1.5; color: #2c3a48; margin-bottom: 4.5mm; }
+a { color: var(--camgobegi-koyu); text-decoration: none; }
+strong { font-weight: 600; }
+ul, ol { margin: 0 0 3mm; padding-left: 5.5mm; }
+li { margin: 0 0 1.1mm; }
+li > ul, li > ol { margin-top: 1.1mm; }
+
+code {
+  font: 500 8.7pt/1.4 Menlo, "SF Mono", Consolas, monospace;
+  background: #edf1f5; color: #14293b; padding: .2mm 1.1mm; border-radius: .8mm;
+  overflow-wrap: anywhere;
+}
+pre {
+  margin: 2mm 0 3.2mm; padding: 3mm 3.6mm;
+  background: #0f1c2a; color: #dcebf2; border-radius: 1.6mm; border-left: 1.1mm solid var(--camgobegi);
+  white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid;
+}
+pre code { background: none; color: inherit; padding: 0; font-size: 8pt; line-height: 1.5; overflow-wrap: break-word; }
+code .sec { white-space: nowrap; }
+kbd {
+  font: 600 8.2pt Menlo, monospace; padding: .3mm 1.5mm; border: .25mm solid #b9c4cf; border-bottom-width: .6mm;
+  border-radius: 1mm; background: #fff; color: #233;
+}
+
+/* adımlar */
+ol.adimlar { list-style: none; counter-reset: adim; padding-left: 0; margin: 2mm 0 4mm; }
+ol.adimlar > li {
+  counter-increment: adim; position: relative; padding: 0 0 2.2mm 10.5mm; margin: 0 0 1.8mm;
+  break-inside: avoid-page;
+}
+ol.adimlar > li::before {
+  content: counter(adim); position: absolute; left: 0; top: .1mm;
+  width: 6.6mm; height: 6.6mm; border-radius: 50%;
+  background: var(--camgobegi); color: #fff; font: 700 9pt/6.6mm "Avenir Next", sans-serif; text-align: center;
+}
+ol.adimlar > li::after {
+  content: ""; position: absolute; left: 3.15mm; top: 7.4mm; bottom: -.6mm; width: .3mm; background: var(--cizgi);
+}
+ol.adimlar > li:last-child::after { display: none; }
+
+/* tablolar */
+table { width: 100%; border-collapse: collapse; margin: 2.2mm 0 4mm; font-size: 9.1pt; line-height: 1.4; }
+thead { display: table-header-group; }
+th {
+  text-align: left; padding: 1.7mm 2.2mm; background: var(--lacivert); color: #fff;
+  font: 600 8.1pt "Avenir Next", sans-serif; letter-spacing: .05em; text-transform: uppercase;
+}
+td { padding: 1.6mm 2.2mm; vertical-align: top; border-bottom: .2mm solid var(--cizgi); }
+tbody tr:nth-child(even) td { background: var(--zemin); }
+tr { break-inside: avoid; }
+td code { font-size: 8.2pt; }
+
+/* şekiller */
+body { counter-reset: sekil; }
+figure { margin: 3.5mm 0 5mm; break-inside: avoid; counter-increment: sekil; }
+figure img {
+  display: block; width: 100%; height: auto; border-radius: 1.6mm;
+  border: .3mm solid #223447;
+}
+figcaption { margin-top: 1.8mm; font-size: 8.6pt; line-height: 1.4; color: var(--ikincil); }
+figcaption::before { content: "Şekil " counter(sekil) ". "; font-weight: 700; color: var(--camgobegi-koyu); }
+
+/* kutular */
+aside {
+  margin: 3mm 0 4mm; padding: 2.6mm 3.6mm 2.6mm 4mm; border-radius: 1.4mm; break-inside: avoid;
+  font-size: 9.5pt; line-height: 1.46; border-left: 1.1mm solid;
+}
+aside p:last-child { margin-bottom: 0; }
+aside.not { background: var(--zemin); border-color: #8fa0b0; }
+aside.uyari { background: var(--kehribar-acik); border-color: var(--kehribar); }
+aside.uyari > strong:first-child { color: var(--kehribar); }
+aside.ipucu { background: var(--yesil-acik); border-color: var(--yesil); }
+aside.ipucu > strong:first-child { color: var(--yesil); }
+
+/* terimler */
+dl.terimler { margin: 2mm 0 4mm; display: grid; grid-template-columns: 38mm 1fr; column-gap: 4mm; row-gap: 0; }
+dl.terimler dt { font-weight: 600; color: var(--lacivert); padding: 1.5mm 0; border-bottom: .2mm solid var(--cizgi); }
+dl.terimler dd { margin: 0; padding: 1.5mm 0; border-bottom: .2mm solid var(--cizgi); }
+
+/* kısım ara sayfası */
+.kisim-sayfasi { break-before: page; break-after: page; height: 230mm; display: flex; flex-direction: column; justify-content: center; }
+.kisim-sayfasi .etiket { font: 700 9pt "Avenir Next", sans-serif; letter-spacing: .3em; text-transform: uppercase; color: var(--camgobegi-koyu); }
+.kisim-sayfasi .ad { margin: 3mm 0 5mm; font: 700 30pt/1.1 "Avenir Next", sans-serif; color: var(--lacivert); }
+.kisim-sayfasi .ozet { max-width: 120mm; font-size: 11.5pt; color: var(--ikincil); }
+.kisim-sayfasi .cizgi { width: 26mm; height: 1.1mm; background: var(--camgobegi); margin-bottom: 7mm; }
+
+/* ---------------------------------------------------------------- özet baskısı (derle.py --ozet) */
+body.ozet section.bolum { break-before: auto; margin-top: 8.5mm; }
+body.ozet section.bolum:first-of-type { margin-top: 0; }
+body.ozet h1 { font-size: 15.5pt; margin-bottom: 3.2mm; padding-bottom: 2mm; border-bottom-width: .5mm; display: flex; align-items: baseline; gap: 3mm; }
+body.ozet h1 .no {
+  display: inline-block; margin: 0; min-width: 7.4mm; height: 7.4mm; padding: 0 1.6mm; border-radius: 1.2mm;
+  background: var(--lacivert); color: #fff; font: 700 10pt/7.4mm "Avenir Next", sans-serif; letter-spacing: 0; text-align: center;
+}
+body.ozet h1 .isaret { display: none; }
+body.ozet h2 { font-size: 11.2pt; margin-top: 4.5mm; }
+body.ozet h2 .no { display: none; }
+body.ozet p.giris { font-size: 10.6pt; margin-bottom: 3mm; }
+body.ozet table { font-size: 8.9pt; margin-bottom: 3mm; }
+body.ozet ol.adimlar > li { padding-bottom: 1.2mm; margin-bottom: 1.2mm; }
+p.atif { margin: 1.5mm 0 0; font-size: 8.6pt; font-style: italic; color: var(--camgobegi-koyu); }
+body.ozet { font-size: 9.5pt; line-height: 1.45; }
+body.ozet section.bolum { margin-top: 6.5mm; }
+body.ozet pre { padding: 2.2mm 3.2mm; margin: 1.4mm 0 2.2mm; }
+body.ozet pre code { font-size: 7.7pt; line-height: 1.42; }
+body.ozet code { font-size: 8.2pt; }
+body.ozet td { padding: 1.2mm 2mm; }
+body.ozet th { padding: 1.3mm 2mm; }
+body.ozet aside { font-size: 9pt; padding: 2.2mm 3.2mm; margin: 2.2mm 0 3mm; }
+body.ozet li { margin-bottom: .8mm; }
