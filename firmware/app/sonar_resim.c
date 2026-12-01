@@ -27,10 +27,21 @@
  *   satır başlangıcı (kopya, ölçek, kama geometrisi) .. 32 birim
  *   kaplama listesi kurulumu (satır sonu, çerçeve) .... 16 birim; bant metinleri 32 birim
  *   örnek taraması (tek geçiş) ........................ 1 birim / 8 örnek
+ *   tarama sonu (tur birikimi, temas izleme) .......... 8 birim
  *   menzil kutulama ................................... 1 birim / kutu + 1 birim / 4 örnek
  *   kayma tepe eşleme ................................. 24 birim
  *   kayma ve ters tablo doldurma ...................... 1 birim / 2 kutu
- * Bütçe 1 bile olsa her adım ilerler (yarım kalan iş kaldığı yerden sürer).
+ *   temas işareti kurulumu (etiket metni ve yeri) ..... 8 birim
+ *
+ * Bütçe kuralı. Bölünebilen iş (piksel, örnek, bayt, tablo kutusu) kalan bütçeye göre küçülür:
+ * kalan 1 birimse 1 birimlik iş yapılır. Bölünemeyen iş (yukarıdaki sabit maliyetli adımlar,
+ * kama kesiti kurulumu, bir kutunun kutulanması) yalnız maliyetinin tamamı kalan bütçeye
+ * sığıyorsa başlar (`butce_ayir`); sığmıyorsa o çağrıda başlatılmaz, çağrı kalan bütçeyi
+ * harcamadan döner ve adım yeterli bütçesi olan sonraki çağrıya kalır. En büyük bölünemez
+ * maliyet IDA_EKRAN_ASGARI_BUTCE'dir; çağrı bütçesi bundan küçük değilse yapılan iş bütçeyi
+ * hiçbir yolda aşmaz. Daha küçük bütçeyle çağıranda çizim yine ilerler: çağrının bütün bütçesi
+ * sıradaki bölünemez adımdan küçükse (o çağrıda başka hiçbir iş yapılamadıysa) o tek adım
+ * koşar ve aşan kısım `fazla` olarak sayılır (yarım kalan iş kaldığı yerden sürer).
  *
  * TEMAS eşikleri ve otomatik ölçeğin "anlamlı yankı" eşiği ayarlanmadı; ilk tahmindir.
  */
@@ -111,15 +122,35 @@
 #define KAMA_KESIT_MALIYET  4u
 #define KAYMA_ESLE_MALIYET  24u
 #define TARA_ORNEK          8u   /* bir birimde taranan örnek                              */
-#define TARA_BLOK           4u   /* tarama dört birimlik (32 örnek) bloklarla ilerler      */
+#define TARA_BLOK           4u   /* tarama en çok dört birimlik (32 örnek) bloklarla ilerler;
+                                    blok kalan bütçeden büyük olamaz                       */
+#define TARA_BITIR_MALIYET  8u   /* tarama sonu: tur birikimi ve temas izleme               */
+#define ISARET_KUR_MALIYET  8u   /* temas işareti etiket metni ve yerinin hazırlanması      */
+/* Bir kutunun kutulanması: 1 + (kutuya düşen örnek) / 4; kutuya en çok
+   IDA_PING360_MAX_SAMPLES / HARITA_R + 1 örnek düşer. */
+#define KUTU_AZAMI_MALIYET  (1u + (IDA_PING360_MAX_SAMPLES / HARITA_R + 1u) / 4u)
 #define TABLO_KUTU          2u   /* bir birimde doldurulan kayma / ters tablo kutusu       */
 #define GOLGE_SIL_BAYT      64u  /* bir birimde sıfırlanan gölge baytı                     */
 #define KUR_KOTA            32u  /* yeniden boyama ile satır işi bu kadar birimle dönüşür  */
 #define KUR_SIRA_ATLA       8u   /* satır birikirken yeniden boyama 8 dönüşte bir koşar    */
+
+/* Bölünemeyen her adım IDA_EKRAN_ASGARI_BUTCE'ye sığar; yeniden boyamayla dönüşümlü koşan satır
+   işine verilen kota da bundan küçük değildir (kota yüzünden hiçbir adım ertelenmez). */
+_Static_assert(SATIR_BASLA_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   BANT_KUR_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   KAPLAMA_KUR_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   KAYMA_ESLE_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   KAMA_KESIT_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   TARA_BITIR_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   ISARET_KUR_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   KUTU_AZAMI_MALIYET <= IDA_EKRAN_ASGARI_BUTCE &&
+                   KUR_KOTA >= IDA_EKRAN_ASGARI_BUTCE,
+               "bolunemeyen adim asgari butceye sigmali");
 #define BANT_AZAMI_BEKLEME_US 2000000u /* satır birikse de bantlar en geç 2 s'de bir yenilenir */
 
 /* Satır hazırlığı ve çizim evreleri (`hat_faz`). */
 #define HAZ_TARA       0u
+#define HAZ_TARA_SON   1u
 #define HAZ_KUTULA     2u
 #define HAZ_KAYMA      3u
 #define HAZ_DOLDUR     4u
@@ -297,9 +328,27 @@ static const int8_t TEMAS_HALKA[TEMAS_HALKA_SAYI][2] = {
 
 /* ---- küçük yardımcılar ------------------------------------------------------------------ */
 
-static void butce_dus(uint32_t *butce, uint32_t n)
+/* Bölünemeyen (sabit maliyetli) bir adım için bütçe ayırır. Maliyetin tamamı kalan bütçeye
+   sığıyorsa düşülür ve adım koşabilir (true). Sığmıyorsa adım bu çağrıda BAŞLATILMAZ (false):
+   `ertelendi` kurulur, çağrı kalan bütçeyi harcamadan döner ve adım sonraki çağrıya kalır;
+   böylece hiçbir çağrı kalan bütçesinden fazla iş yapmaz.
+   `zorla`: çağrının bütün bütçesi bu adımdan küçüktü ve çağrıda başka iş yapılamadı
+   (`ida_ekran_resim_adim` kurar; yalnız bütçe < IDA_EKRAN_ASGARI_BUTCE iken olabilir). O tek
+   adım koşar; bütçeyi aşan kısım `fazla`ya yazılır, çizim hiçbir bütçede takılmaz. */
+static bool butce_ayir(ida_ekran_resim_t *r, uint32_t *butce, uint32_t maliyet)
 {
-    *butce = *butce > n ? *butce - n : 0u;
+    if (*butce >= maliyet) {
+        *butce -= maliyet;
+        return true;
+    }
+    if (r->zorla) {
+        r->zorla = false;
+        r->fazla += maliyet - *butce;
+        *butce = 0u;
+        return true;
+    }
+    r->ertelendi = true;
+    return false;
 }
 
 static void piksel(ida_ekran_resim_t *r, int32_t x, int32_t y, uint16_t renk)
@@ -417,6 +466,7 @@ static void sahipli_piksel(ida_ekran_resim_t *r, int32_t px, int32_t py, uint16_
         return;
     }
     r->golge[gi] = (uint8_t)((sahip << 5) | (b & SEVIYE_MASKE));
+    r->golge_temiz = false; /* sahiplik yazıldı: sonraki ölçek değişimi gölgeyi sıfırlamalı */
     r->tampon[(uint32_t)py * EKRAN_W + (uint32_t)px] = renk;
 }
 
@@ -962,6 +1012,7 @@ static IDA_ACILMAZ bool cizgi_yuru(ida_ekran_resim_t *r, uint32_t yuva, uint8_t 
     uint32_t b_kalan = *butce;
     bool bitti = false;
 
+    r->golge_temiz = false; /* çizgi yuvası gölgeye sahiplik yazar */
     while (b_kalan != 0u) {
         b_kalan--;
         const int32_t ay = y < 0 ? -y : y;
@@ -1345,47 +1396,22 @@ static void kaplama_kur_cerceve(ida_ekran_resim_t *r)
 }
 
 /* Satır sonu kaplaması. Sıra, tarama çizgisinin hiç kaybolmamasını sağlar (B11):
-   1) en eski iz yuvası bırakılır (kademe 2), 2) güncel çizgi boşalan yuvaya çizilir,
-   3) eski izler bir kademe soldurulur (önce 1->2, sonra eski parlak çizgi 0->1),
-   4) temas işareti yalnız konumu/değeri değiştiyse kaldırılıp yeniden çizilir,
-   5) gerekiyorsa menzil etiketleri çizilir. Kama, sahipli piksellere yazmadığı için işaret ve
-   etiketin her geçişte tazelenmesi gerekmez. */
+   1) en eski iz yuvası bırakılır (kademe 2),
+   2) temas işareti konumu/değeri değiştiyse ESKİ işaret kaldırılır,
+   3) güncel çizgi boşalan yuvaya çizilir,
+   4) işaret yeni yerine çizilir,
+   5) eski izler bir kademe soldurulur (önce 1->2, sonra eski parlak çizgi 0->1),
+   6) gerekiyorsa menzil etiketleri çizilir.
+   İşaret, yeni çizgiden ÖNCE kaldırılır: çizgi işaretin sahip olduğu pikselleri atlar, bu
+   yüzden işaret çizgiden sonra kaldırılsaydı güncel çizgide işaretin eski yerinde boşluk
+   kalırdı. Bu sırayla çizgi eski işaretin yerinden kesintisiz geçer; yeni işaret çizginin
+   üstüne gelir. İşaret yalnız çizginin çizimi boyunca ekranda yoktur. (Daha önce çizilmiş
+   sönen izlerin kaldırılan işaretin altındaki boşluğu kalır; izler en çok iki satırda söner.)
+   Kama, sahipli piksellere yazmadığı için işaret ve etiketin her geçişte tazelenmesi gerekmez. */
 static void kaplama_kur_satir_sonu(ida_ekran_resim_t *r)
 {
     r->kaplama_sayi = 0u;
     r->cizgi_gerek = false;
-
-    int32_t bos = -1;
-    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET; s++) {
-        if (r->iz_var[s] && r->iz_kademe[s] >= 2u) {
-            kap_ekle(r, IDA_KAP_IZ_GERI, s, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
-            if (bos < 0) {
-                bos = (int32_t)s;
-            }
-        }
-    }
-    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET && bos < 0; s++) {
-        if (!r->iz_var[s]) {
-            bos = (int32_t)s;
-        }
-    }
-    if (bos >= 0) {
-        const uint32_t aci = (uint32_t)r->son_satir.angle_grad << 16;
-        const int16_t dx = (int16_t)dikey_bilesen((int32_t)(HARITA_R - 1u), sin_q15(aci));
-        const int16_t dy = (int16_t)dikey_bilesen((int32_t)(HARITA_R - 1u), cos_q15(aci));
-        kap_ekle(r, IDA_KAP_CIZGI_CIZ, (uint8_t)bos, (uint16_t)dx, (uint16_t)dy, 0u, 0u,
-                 RENK_CIZGI, NULL, 0u);
-    }
-    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET; s++) {
-        if (r->iz_var[s] && r->iz_kademe[s] == 1u) {
-            kap_ekle(r, IDA_KAP_IZ_SOL, s, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
-        }
-    }
-    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET; s++) {
-        if (r->iz_var[s] && r->iz_kademe[s] == 0u) {
-            kap_ekle(r, IDA_KAP_IZ_SOL, s, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
-        }
-    }
 
     /* Temas işareti: görüntü ölçeğinin dışındaki temas çizilmez. */
     const ida_ekran_temas_t *t = temas_en_yakin(r);
@@ -1407,14 +1433,44 @@ static void kaplama_kur_satir_sonu(ida_ekran_resim_t *r)
     const bool ayni = istenen && r->isaret_var && r->isaret_x == mx && r->isaret_y == my &&
                       r->isaret_kerteriz == t->kerteriz_derece &&
                       r->isaret_menzil_mm == t->menzil_mm;
-    if (!ayni) {
-        if (r->isaret_var) {
-            kap_ekle(r, IDA_KAP_ISARET_GERI, 0u, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
+
+    int32_t bos = -1;
+    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET; s++) {
+        if (r->iz_var[s] && r->iz_kademe[s] >= 2u) {
+            kap_ekle(r, IDA_KAP_IZ_GERI, s, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
+            if (bos < 0) {
+                bos = (int32_t)s;
+            }
         }
-        if (istenen) {
-            kap_ekle(r, IDA_KAP_ISARET_CIZ, 0u, (uint16_t)mx, (uint16_t)my, t->kerteriz_derece,
-                     0u, 0u, NULL, 0u);
-            r->isaret_hedef_menzil_mm = t->menzil_mm;
+    }
+    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET && bos < 0; s++) {
+        if (!r->iz_var[s]) {
+            bos = (int32_t)s;
+        }
+    }
+    if (!ayni && r->isaret_var) {
+        kap_ekle(r, IDA_KAP_ISARET_GERI, 0u, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
+    }
+    if (bos >= 0) {
+        const uint32_t aci = (uint32_t)r->son_satir.angle_grad << 16;
+        const int16_t dx = (int16_t)dikey_bilesen((int32_t)(HARITA_R - 1u), sin_q15(aci));
+        const int16_t dy = (int16_t)dikey_bilesen((int32_t)(HARITA_R - 1u), cos_q15(aci));
+        kap_ekle(r, IDA_KAP_CIZGI_CIZ, (uint8_t)bos, (uint16_t)dx, (uint16_t)dy, 0u, 0u,
+                 RENK_CIZGI, NULL, 0u);
+    }
+    if (!ayni && istenen) {
+        kap_ekle(r, IDA_KAP_ISARET_CIZ, 0u, (uint16_t)mx, (uint16_t)my, t->kerteriz_derece, 0u,
+                 0u, NULL, 0u);
+        r->isaret_hedef_menzil_mm = t->menzil_mm;
+    }
+    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET; s++) {
+        if (r->iz_var[s] && r->iz_kademe[s] == 1u) {
+            kap_ekle(r, IDA_KAP_IZ_SOL, s, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
+        }
+    }
+    for (uint8_t s = 0u; s < IDA_EKRAN_IZ_ADET; s++) {
+        if (r->iz_var[s] && r->iz_kademe[s] == 0u) {
+            kap_ekle(r, IDA_KAP_IZ_SOL, s, 0u, 0u, 0u, 0u, 0u, NULL, 0u);
         }
     }
 
@@ -1465,6 +1521,10 @@ static bool kaplama_adim(ida_ekran_resim_t *r, uint32_t *butce)
         const ida_kap_adim_t *a = &r->kaplama[r->kaplama_indis];
         bool bitti = false;
         if (!r->adim_basladi) {
+            /* İşaret kurulumu (etiket metni ve yeri) bölünemez: bütçeye sığmıyorsa bekler. */
+            if (a->tur == IDA_KAP_ISARET_CIZ && !butce_ayir(r, butce, ISARET_KUR_MALIYET)) {
+                return false;
+            }
             switch (a->tur) {
             case IDA_KAP_HALKA:
                 r->sekil_y = (int16_t)(-(int32_t)a->a);
@@ -1609,6 +1669,8 @@ static void harita_sifirla(ida_ekran_resim_t *r)
     r->etiket_dis_gerek = true;
 }
 
+/* Gölge temizse (sıfırlandıktan sonra hiçbir yankı ya da sahiplik yazılmadıysa) sıfırlama
+   atlanır: açılışta ve VERI YOK'tan dönüşte geçersiz kılınacak içerik yoktur. */
 static void olcek_degistir(ida_ekran_resim_t *r, uint32_t yeni_mm)
 {
     r->olcek_mm = yeni_mm;
@@ -1754,9 +1816,10 @@ static void ornek_kopyala(uint8_t *hedef, const uint8_t *kaynak, uint32_t n)
 }
 
 /* Satır halkadan alınır (B4: yuva hemen boşalır, çizim `son_satir` kopyasından sürer), görüntü
-   ölçeği ve kama geometrisi kurulur. Sabit sınırlı iştir; SATIR_BASLA_MALIYET birim düşülür.
+   ölçeği ve kama geometrisi kurulur. Sabit sınırlı, bölünemeyen iştir: çağıran önce
+   SATIR_BASLA_MALIYET birimi ayırır (`butce_ayir`); sığmıyorsa satır o çağrıda başlatılmaz.
    Örnek taraması, kutulama ve tablolar sonraki evrelerde bütçeyle sürer (#2). */
-static IDA_ACILMAZ void hat_basla(ida_ekran_resim_t *r, uint32_t *butce)
+static IDA_ACILMAZ void hat_basla(ida_ekran_resim_t *r)
 {
     const ida_ekran_satir_t *k = &r->kuyruk[r->kuyruk_bas];
     r->son_satir.angle_grad = k->angle_grad;
@@ -1766,7 +1829,6 @@ static IDA_ACILMAZ void hat_basla(ida_ekran_resim_t *r, uint32_t *butce)
     ornek_kopyala(r->son_satir.data, k->data, k->n_samples);
     kuyruk_ilerle(r);
     const ida_ekran_satir_t *s = &r->son_satir;
-    butce_dus(butce, SATIR_BASLA_MALIYET);
 
     /* Görüntü ölçeği: cihaz menzili değiştiyse baştan öğrenilir; yoksa tur sonu kararı.
        Menzil, kör mesafe ve gösterilen örnek sayısı (64 bit bölmeler) yalnız satır biçimi ya
@@ -1803,7 +1865,10 @@ static IDA_ACILMAZ void hat_basla(ida_ekran_resim_t *r, uint32_t *butce)
     if (olcek_degisti) {
         olcek_degistir(r, olcek);
     }
-    r->golge_temiz = false;
+    /* `golge_temiz` burada düşürülmez: bu satırın başlattığı sıfırlama bitince bayrak yeniden
+       kurulur ve satırın kaması ile kaplamaları ondan SONRA yazılır. Bayrağı gölgeye yazan
+       yollar düşürür (kama_adim, sahipli_piksel, cizgi_yuru); böylece hemen sonraki satır
+       ölçeği yeniden değiştirirse bu satırın yankıları ve sahiplikleri de geçersiz kılınır. */
     if (bicim_degisti || olcek_degisti) {
         uint32_t goster = (uint32_t)(((uint64_t)s->n_samples * r->olcek_mm) /
                                      (r->cihaz_mm != 0u ? r->cihaz_mm : 1u));
@@ -1980,6 +2045,7 @@ static IDA_ACILMAZ bool kama_adim(ida_ekran_resim_t *r, uint32_t *butce)
     const uint16_t *const palet = r->palet32;
     const int32_t c0 = r->sat_c0;
 
+    r->golge_temiz = false; /* kama gölgeye yankı seviyesi yazar */
     while (r->sat_y <= r->sat_y_son) {
         if (*butce == 0u) {
             return false;
@@ -1992,7 +2058,10 @@ static IDA_ACILMAZ bool kama_adim(ida_ekran_resim_t *r, uint32_t *butce)
         }
         const int32_t x_disk = (int32_t)r->disk_x[ay];
         if (!r->sat_span_var) {
-            butce_dus(butce, KAMA_KESIT_MALIYET);
+            /* Kesit kurulumu bölünemez: maliyeti kalan bütçeye sığmıyorsa sonraki çağrıya kalır. */
+            if (!butce_ayir(r, butce, KAMA_KESIT_MALIYET)) {
+                return false;
+            }
             int32_t x_lo = -x_disk;
             int32_t x_hi = x_disk;
 
@@ -2211,7 +2280,10 @@ static IDA_ACILMAZ bool hat_ilerle(ida_ekran_resim_t *r, uint32_t *butce)
         uint32_t uzak = r->tara_uzak;
         bool ardisik = r->tara_ardisik;
         while (i < n && *butce != 0u) {
-            uint32_t son = i + TARA_ORNEK * TARA_BLOK;
+            /* Blok kalan bütçeye göre küçülür: kalan 1 birimse 8 örnek taranır. Düşülen birim
+               (taranan / 8, yukarı) bloğu ve dolayısıyla kalan bütçeyi aşmaz. */
+            const uint32_t blok = *butce < TARA_BLOK ? *butce : TARA_BLOK;
+            uint32_t son = i + TARA_ORNEK * blok;
             if (son > n) {
                 son = n;
             }
@@ -2248,7 +2320,7 @@ static IDA_ACILMAZ bool hat_ilerle(ida_ekran_resim_t *r, uint32_t *butce)
                 }
                 i++;
             }
-            butce_dus(butce, (taranan + TARA_ORNEK - 1u) / TARA_ORNEK);
+            *butce -= (taranan + TARA_ORNEK - 1u) / TARA_ORNEK;
         }
         r->tara_i = (uint16_t)i;
         r->tara_tepe = (uint8_t)tepe;
@@ -2256,6 +2328,13 @@ static IDA_ACILMAZ bool hat_ilerle(ida_ekran_resim_t *r, uint32_t *butce)
         r->tara_uzak = (uint16_t)uzak;
         r->tara_ardisik = ardisik;
         if (i < n) {
+            return false;
+        }
+        r->hat_faz = HAZ_TARA_SON;
+    }
+
+    if (r->hat_faz == HAZ_TARA_SON) {
+        if (!butce_ayir(r, butce, TARA_BITIR_MALIYET)) {
             return false;
         }
         tarama_bitir(r);
@@ -2270,13 +2349,17 @@ static IDA_ACILMAZ bool hat_ilerle(ida_ekran_resim_t *r, uint32_t *butce)
         uint32_t acc = r->kut_acc;
         uint32_t b = *butce;
         while (p < HARITA_R && b != 0u) {
-            acc += gn;
-            const uint32_t k_son = k + acc / HARITA_R; /* sabite bölme: çarpma + kaydırma */
-            acc %= HARITA_R;
+            const uint32_t acc_yeni = acc + gn;
+            const uint32_t k_son = k + acc_yeni / HARITA_R; /* sabite bölme: çarpma + kaydırma */
             const uint32_t idx0 = k < gn ? k : (gn - 1u);
             uint32_t idx1 = k_son <= idx0 ? (idx0 + 1u) : k_son;
             if (idx1 > gn) {
                 idx1 = gn;
+            }
+            /* Kutunun maliyeti (≤ KUTU_AZAMI_MALIYET) işten önce ayrılır; sığmıyorsa kutu
+               sonraki çağrıya kalır ve durum (acc, k, p) ilerlemez. */
+            if (!butce_ayir(r, &b, 1u + (idx1 - idx0) / 4u)) {
+                break;
             }
             uint32_t tepe = d[idx0];
             for (uint32_t j = idx0 + 1u; j < idx1; j++) {
@@ -2287,8 +2370,7 @@ static IDA_ACILMAZ bool hat_ilerle(ida_ekran_resim_t *r, uint32_t *butce)
             r->yeni_bin[p] = (uint8_t)tepe;
             p++;
             k = k_son;
-            const uint32_t maliyet = 1u + (idx1 - idx0) / 4u;
-            b = b > maliyet ? b - maliyet : 0u;
+            acc = acc_yeni % HARITA_R;
         }
         r->kut_p = (uint16_t)p;
         r->kut_k = k;
@@ -2301,7 +2383,7 @@ static IDA_ACILMAZ bool hat_ilerle(ida_ekran_resim_t *r, uint32_t *butce)
     }
 
     if (r->hat_faz == HAZ_KAYMA) {
-        if (*butce == 0u) {
+        if (!butce_ayir(r, butce, KAYMA_ESLE_MALIYET)) {
             return false;
         }
         if (r->sat_yon > 0) {
@@ -2309,7 +2391,6 @@ static IDA_ACILMAZ bool hat_ilerle(ida_ekran_resim_t *r, uint32_t *butce)
         } else {
             kayma_dugumleri(r, r->yeni_bin, r->onceki_bin);
         }
-        butce_dus(butce, KAYMA_ESLE_MALIYET);
         r->hat_faz = HAZ_DOLDUR;
     }
 
@@ -2596,11 +2677,12 @@ static void veri_yok_cik(ida_ekran_resim_t *r)
 }
 
 /* Satır tarafındaki işler: süren kaplama, etkin satır, satır sonu kaplaması, çerçeve, bantlar,
-   kuyruktan yeni satır. Dönüş: false = yapacak iş yok (bütçe harcanmadı). */
+   kuyruktan yeni satır. Dönüş: false = yapacak iş yok (bütçe harcanmadı). Bölünemeyen bir adım
+   kalan bütçeye sığmadıysa (`ertelendi`) iş bekliyor demektir: true döner, kalan bütçe durur. */
 static bool hat_adim(ida_ekran_resim_t *r, uint32_t *butce, uint64_t simdi_us)
 {
     for (;;) {
-        if (*butce == 0u || r->golge_sil_aktif) {
+        if (*butce == 0u || r->ertelendi || r->golge_sil_aktif) {
             return true;
         }
         if (r->kaplama_aktif) {
@@ -2616,16 +2698,18 @@ static bool hat_adim(ida_ekran_resim_t *r, uint32_t *butce, uint64_t simdi_us)
             continue;
         }
         if (r->cizgi_gerek) {
-            kaplama_kur_satir_sonu(r);
-            butce_dus(butce, KAPLAMA_KUR_MALIYET);
+            if (butce_ayir(r, butce, KAPLAMA_KUR_MALIYET)) {
+                kaplama_kur_satir_sonu(r);
+            }
             continue;
         }
         /* Halkada satır birikiyorsa önce satır çizilir: çerçeve halka dolu değilken, bantlar
            ancak birikme yokken ya da BANT_AZAMI_BEKLEME_US'den uzun beklediyse çizilir (aç
            kalmaz). Böylece açılıştaki ve yeniden kurmadaki toplu yazı işi satır düşürmez. */
         if (r->cerceve_gerek && r->kuyruk_adet < IDA_EKRAN_KUYRUK) {
-            kaplama_kur_cerceve(r);
-            butce_dus(butce, KAPLAMA_KUR_MALIYET);
+            if (butce_ayir(r, butce, KAPLAMA_KUR_MALIYET)) {
+                kaplama_kur_cerceve(r);
+            }
             continue;
         }
         const bool bant_gerek = r->ust_bant_gerek || r->alt_bant_gerek ||
@@ -2635,12 +2719,15 @@ static bool hat_adim(ida_ekran_resim_t *r, uint32_t *butce, uint64_t simdi_us)
             r->kuyruk_adet < 2u ? (!r->bant_yapildi || bant_gecen >= IDA_EKRAN_TAM_ARALIK_US)
                                 : bant_gecen >= BANT_AZAMI_BEKLEME_US;
         if (bant_gerek && bant_zamani) {
-            kaplama_kur_bantlar(r, simdi_us);
-            butce_dus(butce, BANT_KUR_MALIYET);
+            if (butce_ayir(r, butce, BANT_KUR_MALIYET)) {
+                kaplama_kur_bantlar(r, simdi_us);
+            }
             continue;
         }
         if (r->kuyruk_adet > 0u) {
-            hat_basla(r, butce);
+            if (butce_ayir(r, butce, SATIR_BASLA_MALIYET)) {
+                hat_basla(r);
+            }
             continue;
         }
         return false;
@@ -2740,26 +2827,13 @@ void ida_ekran_resim_durum(ida_ekran_resim_t *r, const ida_ekran_durum_t *d)
     r->durum = *d;
 }
 
-uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint64_t simdi_us)
+/* Bir çağrının iş döngüsü: `*kalan` bitene, iş kalmayana ya da bölünemeyen bir adım kalan
+   bütçeye sığmayana (`ertelendi`) kadar. Dönüş: 1 = bekleyen iş var, 0 = boşta. */
+static uint32_t adim_dongu(ida_ekran_resim_t *r, uint32_t *kalan, uint64_t simdi_us)
 {
-    if (!r->zaman_basladi) {
-        r->son_satir_us = simdi_us;
-        r->son_bant_us = simdi_us;
-        r->zaman_basladi = true;
-    }
-    if (!r->veri_yok && simdi_us - r->son_satir_us > VERI_YOK_US) {
-        veri_yok_gir(r);
-    }
-
-    const uint32_t atlanan_toplam = r->atlanan + r->durum.atlanan;
-    if (atlanan_toplam != r->onceki_atlanan_toplam) {
-        r->onceki_atlanan_toplam = atlanan_toplam;
-        r->alt_bant_gerek = true;
-    }
-
-    uint32_t butce = butce_piksel;
+    uint32_t butce = *kalan;
     uint32_t sonuc = 1u;
-    while (butce != 0u) {
+    while (butce != 0u && !r->ertelendi) {
         /* 1) Gölge sıfırlaması: kısa ve öncelikli (satırlar eski ölçekli gölgeye yazamaz). */
         if (r->golge_sil_aktif) {
             golge_sil_adim(r, &butce);
@@ -2780,13 +2854,15 @@ uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint6
                 continue;
             }
             if (r->veri_yok_yazi_gerek) {
-                kaplama_kur_veri_yok(r);
-                butce_dus(&butce, KAPLAMA_KUR_MALIYET);
+                if (butce_ayir(r, &butce, KAPLAMA_KUR_MALIYET)) {
+                    kaplama_kur_veri_yok(r);
+                }
                 continue;
             }
             if (r->ust_bant_gerek || r->alt_bant_gerek) {
-                kaplama_kur_bantlar(r, simdi_us);
-                butce_dus(&butce, BANT_KUR_MALIYET);
+                if (butce_ayir(r, &butce, BANT_KUR_MALIYET)) {
+                    kaplama_kur_bantlar(r, simdi_us);
+                }
                 continue;
             }
             sonuc = 0u;
@@ -2821,7 +2897,17 @@ uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint6
         const uint32_t kota = (r->kur_aktif && butce > KUR_KOTA) ? KUR_KOTA : butce;
         uint32_t b = kota;
         const bool is_var = hat_adim(r, &b, simdi_us);
+        const bool pay_tamdi = kota == butce;
         butce -= kota - b;
+        if (r->ertelendi) {
+            if (pay_tamdi) {
+                break; /* adım çağrının kalan bütçesine sığmadı: sonraki çağrıya kalır */
+            }
+            /* Yalnız yeniden boyamayla dönüşümlü KUR_KOTA'lık pay yetmedi (pay bölünemeyen her
+               adımdan büyük olduğu için bu turda iş yapıldı): sıra yeniden boyamaya geçer,
+               satır işi sonraki payıyla sürer. */
+            r->ertelendi = false;
+        }
         if (r->kur_aktif) {
             r->kur_sira = true;
             continue;
@@ -2831,7 +2917,42 @@ uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint6
             break;
         }
     }
-    r->harcanan_piksel += butce_piksel - butce;
+    *kalan = butce;
+    return sonuc;
+}
+
+uint32_t ida_ekran_resim_adim(ida_ekran_resim_t *r, uint32_t butce_piksel, uint64_t simdi_us)
+{
+    if (!r->zaman_basladi) {
+        r->son_satir_us = simdi_us;
+        r->son_bant_us = simdi_us;
+        r->zaman_basladi = true;
+    }
+    if (!r->veri_yok && simdi_us - r->son_satir_us > VERI_YOK_US) {
+        veri_yok_gir(r);
+    }
+
+    const uint32_t atlanan_toplam = r->atlanan + r->durum.atlanan;
+    if (atlanan_toplam != r->onceki_atlanan_toplam) {
+        r->onceki_atlanan_toplam = atlanan_toplam;
+        r->alt_bant_gerek = true;
+    }
+
+    uint32_t butce = butce_piksel;
+    r->ertelendi = false;
+    r->zorla = false;
+    r->fazla = 0u;
+    uint32_t sonuc = adim_dongu(r, &butce, simdi_us);
+    if (r->ertelendi && butce == butce_piksel) {
+        /* Çağrının bütün bütçesi sıradaki bölünemez adımdan küçük ve başka hiçbir iş
+           yapılamadı (yalnız bütçe < IDA_EKRAN_ASGARI_BUTCE iken olabilir): çizim takılmasın
+           diye o tek adım koşar; aşan kısım `fazla`da sayılır. */
+        r->ertelendi = false;
+        r->zorla = true;
+        sonuc = adim_dongu(r, &butce, simdi_us);
+        r->zorla = false;
+    }
+    r->harcanan_piksel += (butce_piksel - butce) + r->fazla;
     return sonuc;
 }
 
