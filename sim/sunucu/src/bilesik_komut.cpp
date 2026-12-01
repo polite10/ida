@@ -176,6 +176,7 @@ void BilesikKomut::baslat(const BilesikIstek& istek, const char* ad, std::uint32
     yerel_ret_ = 0;
     etkin_ = true;
     yolda_ = false;
+    oturum_yok_ = false;
 }
 
 std::uint16_t BilesikKomut::son_adim() const
@@ -233,6 +234,11 @@ std::optional<BilesikSonuc> BilesikKomut::sonuc_al(const kopru::Kopru& k, bool k
         return std::nullopt;
     }
     BilesikSonuc sonuc{komut_no_, istemci_id_, ad_, *r, std::nullopt};
+    // `ACCEPTED` dışındaki her sonuç (IN_PROGRESS dahil) zinciri bitirir ve adımı başarısız sayar. IN_PROGRESS bir
+    // bekleme değil, nihai sonuç sayılır: çekirdek hiçbir komutta IN_PROGRESS üretmez (`core/` içinde yalnız
+    // `IDA_ACK_IN_PROGRESS` tanımı vardır) ve köprü her `cmd_id` için A1-K109'dan geçen ilk sonucu tutar
+    // (A1-K67). `bilesik_yanit_yaz`'daki "suruyor" dalı bu yüzden bugün erişilemez; çekirdek bir gün IN_PROGRESS
+    // üretirse bu karar yeniden verilmelidir (K-1).
     if (r->ack != IDA_ACK_ACCEPTED) {
         sonuc.basarisiz_adim = adim_;
     }

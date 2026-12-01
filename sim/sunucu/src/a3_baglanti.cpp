@@ -105,6 +105,30 @@ A3Alici::A3Alici(bool hil, bool bariyer) : hil_(hil), halka_(kGenelKuyruk + 1u)
 
 A3Alici::~A3Alici() = default;
 
+BilesikTutacagi BilesikHavuzu::al(const a3b::BilesikIstek& istek)
+{
+    for (std::size_t i = 0; i < kYuva; ++i) {
+        Yuva& y = yuvalar_[i];
+        // Yuvayı yalnız üretici doldurur; tüketici yalnız (tutacağı yıkarak) boşaltır: acquire, tüketicinin son
+        // okumasından sonra yazmayı garanti eder; doldurma bayrağı, yük halka üzerinden yayınlanmadan okunmaz.
+        if (!y.dolu.load(std::memory_order_acquire)) {
+            y.istek = istek;
+            y.dolu.store(true, std::memory_order_relaxed);
+            return BilesikTutacagi(this, i);
+        }
+    }
+    return {};
+}
+
+std::size_t BilesikHavuzu::dolu() const noexcept
+{
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < kYuva; ++i) {
+        n += yuvalar_[i].dolu.load(std::memory_order_acquire) ? 1u : 0u;
+    }
+    return n;
+}
+
 void A3Alici::kip_ayarla(bool hil, bool /*bariyer: ilk görüntüden sonrasını dünya yazar*/)
 {
     // Yeni dünya başka kipte olabilir (senaryo/yukle). Okuma `al` içinde aynı kilit altındadır.
@@ -221,11 +245,27 @@ AlimSonucu A3Alici::kuyruga(const Komut& k, const a3b::YiKarsilik& yi,
 {
     // uretici_m_ çağıranda (al) tutulur.
     if (yi.tur == a3b::YiTur::manual) {
+        // Ö-1: tek yuvalı üçlü tamponda çekilmemiş önceki örnek yenisinin altında ezilir; kimliği dünyanın nihai
+        // sonuç vermesi için ezilen halkasına yazılır. Halka doluysa tampon DEĞİŞTİRİLMEZ ve istek reddedilir:
+        // ezilen bir isteğin sonuçsuz kalması yerine açık bir `mesgul` (A3-K59).
+        const std::size_t e_son = ezilen_son_.load(std::memory_order_relaxed);
+        if (e_son - ezilen_bas_.load(std::memory_order_acquire) >= kEzilenKapasite) {
+            AlimSonucu a;
+            a.tur = AlimSonucu::Tur::dolu;
+            return a;
+        }
         A3Giris& g = manual_[manual_yazan_];
         g.sira = ++sira_;
         g.k = k;
         g.yi = yi;
-        manual_yazan_ = manual_orta_.exchange(manual_yazan_ | 4u, std::memory_order_acq_rel) & 3u;
+        const unsigned onceki = manual_orta_.exchange(manual_yazan_ | 4u, std::memory_order_acq_rel);
+        manual_yazan_ = onceki & 3u;
+        if ((onceki & 4u) != 0u) {
+            // `manual_yazan_` artık ezilen örneğin yuvasıdır (dünya ona dokunmaz; sonraki yazımda üzerine yazılır).
+            const A3Giris& ezilen = manual_[manual_yazan_];
+            ezilen_[e_son & (kEzilenKapasite - 1u)] = EzilenManual{ezilen.k.komut_no, ezilen.k.istemci_id};
+            ezilen_son_.store(e_son + 1u, std::memory_order_release);
+        }
         AlimSonucu a;
         a.tur = AlimSonucu::Tur::kuyrukta;
         return a;
@@ -267,10 +307,21 @@ AlimSonucu A3Alici::kuyruga(const Komut& k, const a3b::YiKarsilik& yi,
         a.tur = AlimSonucu::Tur::dolu;   // A3-K59 (kısıtlayan bu yola düşmez; düşerse kitaplık mandalı)
         return a;
     }
+    BilesikTutacagi yuk;
+    if (bilesik) {
+        // Ö-3: yük havuzun sabit yuvasına kopyalanır (G/Ç iş parçacığında); halkaya yalnız tutacak girer. Boş yuva
+        // yoksa (32 bileşik komut zaten sırada) nötr istek `mesgul` alır; ne halka ne sıra sayacı ilerler.
+        yuk = bilesik_havuz_.al(*bilesik);
+        if (!yuk) {
+            AlimSonucu a;
+            a.tur = AlimSonucu::Tur::dolu;
+            return a;
+        }
+    }
     halka_[s].sira = ++sira_;
     halka_[s].k = k;
     halka_[s].yi = yi;
-    halka_[s].bilesik = bilesik;
+    halka_[s].bilesik = std::move(yuk);
     son_.store(n, std::memory_order_release);
     AlimSonucu a;
     a.tur = AlimSonucu::Tur::kuyrukta;
@@ -361,6 +412,17 @@ bool A3Alici::manual_cek(A3Giris& g)
     }
     manual_okuyan_ = manual_orta_.exchange(manual_okuyan_, std::memory_order_acq_rel) & 3u;
     g = std::move(manual_[manual_okuyan_]);
+    return true;
+}
+
+bool A3Alici::ezilen_manual_cek(EzilenManual& e)
+{
+    const std::size_t bas = ezilen_bas_.load(std::memory_order_relaxed);
+    if (bas == ezilen_son_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    e = ezilen_[bas & (kEzilenKapasite - 1u)];
+    ezilen_bas_.store(bas + 1u, std::memory_order_release);
     return true;
 }
 
