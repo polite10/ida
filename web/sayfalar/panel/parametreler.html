@@ -11,6 +11,10 @@
       .param-panel {
         display: grid;
         align-content: start;
+        /* Satırlar içeriği kadar uzun olsun: ortak `.kart { min-height: 0 }` kuralı yüzünden `auto`
+           satırlar ana alanın (kaydırılan `main`) yüksekliğine sığacak biçimde daralıyor, tablonun
+           kaydırma kabı karttan taşıp alttaki karta biniyordu. Ortak temaya dokunulmaz. */
+        grid-auto-rows: max-content;
         gap: var(--bosluk);
       }
       .param-araclar {

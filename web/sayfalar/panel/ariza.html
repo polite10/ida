@@ -14,6 +14,17 @@
         grid-template-columns: minmax(19rem, 26rem) minmax(0, 1fr);
         align-items: start;
       }
+      /* Etkin arızalar tablosu 1024 px genişlikte kaydırma kabına sığsın ("Kaldır" düğmesi kart
+         kenarında kesilmesin): ortak `.tablo th { white-space: nowrap }` yüzünden uzun başlıklar
+         tabloyu kabından geniş yapıyordu; burada başlıklar satıra kırılabilir. */
+      .ariza-izgara .tablo th {
+        white-space: normal;
+      }
+      /* Uzun tür adları (`donma_zaman_damgasi`, `suruklenme_dogrusal`) başlıkları kırmak yetmeyince
+         tabloyu 1024 px'te kabından ~70 px geniş yapıyordu; yalnız bu tabloda adlar satıra kırılır. */
+      .ariza-izgara .tablo td.sabit {
+        overflow-wrap: anywhere;
+      }
       @media (max-width: 960px) {
         .ariza-izgara {
           grid-template-columns: minmax(0, 1fr);

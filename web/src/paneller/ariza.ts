@@ -111,6 +111,8 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
   let etkinAlindi = false;
   let etkinNesli = 0;
   let katalogNesli = 0;
+  /** Tabloda çizili satırların özeti; veri değişmedikçe satırlar (ve "Kaldır" düğmeleri) yeniden kurulmaz. */
+  let tabloImzasi: string | null = null;
 
   // ---- 1. Enjeksiyon formu kartı ----
   const formKarti = kart('Elle arıza enjeksiyonu');
@@ -146,11 +148,15 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     el('option', { value: 'bernoulli' }, 'Bernoulli'),
     el('option', { value: 'gilbert_elliott' }, 'Gilbert–Elliott'),
   );
+  // Sayı girdilerinde `step="any"`: HTML adım tabanı `min` olduğundan (`min=0.001`, `step=0.1`)
+  // 1 ve 2 gibi varsayılanlar geçersiz sayılıyor ve yerel form doğrulaması gönderimi, odaklanamayan
+  // (gizli) bir girdi yüzünden sessizce engelliyordu. Aralık denetimi (min/max) kalır; asıl
+  // doğrulama gönderim işleyicisinde ve sunucudadır.
   const desenPGirdi = el('input', {
     class: 'denetim-girdi ariza-girdi',
     id: 'ariza-desen-p',
     type: 'number',
-    step: '0.05',
+    step: 'any',
     min: '0',
     max: '1',
     value: '0.5',
@@ -159,7 +165,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     class: 'denetim-girdi ariza-girdi',
     id: 'ariza-desen-iyi',
     type: 'number',
-    step: '0.1',
+    step: 'any',
     min: '0.001',
     value: '2',
   });
@@ -167,7 +173,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     class: 'denetim-girdi ariza-girdi',
     id: 'ariza-desen-kotu',
     type: 'number',
-    step: '0.1',
+    step: 'any',
     min: '0.001',
     value: '1',
   });
@@ -210,7 +216,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     class: 'denetim-girdi ariza-girdi',
     id: 'ariza-sure',
     type: 'number',
-    step: '0.5',
+    step: 'any',
     min: '0',
     value: '0',
   });
@@ -224,7 +230,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     class: 'denetim-girdi ariza-girdi',
     id: 'ariza-baslangic-s',
     type: 'number',
-    step: '0.5',
+    step: 'any',
     min: '0',
     value: '5',
   });
@@ -346,10 +352,31 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     raporListe.hidden = rapor.bulgular.length === 0;
   }
 
+  /**
+   * O an görünmeyen (kendisi ya da bir üst kapsayıcısı `hidden`) form denetimlerini `disabled`
+   * yapar: devre dışı denetim yerel form doğrulamasından ve gönderimden çıkar. Aksi halde gizli
+   * bir girdinin geçersiz değeri, odaklanamadığı için ileti de göstermeden gönderimi engelleyebilir.
+   * `hidden` bayrağı değişen her yerden sonra çağrılır; gönderim işleyicisi yalnız ilgili
+   * (görünür) denetimleri okur, devre dışı denetimin `value` değeri okunabilir kalır.
+   */
+  function gizlileriDevreDisiBirak(): void {
+    for (const g of form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')) {
+      let gizli = false;
+      for (let ata = g.parentElement; ata !== null && ata !== form; ata = ata.parentElement) {
+        if (ata.hidden) {
+          gizli = true;
+          break;
+        }
+      }
+      if (g.disabled !== gizli) g.disabled = gizli;
+    }
+  }
+
   function desenGuncelle(): void {
     const d = desenSecim.value;
     desenPKutusu.hidden = d !== 'bernoulli';
     desenGeKutusu.hidden = d !== 'gilbert_elliott';
+    gizlileriDevreDisiBirak();
   }
 
   function baslangicGuncelle(): void {
@@ -361,6 +388,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
         baslangicZGirdi.value = String(onerilen);
       }
     }
+    gizlileriDevreDisiBirak();
   }
 
   function turAyrintilariniCiz(): void {
@@ -374,6 +402,7 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
       hedefSatir.hidden = true;
       siraBozSatir.hidden = true;
       desenBolumu.hidden = true;
+      gizlileriDevreDisiBirak();
       dugmeleriGuncelle();
       return;
     }
@@ -508,9 +537,23 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     if (!bagli) {
       govde.replaceChildren();
       tablo.hidden = true;
+      tabloImzasi = null;
       mesaj(listeBilgi, 'Bağlantı bekleniyor.');
       return;
     }
+    // `ariza/etkin` akışı her çerçevede aynı listeyi yineleyebilir; satırları her seferinde yeniden
+    // kurmak "Kaldır" düğmesini basma ile bırakma arasında DOM'dan atıp tıklamayı kaybettirebilir.
+    // Yalnız veri değiştiğinde yeniden çiz (düğmelerin etkin/kapalı durumunu `dugmeleriGuncelle` tutar).
+    const imza = etkinSatirlar
+      .map((a) =>
+        [a.fault_id, a.sinif, a.hedef, a.tur, a.kaynak, String(a.baslangic_adimi), a.bitis_adimi === null ? '' : String(a.bitis_adimi)].join('\u001f'),
+      )
+      .join('\u001e');
+    if (imza === tabloImzasi) {
+      mesaj(listeBilgi, !etkinAlindi ? 'Arıza verisi bekleniyor.' : tablo.hidden ? 'Etkin arıza yok.' : '');
+      return;
+    }
+    tabloImzasi = imza;
     const kEtkin = kaldirEtkin();
     const satirlar: HTMLTableRowElement[] = [];
     for (const a of etkinSatirlar) {
@@ -590,6 +633,28 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
   turSecim.addEventListener('change', turAyrintilariniCiz);
   desenSecim.addEventListener('change', desenGuncelle);
   baslangicSecim.addEventListener('change', baslangicGuncelle);
+
+  // Tarayıcının yerel form doğrulaması gönderimi engellerse (ör. min/max dışı ya da okunamayan
+  // sayı) nedeni görünür bir iletiyle yaz; tarayıcı balonu tek başına yetmez (odaklanamayan
+  // denetimde hiç çıkmaz). Bir gönderim denemesinde ilk geçersiz denetim bildirilir.
+  let gonderimDenemesi = 0;
+  let bildirilenDeneme = -1;
+  enjekteDugme.addEventListener('click', () => {
+    ++gonderimDenemesi;
+  });
+  form.addEventListener(
+    'invalid',
+    (ev) => {
+      const g = ev.target;
+      if (!(g instanceof HTMLInputElement || g instanceof HTMLSelectElement)) return;
+      if (bildirilenDeneme === gonderimDenemesi) return;
+      bildirilenDeneme = gonderimDenemesi;
+      const etiket = g.labels?.[0]?.textContent?.trim() ?? g.id;
+      yaz(formHata, `Form gönderilemedi: ${etiket} geçersiz (${g.validationMessage}).`);
+      raporTemizle();
+    },
+    true,
+  );
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -757,5 +822,6 @@ panelBaslat('ariza', ({ baglanti, komutlar, icerik }) => {
     }
   });
 
+  gizlileriDevreDisiBirak();
   dugmeleriGuncelle();
 });
