@@ -460,6 +460,7 @@ Gruplar: arayüz sözleşmeleri A1–A8, uygulama işleri, ölçüm işleri. Bir
 | AB-301 | 2026-12-01 akşam mimar oturumu · docs/gorevler/inceleme/W5-param-zincir-2-sozlesme-rapor.md | küçük | `SESSION_END`'in bekleyen parametre değerlerini atması yalnız A4-K81'in 1.1 notunda yazılı; A4-K73 ve §3.11 (b) metnine (emniyet zinciri maddeleri) işlenmedi, çapraz atıf var. Ayrıca `protocol/ida_link/veri/dialect_beklenen.json` içindeki "sözleşme metni mimarca ayrıca güncellenecek" açıklaması eskidi; üretici betikteki "eşitlik sayısı sözleşmedeki sayıya eşit mi" denetimi (137) geri konabilir. A1-K19 hazırlık zinciri `PARAM_DISCARD` göndermiyor (kod da göndermiyor; tutarlı). | AÇIK |
 | AB-302 | 2026-12-01 akşam mimar oturumu · kayıt görevi (kaynak dosya belirtilmedi) | küçük | Önceki agent'lardan kalan iki boşta `ida_sim` süreci (başlangıç 14:45 ve 18:35) kapatılamadı (izin sistemi durdurdu); agent'ların kendi süreçlerini kapatma denetimi eksik. | AÇIK |
 | AB-303 | 2026-12-01 akşam mimar oturumu · docs/gorevler/inceleme/W5-sonar-isci-2-rapor.md | küçük | Ping1D işçisinin kalanları: (a) tür başına ayrı işçi yok; tek işçi iki sonar türünü sırayla yürüttüğü için SIL duvar süresi uzadı (görev 8,8 → 10,2 s ≈ %16; havuz 0,48 → 0,66 s ≈ %38; tek ölçüm); (b) Ping1D iş süresi ayrı ölçülmüyor; (c) `__cpp_lib_atomic_wait` yedek yolu derlenmedi; (d) MSVC `atomic::wait` davranışı doğrulanmadı (Windows CI sonucu bu kayıt yazılırken görülmedi); (e) `docs/mimari/05-sensorler-ve-sonar.md` satır 104 ("Ping1D dünya iş parçacığında") eskidi; bölüm metni düzeltilmedi. | AÇIK |
+| AB-304 | 2026-12-10 mimar oturumu · kartsız arıza enjeksiyonu denemesi (kaynak dosya yok) | küçük | 2026-12-10 kartsız denemede arıza enjeksiyonu sunucuda ve panelde doğru çalıştı: altı süreli arıza uygulandı, süresi dolunca kalktı, veri geri geldi, aynı arıza yeniden verilebildi (Ping360 5 s'de 74 satır → 0 → 74; tek koşu). Kullanıcıyı yanıltan eksikler: (a) arıza panelinde sensör adları (`baro0`, `mag0` …) ve arıza türleri açıklamasız; (b) sonar hedefleri (`ping1d0`, `ping360_0`) yalnız `donma`, `donma_zaman_damgasi`, `yanlis_gecerlilik`, `kendini_bildiren`, `kayip`, `gec_teslim` türlerinde listeleniyor, panel bunu söylemiyor; (c) Sonar paneli arıza etkinken gösterge vermiyor, veri gelmezken "Satır hızı" son değeri (15,0 Hz) göstermeye devam ediyor; (d) kılavuzda arıza → araç tepkisi tablosu yok, ölçülmedi. Kullanıcıya panele açıklama ve kılavuza ölçülmüş arıza rehberi önerildi; kararı bekleniyor. | AÇIK |
 
 2026-12-01: AB-269…AB-276 eklendi; yukarıdaki özet tabloları bu 8 satırı içermez.
 
@@ -470,6 +471,8 @@ Gruplar: arayüz sözleşmeleri A1–A8, uygulama işleri, ölçüm işleri. Bir
 2026-12-01 (akşam): AB-292…AB-302 eklendi; AB-277 satırının sonuna güncelleme notu eklendi (W5-K88). Yukarıdaki özet tabloları bu satırları içermez.
 
 2026-12-01 (akşam, ek kayıt): AB-303 eklendi; AB-235 satırının sonuna EK notu eklendi (Ping1D işçisi kart ölçümü). Yukarıdaki özet tabloları bu satırı içermez.
+
+2026-12-10: AB-304 eklendi. Yukarıdaki özet tabloları bu satırı içermez.
 
 ### Uygulama: test ve derleme altyapısı (W2 depo iskeleti, CI; 09)
 
