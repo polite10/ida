@@ -124,6 +124,9 @@ Kaynak: mimari Bölüm 03'ün dar düzeltme turu (sürüm 0.2; `docs/mimari/03-a
 | Parametre zinciri `PARAM_DISCARD` `2156652` (W5-K88; Sol yazdı) | belirtilmedi (mimar sınıflandırmadı; parametre zinciri ve oturum sonu temizliği) | henüz Claude incelemesi yok | Claude ailesi incelemesi borçlu |
 | Ping1D işçisi `ca3241f`, birleştirme `fd9a356` (W5-K89; Sol yazdı; dal `is/w5-sonar-isci-2`) | belirtilmedi (mimar sınıflandırmadı) | henüz Claude incelemesi yok; kart ölçümü tamamlandı (W5-K89 sonuç notu) | Claude ailesi incelemesi borçlu |
 | Panel düzeltmeleri `8ea55c3` | belirtilmedi | tarayıcıda denenmedi; incelenmedi | bekliyor |
+| W6 kayalık taban üreteci ve kümesi (`assets/kayalik`, `viz/arac/model-uret/kayalik.py`; dal `is/w6-kesif`; Sol yazdı) | hayır | mimar (Fable) üreteç denetimini (`uret.py --denetle`), sonar koşusunu ve farkı denetledi; tam Claude ailesi incelemesi yapılmadı | Claude ailesi incelemesi borçlu |
+| W6 sonar haritası paneli (`web/src/paneller/sonar-harita*.ts`, `web/sayfalar/panel/sonar-harita.html`; Neon yazdı) | hayır | Sol incelemesi 2026-12-10'da başlatıldı; sonucu ayrı kayıtla eklenecek | Sol incelemesi sürüyor |
+| W6 görev senaryoları (`scenarios/tarama-kayalik-*.toml`, `inceleme-kayalik-*.toml`, `sonar-kayalik.toml`; Neon yazdı) | hayır | aynı Sol incelemesinin kapsamında | Sol incelemesi sürüyor |
 
 **Bugün kapanan borçlar (2026-12-01 öğleden sonra):** `1e704ee`, `95155b4`, `013dcf1` (Sol inceledi, düzeltme turu yapıldı: `docs/gorevler/inceleme/W5-sol-inceleme-1201.md`); `2c5ac67`, `379a477`, `a06fb0e` (Neon inceledi: `docs/gorevler/inceleme/W5-neon-inceleme-2.md`). Yukarıdaki eski satırlar silinmedi.
 
