@@ -1,10 +1,22 @@
 # Durum
 
-Son güncelleme: 2026-12-01
+Son güncelleme: 2026-12-10
 
 Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bittiğinde güncellenir. Kararlar ve düzeltmeler için [research/00-duzeltmeler-ve-kararlar.md](research/00-duzeltmeler-ve-kararlar.md) belgesine bakılır.
 
 ## Şu an
+
+- **2026-12-10 kaydı (günceldir; aşağıdaki 2026-12-01 kayıtlarını tamamlar):** olgular mimarın bildirdiğidir; kullanıcı sözleri K52'dedir. Testler koşmadı (K35).
+  - **Arıza paneli sorusu (AB-304):** kullanıcı Windows kurulumundan sonra arıza panelini sordu; kartsız denemede arıza enjeksiyonu doğru çalıştı (tek koşu), ama panelde açıklama eksikleri var (sensör adları, sonar hedeflerinin geçerli türleri, veri yokken eski "Satır hızı"; kılavuzda arıza → araç tepkisi tablosu yok, ölçülmedi). Kullanıcıya panele açıklama ve ölçülmüş arıza rehberi önerildi; kararı bekleniyor.
+  - **W6 işleri açıldı (K52):** engebeli taban ve sonarın gördüğü kayalar/bitki örtüsü, alan taraması ve nokta inceleme görevleri, sonar haritası paneli; üç görev belgesi `docs/gorevler/W6-taban-kayalik.md`, `W6-gorev-tarama-inceleme.md`, `W6-sonar-harita.md`; dal `is/w6-kesif`; üçü paralel yürüyor (taban Sol'da ya da Sonnet'te, görev senaryoları ve harita paneli Sonnet'te). Hedef algılama kullanıcıda kalır (K50).
+  - **Ortam:** kart bu oturumda takılı değil; bu makinede vcpkg kurulu değil, C++ yeniden derlemesi gerekirse önce o kurulmalı (var olan `build/host-release` ikilileri çalışıyor).
+  - **W6 üç işi tamamlandı (2026-12-10 akşam, sonradan eklendi; yukarıdaki "W6 işleri açıldı" satırındaki "yürüyor" ifadesinin yerini alır; ölçümler mimarın bildirdiğidir, hepsi tek koşudur):** kayalık taban, tarama ve inceleme görevleri ve sonar haritası paneli `is/w6-kesif` dalında (`9eafb3a`). Yazanlar: taban üreteci ve küme Sol (`gpt-6.2-sol`); görev senaryoları ve panel Gemini 4 Neon. İki Sonnet agent'ı model güvenlik korumasına takıldı (istekler `req_011ChtakNAmQc8HPmQTjwune`, `req_011ChtapikdbrEz7rVAvur5b`); K40 gereği iş Neon'a verildi; derleme, test ve simülatör doğrulamasını mimar yaptı.
+    - **Ölçülenler:** `uret.py --denetle` iki küme için "aynı"; kayalık akustik ağ 21 242 üçgen; web `tsc` + `npm test` 177/177. SIL: `tarama-kayalik-sil` 4 şerit, görev 819 s'de tamamlandı, geçerli; `inceleme-kayalik-sil` iki `SCAN_POINT` + `HOLD`, 287 s'de tamamlandı, geçerli. Canlı panelde kaya sırtı, büyük kaya ve gölgeleri haritada seçildi (görüntüler `docs/olcumler/W6-sonar-harita/`).
+    - **İlk kez uçtan uca koşanlar:** `HOLD`, `SCAN_LINES`, `SCAN_POINT` görev komutları; çekirdekte hata çıkmadı.
+    - **Açık:** AB-305 (kart kestirim konumu yer gerçeğinden ≈ 2 m kayık), AB-306 (doğrulanmayanlar: HIL eşleri koşulmadı, Windows, canlı 3B, bitki akustik değerleri tahmin, kayalık sahnede SIL duvar süresi 1,59 kat), AB-307 (fizik çarpışmayı modellemiyor), AB-308 (kılavuz Panel 11'i ve yeni senaryoları içermiyor). Sol incelemesi sürüyor (panel ve görevler); sonucu ayrı kayıtla eklenecek; borç satırları `docs/gorevler/W5-ortak.md` tablosunda.
+    - **Durum:** PR açıldı; emniyet zincirine dokunmaz (K23); `main`'e birleştirme kullanıcı kararıdır.
+    - **Sol incelemesi ve tek düzeltme turu tamamlandı (2026-12-10):** `docs/gorevler/inceleme/W6-sol-inceleme.md`; kritik bulgu yok; panelde 4 önemli + 2 küçük bulgu düzeltildi (düzeltmeyi Gemini 4 Neon yazdı, inceleme `gpt-6.2-sol`; `d32ed89`), senaryolarda bulgu yok; ikinci inceleme yapılmadı (K23). Mimarın doğrulaması (tek koşu): `tsc` temiz, `npm test` 183/183; canlı SIL (tarama görevi, 4× hız): kart kestirimi kaynağıyla 2 764 satırda 16 eşlenemeyen, yer gerçeği kaynağıyla 11 336 satırda 0 eşlenemeyen, konsol hatası yok.
+    - **PR:** polite10/ida#63 açık; `main`'e birleştirme kullanıcı kararıdır.
 
 - **2026-12-01 (akşam) kaydı (günceldir; aşağıdaki öğleden sonra kaydını tamamlar):** olgular mimarın bildirdiğidir; kullanıcı sözleri K49 ve K50'dedir. Testler koşmadı (K35); doğrulamalar derleme ve elle deneme düzeyindedir. PR polite10/ida#62 taslaktır; `main`'e birleştirilmedi.
   - **Biten işler:** parametre zinciri `PARAM_DISCARD` (A4 ve A1 sözleşme sürümü 1.1; `2156652`, birleştirme `8032431`; AB-277 kapandı; W5-K88, W5-K92; eski kart yazılımı 1.0 yeni simülatörle `REJECT_PROTO` alır, kart yeniden yüklenmelidir); sonar işçisi (`5665a8b`, birleştirme `e8eccf7`; Ping1D kısmı sürüyor, W5-K89); `tekrar_fizik` (`10ffcd2`, birleştirme `2dde605`; eksikleri AB-293); acil durdurma üçüncü tur düzeltmeleri, sim `9a30e57` ve web `4eed620` (W5-K90; dördüncü inceleme açılmadı, K49); README Windows bölümü (`e366ba6`). CI `f7797e1`'de tam yeşildi; sonraki uçların CI sonucu bu kayıt yazılırken görülmedi.

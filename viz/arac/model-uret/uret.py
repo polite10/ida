@@ -5,7 +5,8 @@
 A7 sözleşmesine göre kaynak .glb dosyaları ve manifest depoda durur (A7 §3.1, K47: üretim
 derlemenin parçası değildir). Yalnız Python standart kitaplığı kullanılır.
 
-Kullanım:  python3 -I viz/arac/model-uret/uret.py [--cikti assets/acik_su] [--yalniz-urun] [--denetle]
+Kullanım:  python3 -I viz/arac/model-uret/uret.py [--kume acik_su|kayalik] [--cikti DIZIN]
+           [--yalniz-urun] [--denetle]
   --denetle  dosya yazmaz; üretilenin depodakiyle bayt bayt aynı olduğunu denetler.
 
 Geometri gövde çerçevesinde yazılır (x ileri, y sancak, z aşağı; iskelet §3.1) ve glTF'e
@@ -601,15 +602,20 @@ def _ad_alani():
     return types.SimpleNamespace(**globals())
 
 
+def _yerel_modul(ad):
+    """`-I` kipinde betik dizini sys.path'te olmadığından modülü yolundan yükler."""
+    yol = os.path.join(os.path.dirname(os.path.abspath(__file__)), ad + ".py")
+    spec = importlib.util.spec_from_file_location("ida_model_" + ad, yol)
+    modul = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modul)
+    return modul
+
+
 def _gorsel():
-    """Aynı dizindeki gorsel.py (görsel geometri yardımcıları, İDA-0 ve deniz tabanı görselleri).
-    `-I` kipinde betik dizini sys.path'te olmadığından yolundan yüklenir."""
+    """Görsel geometri yardımcıları, İDA-0 ve açık su tabanı."""
     global _GORSEL
     if _GORSEL is None:
-        yol = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gorsel.py")
-        spec = importlib.util.spec_from_file_location("ida_model_gorsel", yol)
-        _GORSEL = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(_GORSEL)
+        _GORSEL = _yerel_modul("gorsel")
     return _GORSEL
 
 
@@ -846,11 +852,24 @@ def sinir_kutusu(parcalar):
     return {"en_kucuk": [round(x, 6) for x in mn], "en_buyuk": [round(x, 6) for x in mx]}
 
 
-def uret():
+def uret(kume="acik_su"):
+    if kume == "kayalik":
+        kayalik = _yerel_modul("kayalik")
+
+        def taban(glb):
+            return kayalik.deniz_tabani(_ad_alani(), _gorsel(), glb)
+
+        kurucular = (ida0, torpido, taban)
+        malzemeler = [m for m in MALZEMELER if m["kimlik"] in ("govde_plastik", "taban_kum", "kaya")]
+        malzemeler.append(kayalik.BITKI)
+    else:
+        kurucular = (ida0, hedef, deniz_tabani, torpido)
+        malzemeler = MALZEMELER
+
     varliklar = []
     dosyalar = {}
-    for kurucu in (ida0, hedef, deniz_tabani, torpido):
-        glb = Glb(sabit_hassasiyet=kurucu in (ida0, hedef, deniz_tabani))
+    for kurucu in kurucular:
+        glb = Glb(sabit_hassasiyet=kurucu is not torpido)
         girdi, kutu, atama = kurucu(glb)
         veri = glb.yaz()
         dosyalar[girdi["dosya"]] = veri
@@ -861,13 +880,13 @@ def uret():
             "malzeme_atamasi": [{"gltf_malzeme": i, "malzeme": m} for i, m in sorted(atama.items())],
             "gorsel": girdi["gorsel"],
         }
-        for anahtar in ("yuzerlik", "carpisma", "baglanti_noktalari", "taban_derinligi_m"):
+        for anahtar in ("yuzerlik", "carpisma", "akustik", "baglanti_noktalari", "taban_derinligi_m"):
             if anahtar in girdi:
                 tam[anahtar] = girdi[anahtar]
         varliklar.append(tam)
     manifest = {
         "sema_surumu": "1.0",
-        "kume_kimligi": "acik_su",
+        "kume_kimligi": kume,
         "kume_surumu": 1,
         "aciklama": ("W3-viz görselleştirici geliştirme kümesi: İDA-0 (BlueROV2 Heavy sınıfı açık çerçeve, iki "
                      "torpido tüpü, sonar başı), bağlı şamandıra hedef ve kumlu deniz tabanı (kaya kümeleri, deniz çayırı). "
@@ -879,9 +898,13 @@ def uret():
                      "gltf_godot_yerel": [[-1, 0, 0], [0, 1, 0], [0, 0, -1]]},
         "uretim": {"disa_aktarici": {"arac": "betik", "surum": "1",
                                      "ayarlar": {"betik": "viz/arac/model-uret/uret.py"}}},
-        "malzemeler": MALZEMELER,
+        "malzemeler": malzemeler,
         "varliklar": varliklar,
     }
+    if kume == "kayalik":
+        manifest["aciklama"] = ("W6 kayalık deniz tabanı: eğimli kum, tepe, çukur, kayalar ve bitkiler. "
+                               "Üreteç viz/arac/model-uret/uret.py --kume kayalik. Akustik değerler tahmindir.")
+        manifest["uretim"]["disa_aktarici"]["ayarlar"].update(kume=kume, tohum=kayalik.TOHUM)
     metin = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
     dosyalar["manifest.json"] = metin.encode("utf-8")
     return dosyalar
@@ -976,13 +999,14 @@ def _yaz_ya_da_denetle(kumeler, denetle):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     kok = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-    ap.add_argument("--cikti", default=os.path.join(kok, "assets", "acik_su"))
+    ap.add_argument("--kume", choices=("acik_su", "kayalik"), default="acik_su")
+    ap.add_argument("--cikti", help="varlık kümesinin çıktı dizini (varsayılan: assets/<küme>)")
     ap.add_argument("--deneme-cikti", default=os.path.join(kok, "viz", "test", "varlik"))
-    ap.add_argument("--yalniz-urun", action="store_true", help="yalnız açık su varlık kümesini işle")
+    ap.add_argument("--yalniz-urun", action="store_true", help="yalnız seçilen varlık kümesini işle")
     ap.add_argument("--denetle", action="store_true")
     a = ap.parse_args()
-    kumeler = {a.cikti: uret()}
-    if not a.yalniz_urun:
+    kumeler = {a.cikti or os.path.join(kok, "assets", a.kume): uret(a.kume)}
+    if a.kume == "acik_su" and not a.yalniz_urun:
         for ad, dosyalar in deneme_kumeleri().items():
             kumeler[os.path.join(a.deneme_cikti, ad)] = dosyalar
     hata = _yaz_ya_da_denetle(kumeler, a.denetle)
