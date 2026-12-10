@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Sonar haritası · İDA</title>
+    <link rel="icon" href="/panel/varlik/simge.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/panel/varlik/tema.css" />
+    <style>
+      .sonar-harita-panel {
+        display: grid;
+        grid-template-rows: minmax(0, 1fr);
+      }
+      .sh-panel {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 274px;
+        max-width: calc(100% - 24px);
+        max-height: calc(100% - 96px);
+      }
+      .sh-panel .kart-govde {
+        padding: 10px 12px;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .sh-bolum {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .sh-tam-grup {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        width: 100%;
+      }
+      .sh-kaydirici {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 11.5px;
+        color: var(--metin-2);
+      }
+      .sh-kaydirici-ust {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+      }
+      .sh-kaydirici input[type='range'] {
+        width: 100%;
+        margin: 0;
+        accent-color: var(--vurgu);
+      }
+      .sh-katmanlar {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .sh-katmanlar .secim {
+        padding: 2px 3px;
+        font-size: 12px;
+      }
+      .sh-okumalar {
+        grid-template-columns: 1fr 1fr;
+        gap: 8px 10px;
+      }
+      .sh-okumalar .okuma .deger {
+        font-size: 15px;
+      }
+      .sh-notlar {
+        border-top: 1px solid var(--cizgi-ince);
+        padding-top: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 11px;
+        line-height: 1.35;
+        color: var(--metin-3);
+      }
+      .sh-notlar p {
+        margin: 0;
+      }
+      .sh-lejant {
+        gap: 7px;
+      }
+      .sh-lejant-bar {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .sh-bar-satir {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 10.5px;
+        color: var(--metin-2);
+      }
+      @media (max-width: 760px) {
+        .sh-panel {
+          top: auto;
+          bottom: 12px;
+          width: 230px;
+          max-height: 55%;
+        }
+        .harita-lejant,
+        .harita-imlec {
+          display: none;
+        }
+      }
+    </style>
+    <script type="module" src="/panel/sonar-harita.js"></script>
+  </head>
+  <body></body>
+</html>

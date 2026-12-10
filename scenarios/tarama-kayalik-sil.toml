@@ -1,0 +1,160 @@
+# Alan taraması senaryosu, SIL eşi (W6-gorev-tarama-inceleme): bilimsel keşif ve taban haritalama görevi.
+# HIL eşi `tarama-kayalik-hil.toml`dır; ikisi yalnız `[meta]` ad/açıklaması ve `[calistirma]` tablosuyla
+# ayrılır (`kip` ve kipe bağlı hız alanları: HIL'de `sil_hiz_carpani`/`sil_azami_hiz` verilemez, A5-K76).
+# Başka hiçbir satır farklı olmamalıdır.
+#
+# Küme: kayalik (W6-taban-kayalik)
+# Ortalama taban 8,0 m derindedir; tarama derinliği 4,5 m'dir (araç tabandan ≈ 3,5 m yukarıda,
+# büyük kaya K1'in 5,16 m'deki ve K2 sırtının ≈ 6 m'deki tepelerinin üstünden geçer).
+#
+# Görev (A5-K55, A5-K57; A1 Tablo 3.6a; `core/src/gorev/gorev_tarama.c`):
+#   0     yüzeyde başlangıç köşesine (K 6, D −14 m) kısa seyir (15,23 m; 0,4 m/s → tahmin ~38 s)
+#   1     bulunduğu yerde 4,5 m'ye dalış (0,2 m/s → tahmin ~22,5 s)
+#   2     4,5 m derinlikte `SCAN_LINES` şerit taraması: başlangıç köşesi (K 6, D −14 m),
+#         hat boyu 24 m (K 6…30 m; yarım daire dönüşlerle K 1…35 m), hatlar arası 10 m,
+#         4 şerit (D = −14, −4, +6, +16 m), ilk rota 0 rad (kuzey).
+#         Çekirdekte sabit tarama hızı 0,25 m/s ve yay dönüş hızı 0,15 m/s (`gorev_tarama.c`):
+#         düz şeritler 4 × 24 m / 0,25 = 384 s, 3 yarım daire dönüş 3 × pi × 5 m / 0,15 = 314 s
+#         → tahmin ~698 s (yaklaşık K 4…32 m, D −16…24 m hedef alanının 900 s sınırına sığan çekirdeği)
+#   3     yüzeye çıkış (0,2 m/s → tahmin ~22,5 s)
+#   890 s DISARM
+# Toplam görev bitiş süresi (tahmin; mesafe / hız, ARM 10 s + AUTO 10,5 s dahil): ~792 s (≤ 900 s).
+# Bu süreler kayalik kümesiyle simülatörde ölçülmedi (tahmin).
+#
+# Gösterim (kartsız): ida_sim --senaryo scenarios/tarama-kayalik-sil.toml --sonar
+# Sonar yalnız `--sonar` bayrağıyla kurulur; senaryoda `kalite.sonar = "sade"`.
+# Su optiği ve ışık değerleri ölçüm değil, yer tutucudur (A5-K101).
+# Sözleşme: docs/sozlesmeler/A5-senaryo.md (1.0). Birimler SI; açılar radyan; süreler tamsayı ns.
+
+[meta]
+sema_surumu = "1.0"
+tur = "senaryo"
+ad = "tarama-kayalik-sil"
+aciklama = "Alan taramasi SIL esi (kayalik kumesi, 8 m taban): yuzeyde kisa seyir, 4,5 m dalis, 4 seritli SCAN_LINES taban taramasi, yuzeye cikis."
+
+[arac]
+dosya = "ida0.toml"
+
+[arac.sensorler.kamera0]
+etkin = false
+
+[varliklar]
+kume = "kayalik"
+kume_surumu = 1
+manifest_ozeti = "7d466b9ac8729f92c4c4d13f166a80169f91b5b0ed279173917aa857b0128536"
+
+[calistirma]
+kip = "sil"
+sure_ns = 900_000_000_000     # 900 s
+sil_hiz_carpani = 1.0         # gerçek zaman (gösterim)
+sil_azami_hiz = false
+
+[otopilot]
+parametreler = [
+  { kimlik = 534, tip = "f32", deger = 9.82 },                  # YER_G = ortam.yercekimi
+  { kimlik = 532, tip = "f32", deger = 0.04471300408133902 },   # BARO_KAL_D = başlangıç O_b derinliği
+  { kimlik = 533, tip = "f32", deger = 1025.0 },                # SU_RHO = ortam.su.yogunluk (A5-K98)
+]
+
+[ortam]
+tur = "acik_su"
+sahne = "deniz_tabani_kayalik"
+derinlik = 8.0
+manyetik_alan = [25.6e-6, 2.7e-6, 40.3e-6]
+
+[ortam.sahne_poz]
+konum = [0.0, 0.0, 8.0]
+yonelim = [1.0, 0.0, 0.0, 0.0]
+
+[ortam.orijin]
+enlem = 0.7155849933176751
+boylam = 0.5061454830783556
+yukseklik = 0.0
+
+[ortam.su]
+sicaklik_c = 20.0
+
+# Görünüm (A5-K101): kıyı suyu; gökyüzünden ortam ışığı; güneş eğik (gorev-acik-su-3b.toml ile aynı).
+[ortam.su_optigi]
+beta_d_m = [0.40, 0.070, 0.050]
+beta_b_m = [0.20, 0.070, 0.060]
+b_sonsuz_rgb_dogrusal = [0.008, 0.10, 0.16]
+
+[ortam.isik]
+gunes_yonu_n = [0.4649905549752772, -0.3487429162314579, -0.8137334712067349]
+ortam_isigi_rgb_dogrusal = [0.30, 0.40, 0.55]
+
+[rastgelelik]
+ana_tohum = 1
+
+[kalite]
+kamera = "kapali"
+gorunum = "tam"
+sonar = "sade"
+
+[baslangic]
+konum = [0.0, 0.0, 0.04471300408133902]
+yonelim = [1.0, 0.0, 0.0, 0.0]
+yuklu_tupler = ["f1", "f2"]
+
+[gorev]
+yukleme_zamani_ns = 1_000_000_000
+
+[[gorev.ogeler]]                # 0: yüzeyde tarama başlangıç köşesine kısa seyir
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.4, 0.0, 0.0]        # kabul yarıçapı 0,5 m; seyir hızı 0,4 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 6.0
+east_m = -14.0
+depth = 0.0
+
+[[gorev.ogeler]]                # 1: bulunduğu yerde 4,5 m'ye dalış
+item_type = "DIVE_TO"
+frame = "NONE"
+p = [0.2, 0.2, 0.0, 0.0]        # dikey hız 0,2 m/s; derinlik toleransı 0,2 m
+lat_e7 = 0
+lon_e7 = 0
+north_m = 0.0
+east_m = 0.0
+depth = 4.5
+
+[[gorev.ogeler]]                # 2: 4 şeritli dikdörtgen tarama (K 6…30 m, D −14…+16 m; 4,5 m derinlik)
+item_type = "SCAN_LINES"
+frame = "LOCAL"
+p = [24.0, 10.0, 4.0, 0.0]      # hat boyu 24 m; hat aralığı 10 m; 4 hat; ilk rota 0 rad (kuzey)
+lat_e7 = 0
+lon_e7 = 0
+north_m = 6.0
+east_m = -14.0
+depth = 4.5
+
+[[gorev.ogeler]]                # 3: yüzeye çıkış
+item_type = "SURFACE"
+frame = "NONE"
+p = [0.2, 0.0, 0.0, 0.0]        # çıkış hızı 0,2 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 0.0
+east_m = 0.0
+depth = 0.0
+
+[[olaylar]]
+kimlik = "arm"
+sinif = "gcs_komutu"
+zaman_ns = 10_000_000_000
+komut = "ARM"
+
+[[olaylar]]
+kimlik = "auto"
+sinif = "gcs_komutu"
+zaman_ns = 10_500_000_000
+komut = "SET_MODE"
+kip = "AUTO"
+
+[[olaylar]]
+kimlik = "disarm"
+sinif = "gcs_komutu"
+zaman_ns = 890_000_000_000
+komut = "DISARM"
