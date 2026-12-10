@@ -74,3 +74,54 @@ Açı birimi, dönüş yönü ve menzil formülü doğrudan mevcut sonar ve hari
 - **Gerçek simülatörde `kart/durum` `kart_t_ns` davranışı:** `web/src/paneller/grafik.ts:5` ve `web/arac/sahte-a3/dunya.ts:1077` `kart_t_ns`'yi sim zamanı (ns) olarak kullanır; gerçek C++ sim/SIL koşusunda `kart_t_ns` ile `sonar/ping360` `baslik.t_ns` arasında 2 s'den büyük bir saat farkı oluşup oluşmadığı canlı koşuda doğrulanmalıdır (**doğrulanmadı**).
 - **Gerçek simülatörde yüzeydeki boş Ping360 satırlarının biçimi:** Araç yüzeydeyken `ornekler` dizisinin tümü `0` (ya da uzunluğu `0`) geldiği varsayıldı; yüzeyde düşük taban gürültüsü (ör. `1..5`) üretiliyorsa boş satır atlama koşulu devreye girmez (**doğrulanmadı**).
 - **120 m × 120 m kapsam sınırı:** Araç başlangıç merkezinden 60 m'den fazla uzaklaşırsa kapsam dışı kalan örnekler `-1` ile atlanır; daha geniş senaryolar için kayan ızgara yerine sabit kapsam seçildi.
+
+## Düzeltme turu (Sol incelemesi, 2026-12-10)
+
+> **Doğrulama durumu:** Bu düzeltme turunda da kullanıcı talimatı gereği hiçbir kabuk komutu, derleme (`npm run denetle`, `node arac/derle.mjs`), birim testi (`npm test`) ya da canlı simülasyon çalıştırılmamıştır (**doğrulanmadı**). Yalnız `web/src/paneller/sonar-harita-hesap.ts`, `web/src/paneller/sonar-harita.ts`, `web/test/sonar-harita-hesap.test.ts` ve bu rapor düzenlendi.
+
+### Bulgu başına yapılan değişiklikler
+
+1. **Zaman eşlemesi ve sabit boyutlu bekleme kuyruğu (Önemli):**
+   - `web/src/paneller/sonar-harita-hesap.ts`: Sabit bellekli `Ping360BeklemeKuyrugu` (`VARSAYILAN_BEKLEME_KAPASITESI = 32`, `PING360_AZAMI_ORNEK = 1200`, `VARSAYILAN_BEKLEME_SINIRI_MS = 120`) eklendi (`ekle`, `bosalt`, `temizle`). Sabit 2 s yaş sınırı kaldırıldı; `KonumTamponu.gozlenenAralikNs` (son 8 konum aralığının medyanı) ve `KonumTamponu.eslemeYasSiniriNs` (`3×` gözlenen aralık, üst sınır `AZAMI_ESLEME_YASI_NS = 500_000_000` ns = 0,5 s; henüz aralık gözlenmediyse başlangıç `150 ms`) eklendi. Yaş sınırı dışındaki satırlar ile kuyruk taşmasından düşen en eski satırlar haritaya işlenmez ve `eslenemeyen` sayacında sayılır.
+   - `web/src/paneller/sonar-harita.ts`: `sonar/ping360` abonesi satırı geldiği anda ızgaraya yazmaz; kart kestirimi ve yer gerçeği için iki ayrı sabit bekleme kuyruğuna (`kestirimKuyruk`, `gercekKuyruk`) koyar. `fizik/durum`, `kart/durum`, `sonar/ping360` abonelerinde ve `dongu` içinde `kuyruklariBosalt` / `bosalt` ile satır zamanından sonraki ilk konum örneği ulaştığında (ya da 120 ms bekleme sınırı dolduğunda) önceki ve sonraki örnekten zamanca en yakın olan seçilir. Panel okumalarına `oEslenmeyen` ("Eşlenemeyen satır") eklendi; etkin kaynağın eşlenemeyen sayacı ve güncel yaş sınırı gösterilir. Sabit ek bellek (hesaplanan, ölçülmedi): iki kuyruk `2 × (32 × 1200 B + başlık dizileri) ≈ 76 KiB`.
+
+2. **Geçersiz kart kestirimi (Önemli):**
+   - Katalog doğrulaması: `web/src/a3/katalog.ts:173, 881–882`'de `yuk_kart_durum.kestirim_gecerli` (`0 = hayir`, `1 = evet`, `255 = bilinmiyor`); `web/src/paneller/durum.ts:211`'de yalnız `1` geçerli sayılır (`harita.ts` bu alanı denetlemiyor).
+   - `web/src/paneller/sonar-harita-hesap.ts`: `KonumTamponu.gecersizIsaretle` ve `gecersizAraliktaMiNs` eklendi; `enYakinIndis` geçersizlik penceresindeki zamanları reddeder ve geçersizlik penceresinin öbür tarafındaki konum örneğine atlamaz. Geçersizlik bitince oluşan zaman boşluğu gözlenen konum aralığı medyanını şişirmemek için `araliklar`'a eklenmez.
+   - `web/src/paneller/sonar-harita.ts`: `kart/durum` abonesinde `!c.gecersiz.includes('kestirim_gecerli') && c.yuk.kestirim_gecerli === 1` olmayan örnekler `kestirimKonum` tamponuna ve `kestirimIz`'e eklenmez, `kestirimKonum.gecersizIsaretle(tNs)` çağrılır, `sonKestirimArac = null` yapılır ve `kestirimKuyruk` boşaltılarak geçersizlik sürerken gelen satırların eski geçerli pozla işlenmesi engellenir. `fizik/durum` (yer gerçeği) akışı bundan tamamen bağımsızdır ve etkilenmez.
+
+3. **Kayıttan izlemede konuma gitme — geri/ileri sarma (Önemli):**
+   - `web/src/paneller/sonar.ts` (yalnız Ping1D şeridinde kaba sütun gerilemesi) ve `web/src/paneller/harita.ts` (konuma gitme denetimi yok) incelendi; sunucunun kesin arama olayı `web/src/a3/kayit-istek.ts:808–837` ve `katalog.ts:1704`'te canlı `izleme_durumu` olayı (`ayrinti.islem === 'arandi'`) olarak doğrulandı.
+   - `web/src/paneller/sonar-harita.ts`: `b.olaylar` dinleyicisi canlı (`!o.kaynak_kayit && !o.gecmisten`) `izleme_durumu` olaylarında `islem === 'arandi'`, `'basladi'` ve `'bitti'` için `haritayiTemizle(true)` çağırır (birikim ızgaraları, Ping1D izleri, araç izleri, konum tamponları, bekleme kuyrukları ve son araç pozları sıfırlanır; hem geri hem ileri sarma kapsanır). Yedek olarak, kayıttan izlemede `geriSarmaDenetle` (`GERI_SARMA_ESIGI_NS = 500_000_000n`) her kanalda (`calistirma/durum`, `fizik/durum`, `kart/durum`, `sonar/ping360`, `sonar/ping1d`) zamanın önceki en büyük kayıt zamanından 0,5 s'den fazla geriye gitmesini de yakalayıp sıfırlar.
+
+4. **Kayıttan izlemede görev yol noktalarının gizlenmesi (Önemli):**
+   - `web/src/paneller/sonar-harita.ts`: `izlemedeMi` ve `izlemeGorunumuGuncelle` eklendi. Kayıttan izleme sırasında `ciz` ve `sigdirAyarla` görev yol noktalarını çizmez/sığdırmaya katmaz, `kYol` katman anahtarının yanında "kayıttan izlemede gösterilmez" notu (`yolIzlemeNot`) görünür, `kYol.girdi.disabled = true` olur ve lejant satırı (`yolLejantEl`) gizlenir. Canlıya dönülünce not gizlenir, anahtar yeniden etkinleşir ve kullanıcının önceki `gosterYol` tercihi korunur.
+
+5. **Temizlikte son araç pozları ve yeniden bağlanmada çalıştırma kimliği (Küçük):**
+   - `web/src/paneller/sonar-harita.ts`: `haritayiTemizle` her çağrıda (yeni çalıştırma, izleme başlangıcı/bitişi, konuma gitme, "Haritayı temizle", kanal `yok` bildirimi) `sonKestirimArac = null` ve `sonGercekArac = null` yapar; `kaynakSec` (konum kaynağı değişimi) ve `canli` ↔ `kayittan` geçişleri de son araç pozlarını sıfırlar. `ciz` içinde poz `null` iken araç simgesi çizilmez. `b.durumDinle` içinde yeniden bağlanıldığında `bi.merhaba.run_id` önceki `sonRun` ile karşılaştırılır; değişmişse `haritayiTemizle(true)` çağrılır.
+
+6. **Başarım: ikili arama, sıfır geçici nesne, `bigint` azaltımı ve Ping1D seyreltme (Küçük):**
+   - `web/src/paneller/sonar-harita-hesap.ts`: `KonumTamponu` zamanları başlangıca göre fark (`goreceliNs: Float64Array`, ns) olarak tutar; `enYakinIndis` tamamen `Float64Array` üzerinde `O(log N)` ikili arama yapar (sıcak döngüde `bigint` karşılaştırması yok). `KonumTamponu.enYakinYaz` ve `SonarIzgara.satirBiriktir(..., ornekSayisi, hedef)` sonuçları önceden ayrılmış `KonumCikti` / `KirliBolgeYazilabilir` alanlarına yazar (satır başına geçici nesne/dizi yok).
+   - `web/src/paneller/sonar-harita.ts`: `kirliCikti`, `ping1dPoz`, `kestirimSatirIsle`, `gercekSatirIsle` ve 256'lık `DERINLIK_CSS` renk tablosu bir kez önceden ayrılır. `ciz` içinde Ping1D noktaları dünya koordinatlarıyla görünür dikdörtgene filtrelenir ve piksel aralığına (`enAzPx = max(2, noktaR * 0,9)`) göre seyreltilir (son nokta daima çizilir).
+
+### Testler (`web/test/sonar-harita-hesap.test.ts`)
+
+Var olan testler değiştirilmeden 6 yeni birim testi eklendi:
+- Bekleme kuyruğu sonraki konum örneği gelince önceki ve sonrakinden en yakınını seçer;
+- Yaş sınırı dışındaki satır işlenmez ve `eslenemeyen` sayacında sayılır (gözlenen aralık × 3 ve 0,5 s tavanı dahil);
+- Kuyruk taşınca en eski satır düşer ve `eslenemeyen` sayacına yazılır;
+- Geçersiz kestirim tampona girmez ve geçersizlik sürerken gelen satırlar eski geçerli pozla işlenmez;
+- Sıfırlama (`temizle`) sonrası tampon ve kuyruk tamamen boşalır;
+- `KonumTamponu` ikili arama sınır durumları (boş tampon, tek örnek, tam eşit zaman, sol/sağ aralık dışı, eşit uzaklıkta daha yeni örnek, yinelenen zaman, ~10¹⁸ ns büyük 64-bit başlangıç zamanı).
+
+### Kabul edilmeyen ya da kısmen yapılan bulgular
+
+- Tüm altı bulgu kabul edilip uygulandı; reddedilen bulgu yoktur.
+- Kısmi not (Bulgu 1 / Ping1D): Bekleme kuyruğu inceleme ve görev tanımına uygun biçimde Ping360 satırları için eklendi; Ping1D (`sonar/ping1d`) tek nokta izi için kuyruk eklenmedi, ancak dinamik yaş sınırı (≤ 0,5 s), geçersiz kestirim reddi ve sıfır ayırmalı `enYakinYaz` kullanıldı.
+
+### Emin olunmayan ve doğrulanmayan noktalar
+
+- **Derleme, katı TypeScript denetimi ve 177+ birim testinin çalışması:** **Doğrulanmadı** (hiçbir komut çalıştırılmadı).
+- **Gerçek simülatörde `kart/durum` `kart_t_ns` ile `sonar/ping360` `baslik.t_ns` arasındaki saat farkı:** Yaş sınırı artık `≤ 0,5 s` (25 Hz'de `0,12 s`) olduğundan, kart kestirimi zaman damgası ile sonar gönderim zamanı arasında gerçek HIL/SIL koşusunda bundan büyük sistematik bir kayma varsa kart kestirimi kaynağında eşlenemeyen satır artabilir (**doğrulanmadı**).
+- **Kayıttan izlemede `izleme_durumu` (`arandi`) olayı ile arama öncesi yolda kalan çerçevelerin sırası:** `arandi` olayı ulaştığında harita sıfırlanır; olaydan hemen sonra eski konumdan yolda kalmış çerçeve ve ardından yeni konumun özet çerçevesi gelirse yedek `geriSarmaDenetle` geri sarmayı yakalar, ancak ileri sarmada olay sırası gerçek sunucuyla denenmedi (**doğrulanmadı**).
+- **4× veya daha yüksek hızda oynatma performansı ve Ping1D seyreltmesinin görsel yoğunluğu:** Tarayıcıda ölçülmedi (**doğrulanmadı**).

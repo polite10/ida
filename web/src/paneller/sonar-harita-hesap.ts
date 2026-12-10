@@ -21,6 +21,18 @@ export const VARSAYILAN_IZGARA_KENAR = 480;
 export const VARSAYILAN_KONUM_KAPASITESI = 256;
 /** Varsayılan Ping1D taban derinliği izi kapasitesi (nokta). */
 export const VARSAYILAN_TABAN_IZ_KAPASITESI = 4096;
+/** Varsayılan Ping360 bekleme kuyruğu kapasitesi (satır; sabit bellek). */
+export const VARSAYILAN_BEKLEME_KAPASITESI = 32;
+/** Ping360 satırındaki azami örnek sayısı (A3 katalogu `yuk_ping360.ornekler`). */
+export const PING360_AZAMI_ORNEK = 1200;
+/** Sonar–konum zaman eşlemesi için üst yaş sınırı (0,5 s). */
+export const AZAMI_ESLEME_YASI_NS = 500_000_000;
+/** Konum aralığı henüz gözlenmediyse kullanılan başlangıç yaş sınırı (0,15 s). */
+export const VARSAYILAN_ESLEME_YASI_NS = 150_000_000;
+/** Gözlenen konum yayın aralığının kaç katının yaş sınırı olacağı. */
+export const YAS_SINIRI_ARALIK_CARPANI = 3;
+/** Bekleme kuyruğunda sonraki konum örneği gelmezse azami bekleme süresi (ms). */
+export const VARSAYILAN_BEKLEME_SINIRI_MS = 120;
 
 export type BirlestirmeModu = 'en_buyuk' | 'ortalama';
 
@@ -57,6 +69,14 @@ export interface KirliBolge {
   readonly maxSutun: number;
 }
 
+export interface KirliBolgeYazilabilir {
+  degisen: number;
+  minSatir: number;
+  maxSatir: number;
+  minSutun: number;
+  maxSutun: number;
+}
+
 export interface KonumOrnegi {
   readonly t_ns: bigint;
   readonly kuzey: number;
@@ -64,6 +84,24 @@ export interface KonumOrnegi {
   readonly derinlik: number;
   readonly pruvaRad: number;
 }
+
+/** Önceden ayrılmış, yeniden kullanılan konum eşleme çıktısı (sıfır ayırma). */
+export interface KonumCikti {
+  t_ns: bigint;
+  kuzey: number;
+  dogu: number;
+  derinlik: number;
+  pruvaRad: number;
+  farkNs: number;
+}
+
+export type Ping360SatirIsleyici = (
+  poz: Readonly<KonumCikti>,
+  aciGrad: number,
+  sonMenzilM: number,
+  ornekler: Uint8Array,
+  ornekSayisi: number,
+) => void;
 
 const BOS_KIRLI: KirliBolge = {
   degisen: 0,
@@ -254,6 +292,13 @@ export class SonarIzgara {
   doluMaxSatir = -1;
   doluMinSutun = -1;
   doluMaxSutun = -1;
+  private readonly kirliCikti: KirliBolgeYazilabilir = {
+    degisen: 0,
+    minSatir: -1,
+    maxSatir: -1,
+    minSutun: -1,
+    maxSutun: -1,
+  };
 
   constructor(ayar: Partial<IzgaraGeometri> = {}) {
     const hucreBoyuM = ayar.hucreBoyuM ?? VARSAYILAN_HUCRE_BOYU_M;
@@ -292,6 +337,7 @@ export class SonarIzgara {
    * Bir Ping360 satırını ızgaraya biriktirir.
    * Bütün örnekleri sıfır olan satır (araç yüzeydeyken boş tarama) haritayı silmemek ve
    * ortalamayı seyreltmemek için atlanır; sualtı satırındaki sıfır kutular (gölgeler) katılır.
+   * Sonuç önceden ayrılmış `hedef` nesnesine yazılır (satır başına geçici nesne üretilmez).
    */
   satirBiriktir(
     aracKuzey: number,
@@ -300,10 +346,12 @@ export class SonarIzgara {
     aciGrad: number,
     sonMenzilM: number,
     ornekler: Uint8Array,
+    ornekSayisi = ornekler.length,
+    hedef: KirliBolgeYazilabilir = this.kirliCikti,
   ): KirliBolge {
-    const n = ornekler.length;
+    const n = ornekSayisi < ornekler.length ? ornekSayisi : ornekler.length;
     if (
-      n === 0 ||
+      n <= 0 ||
       !Number.isFinite(sonMenzilM) ||
       sonMenzilM <= 0 ||
       !Number.isFinite(aracKuzey) ||
@@ -311,6 +359,11 @@ export class SonarIzgara {
       !Number.isFinite(pruvaRad) ||
       !Number.isFinite(aciGrad)
     ) {
+      hedef.degisen = 0;
+      hedef.minSatir = -1;
+      hedef.maxSatir = -1;
+      hedef.minSutun = -1;
+      hedef.maxSutun = -1;
       return BOS_KIRLI;
     }
 
@@ -322,7 +375,14 @@ export class SonarIzgara {
         break;
       }
     }
-    if (bos) return BOS_KIRLI;
+    if (bos) {
+      hedef.degisen = 0;
+      hedef.minSatir = -1;
+      hedef.maxSatir = -1;
+      hedef.minSutun = -1;
+      hedef.maxSutun = -1;
+      return BOS_KIRLI;
+    }
 
     const { merkezKuzey, merkezDogu, hucreBoyuM, satir, sutun } = this.geometri;
     const doguSol = merkezDogu - (sutun * hucreBoyuM) / 2;
@@ -368,14 +428,26 @@ export class SonarIzgara {
       if (c > maxSutun) maxSutun = c;
     }
 
-    if (degisen === 0) return BOS_KIRLI;
+    if (degisen === 0) {
+      hedef.degisen = 0;
+      hedef.minSatir = -1;
+      hedef.maxSatir = -1;
+      hedef.minSutun = -1;
+      hedef.maxSutun = -1;
+      return BOS_KIRLI;
+    }
     this.eklenenSatir++;
     if (this.doluMinSatir < 0 || minSatir < this.doluMinSatir) this.doluMinSatir = minSatir;
     if (maxSatir > this.doluMaxSatir) this.doluMaxSatir = maxSatir;
     if (this.doluMinSutun < 0 || minSutun < this.doluMinSutun) this.doluMinSutun = minSutun;
     if (maxSutun > this.doluMaxSutun) this.doluMaxSutun = maxSutun;
 
-    return { degisen, minSatir, maxSatir, minSutun, maxSutun };
+    hedef.degisen = degisen;
+    hedef.minSatir = minSatir;
+    hedef.maxSatir = maxSatir;
+    hedef.minSutun = minSutun;
+    hedef.maxSutun = maxSutun;
+    return hedef;
   }
 
   /**
@@ -404,23 +476,37 @@ export class SonarIzgara {
   }
 }
 
+const ARALIK_PENCERE = 8;
+
 /**
- * Zaman damgasına en yakın araç konum/yön örneğini bulan sabit bellekli halka tampon.
- * `ekle` sırasında yeni dizi ayrılmaz.
+ * Zaman damgasına en yakın araç konum/yön örneğini ikili aramayla bulan sabit bellekli halka tampon.
+ * Zamanlar başlangıca göre fark (`Float64Array`, ns) olarak saklanır: sıcak arama döngüsünde
+ * `bigint` karşılaştırması ve geçici nesne ayırması yapılmaz.
+ * Ayrıca gözlenen konum yayın aralığını (medyan) ve geçersiz kestirim penceresini izler.
  */
 export class KonumTamponu {
   readonly kapasite: number;
   private readonly zaman: BigInt64Array;
+  private readonly goreceliNs: Float64Array;
   private readonly kuzey: Float64Array;
   private readonly dogu: Float64Array;
   private readonly derinlik: Float64Array;
   private readonly pruva: Float64Array;
+  private readonly araliklar = new Float64Array(ARALIK_PENCERE);
+  private readonly aralikSirali = new Float64Array(ARALIK_PENCERE);
   private yaz = 0;
   private adet = 0;
+  private tabanVar = false;
+  private tabanNs = 0n;
+  private aralikYaz = 0;
+  private aralikAdet = 0;
+  private gecersizBasRel = Number.POSITIVE_INFINITY;
+  private gecersizBitRel = Number.NEGATIVE_INFINITY;
 
   constructor(kapasite = VARSAYILAN_KONUM_KAPASITESI) {
     this.kapasite = Math.max(1, Math.floor(kapasite));
     this.zaman = new BigInt64Array(this.kapasite);
+    this.goreceliNs = new Float64Array(this.kapasite);
     this.kuzey = new Float64Array(this.kapasite);
     this.dogu = new Float64Array(this.kapasite);
     this.derinlik = new Float64Array(this.kapasite);
@@ -434,18 +520,245 @@ export class KonumTamponu {
   temizle(): void {
     this.yaz = 0;
     this.adet = 0;
+    this.tabanVar = false;
+    this.tabanNs = 0n;
+    this.aralikYaz = 0;
+    this.aralikAdet = 0;
+    this.gecersizBasRel = Number.POSITIVE_INFINITY;
+    this.gecersizBitRel = Number.NEGATIVE_INFINITY;
+  }
+
+  private fizikselIndis(mantiksal: number): number {
+    const bas = this.adet < this.kapasite ? 0 : this.yaz;
+    const p = bas + mantiksal;
+    return p >= this.kapasite ? p - this.kapasite : p;
+  }
+
+  /**
+   * Geçersiz kestirim başlangıcını veya devamını işaretler; tampona konum eklemez.
+   * Geçersizlik penceresindeki zamanlar eski geçerli pozla eşlenmez.
+   */
+  gecersizIsaretle(t_ns: bigint): void {
+    if (!this.tabanVar) {
+      this.tabanNs = t_ns;
+      this.tabanVar = true;
+    }
+    const rel = Number(t_ns - this.tabanNs);
+    if (this.gecersizBitRel !== Number.POSITIVE_INFINITY) {
+      this.gecersizBasRel = rel;
+      this.gecersizBitRel = Number.POSITIVE_INFINITY;
+    } else if (rel < this.gecersizBasRel) {
+      this.gecersizBasRel = rel;
+    }
+  }
+
+  /** Verilen zaman damgası geçersiz kestirim penceresinin içinde mi? */
+  gecersizAraliktaMiNs(t_ns: bigint): boolean {
+    if (!this.tabanVar || this.gecersizBasRel === Number.POSITIVE_INFINITY) return false;
+    const rel = Number(t_ns - this.tabanNs);
+    return rel >= this.gecersizBasRel && rel < this.gecersizBitRel;
+  }
+
+  /** Tampondaki en yeni geçerli konum örneği verilen `t_ns` anına ulaştı ya da geçti mi? */
+  sonZamanGectiMi(t_ns: bigint): boolean {
+    if (this.adet === 0 || !this.tabanVar) return false;
+    const sonIdx = this.fizikselIndis(this.adet - 1);
+    return this.goreceliNs[sonIdx]! >= Number(t_ns - this.tabanNs);
+  }
+
+  /** Son gözlenen konum örnekleri arasındaki medyan zaman aralığı (ns); henüz yoksa 0. */
+  gozlenenAralikNs(): number {
+    const n = this.aralikAdet;
+    if (n === 0) return 0;
+    const s = this.aralikSirali;
+    for (let i = 0; i < n; i++) s[i] = this.araliklar[i]!;
+    for (let i = 1; i < n; i++) {
+      const v = s[i]!;
+      let j = i - 1;
+      while (j >= 0 && s[j]! > v) {
+        s[j + 1] = s[j]!;
+        j--;
+      }
+      s[j + 1] = v;
+    }
+    const orta = n >>> 1;
+    if ((n & 1) === 1) return s[orta]!;
+    return (s[orta - 1]! + s[orta]!) * 0.5;
+  }
+
+  /**
+   * Konum akışının gözlenen aralığının `carpan` katı kadar yaş sınırı (ns); `ustSinirNs` (0,5 s) ile sınırlı.
+   * Henüz aralık gözlenmediyse `VARSAYILAN_ESLEME_YASI_NS` ile sınırlı değer döner.
+   */
+  eslemeYasSiniriNs(carpan = YAS_SINIRI_ARALIK_CARPANI, ustSinirNs = AZAMI_ESLEME_YASI_NS): number {
+    const aralik = this.gozlenenAralikNs();
+    if (aralik <= 0) return Math.min(ustSinirNs, VARSAYILAN_ESLEME_YASI_NS);
+    return Math.min(ustSinirNs, aralik * carpan);
   }
 
   ekle(t_ns: bigint, kuzey: number, dogu: number, derinlik: number, pruvaRad: number): void {
     if (!Number.isFinite(kuzey) || !Number.isFinite(dogu) || !Number.isFinite(pruvaRad)) return;
-    const k = this.yaz;
-    this.zaman[k] = t_ns;
-    this.kuzey[k] = kuzey;
-    this.dogu[k] = dogu;
-    this.derinlik[k] = derinlik;
-    this.pruva[k] = pruvaRad;
-    this.yaz = (k + 1) % this.kapasite;
-    if (this.adet < this.kapasite) this.adet++;
+    if (!this.tabanVar) {
+      this.tabanNs = t_ns;
+      this.tabanVar = true;
+    }
+    const rel = Number(t_ns - this.tabanNs);
+    const gecersizlikKapandi = this.gecersizBitRel === Number.POSITIVE_INFINITY && rel >= this.gecersizBasRel;
+    if (gecersizlikKapandi) {
+      this.gecersizBitRel = rel;
+    }
+
+    if (this.adet === 0) {
+      this.zaman[0] = t_ns;
+      this.goreceliNs[0] = rel;
+      this.kuzey[0] = kuzey;
+      this.dogu[0] = dogu;
+      this.derinlik[0] = derinlik;
+      this.pruva[0] = pruvaRad;
+      this.yaz = this.kapasite > 1 ? 1 : 0;
+      this.adet = 1;
+      return;
+    }
+
+    const sonIdx = this.fizikselIndis(this.adet - 1);
+    const sonRel = this.goreceliNs[sonIdx]!;
+    if (rel >= sonRel) {
+      const dt = rel - sonRel;
+      // Geçersizlik boşluğunun süresi normal konum yayın aralığını şişirmesin.
+      if (!gecersizlikKapandi && dt > 0) {
+        this.araliklar[this.aralikYaz] = dt;
+        this.aralikYaz = (this.aralikYaz + 1) % ARALIK_PENCERE;
+        if (this.aralikAdet < ARALIK_PENCERE) this.aralikAdet++;
+      }
+      const k = this.yaz;
+      this.zaman[k] = t_ns;
+      this.goreceliNs[k] = rel;
+      this.kuzey[k] = kuzey;
+      this.dogu[k] = dogu;
+      this.derinlik[k] = derinlik;
+      this.pruva[k] = pruvaRad;
+      this.yaz = k + 1 >= this.kapasite ? 0 : k + 1;
+      if (this.adet < this.kapasite) this.adet++;
+      return;
+    }
+
+    // İstisnai sıra dışı örnek: azalmayan sıralamayı koru ki ikili arama bozulmasın.
+    const ilkIdx = this.fizikselIndis(0);
+    if (this.adet === this.kapasite && rel < this.goreceliNs[ilkIdx]!) return;
+    if (this.adet < this.kapasite) {
+      this.yaz = this.yaz + 1 >= this.kapasite ? 0 : this.yaz + 1;
+      this.adet++;
+    } else {
+      this.yaz = this.yaz + 1 >= this.kapasite ? 0 : this.yaz + 1;
+    }
+    let m = this.adet - 1;
+    while (m > 0) {
+      const onceki = this.fizikselIndis(m - 1);
+      if (this.goreceliNs[onceki]! <= rel) break;
+      const simdiki = this.fizikselIndis(m);
+      this.zaman[simdiki] = this.zaman[onceki]!;
+      this.goreceliNs[simdiki] = this.goreceliNs[onceki]!;
+      this.kuzey[simdiki] = this.kuzey[onceki]!;
+      this.dogu[simdiki] = this.dogu[onceki]!;
+      this.derinlik[simdiki] = this.derinlik[onceki]!;
+      this.pruva[simdiki] = this.pruva[onceki]!;
+      m--;
+    }
+    const hedef = this.fizikselIndis(m);
+    this.zaman[hedef] = t_ns;
+    this.goreceliNs[hedef] = rel;
+    this.kuzey[hedef] = kuzey;
+    this.dogu[hedef] = dogu;
+    this.derinlik[hedef] = derinlik;
+    this.pruva[hedef] = pruvaRad;
+  }
+
+  /** Sıcak arama yolu: `Float64Array` üzerinde ikili arama (sıfır `bigint`, sıfır ayırma). */
+  private enYakinIndis(rel: number, azamiFarkNs: number): number {
+    const n = this.adet;
+    if (n === 0) return -1;
+    if (rel >= this.gecersizBasRel && rel < this.gecersizBitRel) return -1;
+
+    const cap = this.kapasite;
+    const bas = n < cap ? 0 : this.yaz;
+    const ilkIdx = bas;
+    const sonP = bas + n - 1;
+    const sonIdx = sonP >= cap ? sonP - cap : sonP;
+    const tIlk = this.goreceliNs[ilkIdx]!;
+    const tSon = this.goreceliNs[sonIdx]!;
+
+    let oncekiIdx = -1;
+    let sonrakiIdx = -1;
+    if (rel < tIlk) {
+      sonrakiIdx = ilkIdx;
+      for (let m = 1; m < n; m++) {
+        const p = bas + m;
+        const ix = p >= cap ? p - cap : p;
+        if (this.goreceliNs[ix]! === tIlk) sonrakiIdx = ix;
+        else break;
+      }
+    } else if (rel >= tSon) {
+      oncekiIdx = sonIdx;
+    } else {
+      let lo = 0;
+      let hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const pm = bas + mid;
+        const midIdx = pm >= cap ? pm - cap : pm;
+        if (this.goreceliNs[midIdx]! <= rel) lo = mid + 1;
+        else hi = mid;
+      }
+      const pO = bas + lo - 1;
+      oncekiIdx = pO >= cap ? pO - cap : pO;
+      const pS = bas + lo;
+      sonrakiIdx = pS >= cap ? pS - cap : pS;
+    }
+
+    // Geçersiz kestirim penceresinin öbür tarafındaki örneğe atlanmaz.
+    if (this.gecersizBasRel !== Number.POSITIVE_INFINITY && this.gecersizBasRel < this.gecersizBitRel) {
+      if (oncekiIdx >= 0 && this.goreceliNs[oncekiIdx]! < this.gecersizBasRel && rel >= this.gecersizBitRel) {
+        oncekiIdx = -1;
+      }
+      if (sonrakiIdx >= 0 && this.goreceliNs[sonrakiIdx]! >= this.gecersizBitRel && rel < this.gecersizBasRel) {
+        sonrakiIdx = -1;
+      }
+    }
+
+    let secilen = -1;
+    let enKucukFark = Number.POSITIVE_INFINITY;
+    if (oncekiIdx >= 0) {
+      secilen = oncekiIdx;
+      enKucukFark = Math.abs(rel - this.goreceliNs[oncekiIdx]!);
+    }
+    if (sonrakiIdx >= 0) {
+      const f = Math.abs(this.goreceliNs[sonrakiIdx]! - rel);
+      // Eşit uzaklıkta daha yeni (daha büyük zamanlı) örnek yeğlenir.
+      if (secilen < 0 || f <= enKucukFark) {
+        secilen = sonrakiIdx;
+        enKucukFark = f;
+      }
+    }
+    if (secilen < 0 || enKucukFark > azamiFarkNs) return -1;
+    return secilen;
+  }
+
+  /**
+   * Verilen `t_ns` zaman damgasına en yakın örneği önceden ayrılmış `cikti` nesnesine yazar.
+   * Eşleşme yoksa ya da `azamiFarkNs` aşılırsa `false` döner (sıfır geçici nesne).
+   */
+  enYakinYaz(t_ns: bigint, azamiFarkNs: number, cikti: KonumCikti): boolean {
+    if (this.adet === 0 || !this.tabanVar) return false;
+    const rel = Number(t_ns - this.tabanNs);
+    const idx = this.enYakinIndis(rel, azamiFarkNs);
+    if (idx < 0) return false;
+    cikti.t_ns = this.zaman[idx]!;
+    cikti.kuzey = this.kuzey[idx]!;
+    cikti.dogu = this.dogu[idx]!;
+    cikti.derinlik = this.derinlik[idx]!;
+    cikti.pruvaRad = this.pruva[idx]!;
+    cikti.farkNs = Math.abs(this.goreceliNs[idx]! - rel);
+    return true;
   }
 
   /**
@@ -454,26 +767,132 @@ export class KonumTamponu {
    * `azamiFarkNs` verildiyse ve en yakın örnek bundan uzaksa `null` döner.
    */
   enYakin(t_ns: bigint, azamiFarkNs?: bigint): KonumOrnegi | null {
-    if (this.adet === 0) return null;
-    let enIyi = -1;
-    let enKucukFark = 0n;
-    for (let i = 0; i < this.adet; i++) {
-      const z = this.zaman[i]!;
-      const fark = z >= t_ns ? z - t_ns : t_ns - z;
-      if (enIyi < 0 || fark < enKucukFark || (fark === enKucukFark && z > this.zaman[enIyi]!)) {
-        enIyi = i;
-        enKucukFark = fark;
+    if (this.adet === 0 || !this.tabanVar) return null;
+    const sinir = azamiFarkNs === undefined ? Number.POSITIVE_INFINITY : Number(azamiFarkNs);
+    const rel = Number(t_ns - this.tabanNs);
+    const idx = this.enYakinIndis(rel, sinir);
+    if (idx < 0) return null;
+    return {
+      t_ns: this.zaman[idx]!,
+      kuzey: this.kuzey[idx]!,
+      dogu: this.dogu[idx]!,
+      derinlik: this.derinlik[idx]!,
+      pruvaRad: this.pruva[idx]!,
+    };
+  }
+}
+
+/**
+ * Ping360 satırları için sabit bellekli bekleme kuyruğu.
+ * Satır geldiği anda eşlenmez: satır zamanından sonraki ilk konum örneği gelince
+ * (ya da `beklemeSiniriMs` dolunca) önceki ve sonraki konumdan zamanca en yakın olan seçilir.
+ * Yaş sınırı dışındaki satırlar ile kuyruk taşmasından düşen en eski satırlar `eslenemeyen` sayacına yazılır.
+ */
+export class Ping360BeklemeKuyrugu {
+  readonly kapasite: number;
+  readonly azamiOrnek: number;
+  readonly beklemeSiniriMs: number;
+  private readonly zamanNs: BigInt64Array;
+  private readonly varisMs: Float64Array;
+  private readonly aciGrad: Uint16Array;
+  private readonly sonMenzilM: Float64Array;
+  private readonly ornekSayisi: Uint16Array;
+  private readonly veri: Uint8Array[];
+  private readonly pozCikti: KonumCikti = {
+    t_ns: 0n,
+    kuzey: 0,
+    dogu: 0,
+    derinlik: 0,
+    pruvaRad: 0,
+    farkNs: 0,
+  };
+  private bas = 0;
+  private adet = 0;
+  eslenemeyen = 0;
+  tasan = 0;
+
+  constructor(
+    kapasite = VARSAYILAN_BEKLEME_KAPASITESI,
+    azamiOrnek = PING360_AZAMI_ORNEK,
+    beklemeSiniriMs = VARSAYILAN_BEKLEME_SINIRI_MS,
+  ) {
+    this.kapasite = Math.max(1, Math.floor(kapasite));
+    this.azamiOrnek = Math.max(1, Math.floor(azamiOrnek));
+    this.beklemeSiniriMs = Math.max(0, beklemeSiniriMs);
+    this.zamanNs = new BigInt64Array(this.kapasite);
+    this.varisMs = new Float64Array(this.kapasite);
+    this.aciGrad = new Uint16Array(this.kapasite);
+    this.sonMenzilM = new Float64Array(this.kapasite);
+    this.ornekSayisi = new Uint16Array(this.kapasite);
+    this.veri = Array.from({ length: this.kapasite }, () => new Uint8Array(this.azamiOrnek));
+  }
+
+  get boyut(): number {
+    return this.adet;
+  }
+
+  temizle(): void {
+    this.bas = 0;
+    this.adet = 0;
+    this.eslenemeyen = 0;
+    this.tasan = 0;
+  }
+
+  /** Kuyruğa yeni Ping360 satırı ekler; kuyruk doluysa en eski satır düşer ve `eslenemeyen` artar. */
+  ekle(t_ns: bigint, aciGrad: number, sonMenzilM: number, ornekler: Uint8Array, simdiMs: number): void {
+    if (this.adet === this.kapasite) {
+      this.bas = this.bas + 1 >= this.kapasite ? 0 : this.bas + 1;
+      this.adet--;
+      this.eslenemeyen++;
+      this.tasan++;
+    }
+    const p = this.bas + this.adet;
+    const k = p >= this.kapasite ? p - this.kapasite : p;
+    const n = ornekler.length < this.azamiOrnek ? ornekler.length : this.azamiOrnek;
+    const hedef = this.veri[k]!;
+    if (ornekler.length === n) {
+      hedef.set(ornekler, 0);
+    } else {
+      for (let i = 0; i < n; i++) hedef[i] = ornekler[i]!;
+    }
+    this.zamanNs[k] = t_ns;
+    this.varisMs[k] = simdiMs;
+    this.aciGrad[k] = aciGrad;
+    this.sonMenzilM[k] = sonMenzilM;
+    this.ornekSayisi[k] = n;
+    this.adet++;
+  }
+
+  /**
+   * Eşlenmeye hazır (sonraki konum örneği ulaşmış, geçersiz aralıkta ya da bekleme sınırı dolmuş)
+   * satırları sırayla işler. Yaş sınırı dışındakiler işlenmez ve `eslenemeyen` sayacında sayılır.
+   */
+  bosalt(konum: KonumTamponu, simdiMs: number, isleyici: Ping360SatirIsleyici): number {
+    let islenen = 0;
+    while (this.adet > 0) {
+      const idx = this.bas;
+      const tSatir = this.zamanNs[idx]!;
+      const gecersizde = konum.gecersizAraliktaMiNs(tSatir);
+      const sonrakiGeldi = konum.sonZamanGectiMi(tSatir);
+      const sureDoldu = simdiMs - this.varisMs[idx]! >= this.beklemeSiniriMs;
+      if (!gecersizde && !sonrakiGeldi && !sureDoldu) break;
+
+      this.bas = idx + 1 >= this.kapasite ? 0 : idx + 1;
+      this.adet--;
+
+      if (gecersizde) {
+        this.eslenemeyen++;
+        continue;
+      }
+      const yasSiniri = konum.eslemeYasSiniriNs();
+      if (konum.enYakinYaz(tSatir, yasSiniri, this.pozCikti)) {
+        isleyici(this.pozCikti, this.aciGrad[idx]!, this.sonMenzilM[idx]!, this.veri[idx]!, this.ornekSayisi[idx]!);
+        islenen++;
+      } else {
+        this.eslenemeyen++;
       }
     }
-    if (enIyi < 0) return null;
-    if (azamiFarkNs !== undefined && enKucukFark > azamiFarkNs) return null;
-    return {
-      t_ns: this.zaman[enIyi]!,
-      kuzey: this.kuzey[enIyi]!,
-      dogu: this.dogu[enIyi]!,
-      derinlik: this.derinlik[enIyi]!,
-      pruvaRad: this.pruva[enIyi]!,
-    };
+    return islenen;
   }
 }
 

@@ -5,15 +5,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  AZAMI_ESLEME_YASI_NS,
   goruntuSiddeti,
   KonumTamponu,
   nedHucreIndisi,
+  Ping360BeklemeKuyrugu,
   ping360Menzil,
   ping360OrnekMenzili,
   ping360OrnekNed,
   SonarIzgara,
   tabanDerinligi,
   type IzgaraGeometri,
+  type KonumCikti,
 } from '../src/paneller/sonar-harita-hesap';
 
 const IZGARA: IzgaraGeometri = {
@@ -180,4 +183,246 @@ test('A3 §3.4 örnek menzili, Ping1D taban derinliği ve görüntü eşiği/kaz
   assert.equal(goruntuSiddeti(15, 20, 1), -1);
   assert.equal(goruntuSiddeti(20, 20, 1), 20);
   assert.equal(goruntuSiddeti(150, 0, 2), 255);
+});
+
+test('bekleme kuyruğu sonraki konum örneği gelince önceki ve sonrakinden en yakınını seçer', () => {
+  const konum = new KonumTamponu(16);
+  const kuyruk = new Ping360BeklemeKuyrugu(8, 16, 120);
+  const secilenler: { t_ns: bigint; kuzey: number; aci: number }[] = [];
+  const isleyici = (poz: Readonly<KonumCikti>, aciGrad: number): void => {
+    secilenler.push({ t_ns: poz.t_ns, kuzey: poz.kuzey, aci: aciGrad });
+  };
+
+  konum.ekle(9_930_000_000n, 1, 0, 2, 0);
+  konum.ekle(9_970_000_000n, 2, 0, 2, 0);
+
+  // 10,000 s satırı: henüz sonraki konum gelmedi, erken eşlenmemeli.
+  kuyruk.ekle(10_000_000_000n, 50, 10, new Uint8Array([150]), 1000);
+  assert.equal(kuyruk.bosalt(konum, 1000, isleyici), 0);
+  assert.equal(kuyruk.boyut, 1);
+  assert.equal(secilenler.length, 0);
+
+  // 10,010 s konumu gelince 9,970 s (30 ms) yerine 10,010 s (10 ms) seçilir.
+  konum.ekle(10_010_000_000n, 3, 0, 2, 0);
+  assert.equal(kuyruk.bosalt(konum, 1010, isleyici), 1);
+  assert.equal(kuyruk.boyut, 0);
+  assert.equal(kuyruk.eslenemeyen, 0);
+  assert.equal(secilenler.length, 1);
+  assert.equal(secilenler[0]!.t_ns, 10_010_000_000n);
+  assert.equal(secilenler[0]!.kuzey, 3);
+  assert.equal(secilenler[0]!.aci, 50);
+
+  // Önceki örneğin daha yakın olduğu durum: 10,020 s satırı → 10,010 s (10 ms) vs 10,050 s (30 ms).
+  kuyruk.ekle(10_020_000_000n, 60, 10, new Uint8Array([120]), 1020);
+  assert.equal(kuyruk.bosalt(konum, 1020, isleyici), 0);
+  konum.ekle(10_050_000_000n, 4, 0, 2, 0);
+  assert.equal(kuyruk.bosalt(konum, 1050, isleyici), 1);
+  assert.equal(secilenler.length, 2);
+  assert.equal(secilenler[1]!.t_ns, 10_010_000_000n);
+  assert.equal(secilenler[1]!.kuzey, 3);
+});
+
+test('yaş sınırı dışındaki satır işlenmez ve eslenemeyen sayacında sayılır', () => {
+  // 25 Hz konum akışı (40 ms aralık) → gözlenen yaş sınırı = 3 × 40 ms = 120 ms.
+  const konum = new KonumTamponu(16);
+  const kuyruk = new Ping360BeklemeKuyrugu(8, 16, 120);
+  let islenen = 0;
+  const isleyici = (): void => {
+    islenen++;
+  };
+
+  konum.ekle(1_000_000_000n, 1, 0, 2, 0);
+  konum.ekle(1_040_000_000n, 2, 0, 2, 0);
+  konum.ekle(1_080_000_000n, 3, 0, 2, 0);
+  assert.equal(konum.gozlenenAralikNs(), 40_000_000);
+  assert.equal(konum.eslemeYasSiniriNs(), 120_000_000);
+
+  // Konum akışı kesildi; 220 ms sonraki satır bekleme sınırı dolunca reddedilir.
+  kuyruk.ekle(1_300_000_000n, 0, 10, new Uint8Array([100]), 1000);
+  assert.equal(kuyruk.bosalt(konum, 1050, isleyici), 0);
+  assert.equal(kuyruk.boyut, 1);
+  assert.equal(kuyruk.eslenemeyen, 0);
+
+  assert.equal(kuyruk.bosalt(konum, 1120, isleyici), 0);
+  assert.equal(kuyruk.boyut, 0);
+  assert.equal(islenen, 0);
+  assert.equal(kuyruk.eslenemeyen, 1);
+
+  // Yavaş konum akışı (300 ms aralık): yaş sınırı 0,5 s üst sınırıyla kırpılır.
+  const yavas = new KonumTamponu(16);
+  const yavasKuyruk = new Ping360BeklemeKuyrugu(8, 16, 120);
+  yavas.ekle(1_000_000_000n, 1, 0, 2, 0);
+  yavas.ekle(1_300_000_000n, 2, 0, 2, 0);
+  yavas.ekle(1_600_000_000n, 3, 0, 2, 0);
+  assert.equal(yavas.eslemeYasSiniriNs(), AZAMI_ESLEME_YASI_NS);
+
+  // 600 ms uzaktaki satır 0,5 s üst sınırının dışında kalır.
+  yavasKuyruk.ekle(2_200_000_000n, 0, 10, new Uint8Array([100]), 2000);
+  assert.equal(yavasKuyruk.bosalt(yavas, 2120, isleyici), 0);
+  assert.equal(islenen, 0);
+  assert.equal(yavasKuyruk.eslenemeyen, 1);
+});
+
+test('bekleme kuyruğu taşınca en eski satır düşer ve eslenemeyen sayacına yazılır', () => {
+  const konum = new KonumTamponu(16);
+  const kuyruk = new Ping360BeklemeKuyrugu(3, 16, 120);
+  const acilar: number[] = [];
+  const isleyici = (_poz: Readonly<KonumCikti>, aciGrad: number): void => {
+    acilar.push(aciGrad);
+  };
+
+  kuyruk.ekle(100_000_000n, 10, 10, new Uint8Array([80]), 1000);
+  kuyruk.ekle(120_000_000n, 20, 10, new Uint8Array([80]), 1001);
+  kuyruk.ekle(140_000_000n, 30, 10, new Uint8Array([80]), 1002);
+  assert.equal(kuyruk.boyut, 3);
+  assert.equal(kuyruk.eslenemeyen, 0);
+  assert.equal(kuyruk.tasan, 0);
+
+  // 4. ve 5. satır: en eski iki satır (10 ve 20 grad) düşer.
+  kuyruk.ekle(160_000_000n, 40, 10, new Uint8Array([80]), 1003);
+  kuyruk.ekle(180_000_000n, 50, 10, new Uint8Array([80]), 1004);
+  assert.equal(kuyruk.boyut, 3);
+  assert.equal(kuyruk.eslenemeyen, 2);
+  assert.equal(kuyruk.tasan, 2);
+
+  konum.ekle(140_000_000n, 1, 0, 2, 0);
+  konum.ekle(160_000_000n, 2, 0, 2, 0);
+  konum.ekle(180_000_000n, 3, 0, 2, 0);
+  konum.ekle(200_000_000n, 4, 0, 2, 0);
+  assert.equal(kuyruk.bosalt(konum, 1010, isleyici), 3);
+  assert.equal(kuyruk.boyut, 0);
+  assert.equal(kuyruk.eslenemeyen, 2);
+  assert.deepEqual(acilar, [30, 40, 50]);
+});
+
+test('geçersiz kestirim tampona girmez; geçersizlik sürerken satırlar eski geçerli pozla işlenmez', () => {
+  const konum = new KonumTamponu(16);
+  const kuyruk = new Ping360BeklemeKuyrugu(8, 16, 120);
+  const islenenKuzey: number[] = [];
+  const isleyici = (poz: Readonly<KonumCikti>): void => {
+    islenenKuzey.push(poz.kuzey);
+  };
+
+  konum.ekle(1_000_000_000n, 1, 0, 2, 0);
+  konum.ekle(1_040_000_000n, 2, 0, 2, 0);
+  assert.equal(konum.boyut, 2);
+
+  // `kestirim_gecerli = 0` anı: tampona örnek girmez, geçersizlik penceresi açılır.
+  konum.gecersizIsaretle(1_080_000_000n);
+  assert.equal(konum.boyut, 2);
+  assert.equal(konum.gecersizAraliktaMiNs(1_090_000_000n), true);
+
+  // Eski geçerli 1,040 s konumundan yalnızca 50 ms sonra (yaş sınırı 120 ms içinde) olmasına karşın
+  // geçersizlik sürerken gelen satır işlenmez ve sayılır.
+  kuyruk.ekle(1_090_000_000n, 0, 10, new Uint8Array([200]), 1000);
+  assert.equal(kuyruk.bosalt(konum, 1000, isleyici), 0);
+  assert.equal(kuyruk.boyut, 0);
+  assert.equal(kuyruk.eslenemeyen, 1);
+  assert.equal(konum.enYakin(1_090_000_000n), null);
+
+  // Kestirim yeniden geçerli olur: 1,160 s.
+  konum.ekle(1_160_000_000n, 5, 0, 2, 0);
+  assert.equal(konum.boyut, 3);
+  // Geçersizlik penceresi [1,080; 1,160) hâlâ reddedilir.
+  assert.equal(konum.enYakin(1_100_000_000n), null);
+  // Yeni geçerli örnek sonrası normal işlenir.
+  kuyruk.ekle(1_170_000_000n, 0, 10, new Uint8Array([200]), 1100);
+  konum.ekle(1_200_000_000n, 6, 0, 2, 0);
+  assert.equal(kuyruk.bosalt(konum, 1120, isleyici), 1);
+  assert.deepEqual(islenenKuzey, [5]);
+});
+
+test('sıfırlama (temizle) sonrası konum tamponu ve bekleme kuyruğu tamamen boşalır', () => {
+  const konum = new KonumTamponu(8);
+  const kuyruk = new Ping360BeklemeKuyrugu(2, 16, 120);
+
+  konum.ekle(1_000_000_000n, 1, 2, 3, 0.1);
+  konum.ekle(1_040_000_000n, 2, 3, 3, 0.2);
+  konum.gecersizIsaretle(1_080_000_000n);
+  kuyruk.ekle(1_000_000_000n, 0, 10, new Uint8Array([50]), 100);
+  kuyruk.ekle(1_010_000_000n, 1, 10, new Uint8Array([50]), 101);
+  kuyruk.ekle(1_020_000_000n, 2, 10, new Uint8Array([50]), 102);
+  assert.equal(kuyruk.boyut, 2);
+  assert.equal(kuyruk.eslenemeyen, 1);
+
+  konum.temizle();
+  kuyruk.temizle();
+
+  assert.equal(konum.boyut, 0);
+  assert.equal(konum.gozlenenAralikNs(), 0);
+  assert.equal(konum.enYakin(1_040_000_000n), null);
+  assert.equal(konum.gecersizAraliktaMiNs(1_090_000_000n), false);
+  assert.equal(kuyruk.boyut, 0);
+  assert.equal(kuyruk.eslenemeyen, 0);
+  assert.equal(kuyruk.tasan, 0);
+});
+
+test('KonumTamponu ikili arama sınır durumları (boş, tek örnek, tam eşit, aralık dışı, büyük zaman damgası)', () => {
+  const tampon = new KonumTamponu(4);
+  const cikti: KonumCikti = { t_ns: 0n, kuzey: 0, dogu: 0, derinlik: 0, pruvaRad: 0, farkNs: 0 };
+
+  // Boş tampon
+  assert.equal(tampon.enYakin(0n), null);
+  assert.equal(tampon.enYakinYaz(0n, 1_000_000, cikti), false);
+
+  // Büyük 64-bit başlangıç zamanı (~1e18 ns; doğrudan Number'a çevrilseydi hassasiyet kaybolurdu)
+  const taban = 1_700_000_000_000_000_000n;
+
+  // Tek örnek: tam eşit ve sol/sağ aralık dışı
+  tampon.ekle(taban, 10, 20, 3, 0.5);
+  assert.equal(tampon.enYakinYaz(taban, 100, cikti), true);
+  assert.equal(cikti.t_ns, taban);
+  assert.equal(cikti.kuzey, 10);
+  assert.equal(cikti.farkNs, 0);
+
+  assert.equal(tampon.enYakinYaz(taban - 50n, 100, cikti), true);
+  assert.equal(cikti.farkNs, 50);
+  assert.equal(tampon.enYakinYaz(taban - 50n, 40, cikti), false);
+
+  assert.equal(tampon.enYakinYaz(taban + 50n, 100, cikti), true);
+  assert.equal(cikti.farkNs, 50);
+  assert.equal(tampon.enYakinYaz(taban + 50n, 40, cikti), false);
+
+  // Çoklu örnek ve halka sarımı
+  tampon.ekle(taban + 100n, 11, 21, 3, 0.6);
+  tampon.ekle(taban + 200n, 12, 22, 3, 0.7);
+  tampon.ekle(taban + 300n, 13, 23, 3, 0.8);
+  tampon.ekle(taban + 400n, 14, 24, 3, 0.9); // taban ezildi: [+100, +200, +300, +400]
+
+  // Tam eşit zamanlar (sol kenar, orta, sağ kenar)
+  assert.equal(tampon.enYakinYaz(taban + 100n, 10, cikti), true);
+  assert.equal(cikti.kuzey, 11);
+  assert.equal(cikti.farkNs, 0);
+  assert.equal(tampon.enYakinYaz(taban + 300n, 10, cikti), true);
+  assert.equal(cikti.kuzey, 13);
+  assert.equal(cikti.farkNs, 0);
+  assert.equal(tampon.enYakinYaz(taban + 400n, 10, cikti), true);
+  assert.equal(cikti.kuzey, 14);
+  assert.equal(cikti.farkNs, 0);
+
+  // Aralık dışı sol ve sağ
+  assert.equal(tampon.enYakinYaz(taban + 20n, 100, cikti), true);
+  assert.equal(cikti.t_ns, taban + 100n);
+  assert.equal(cikti.farkNs, 80);
+  assert.equal(tampon.enYakinYaz(taban + 20n, 50, cikti), false);
+
+  assert.equal(tampon.enYakinYaz(taban + 480n, 100, cikti), true);
+  assert.equal(cikti.t_ns, taban + 400n);
+  assert.equal(cikti.farkNs, 80);
+  assert.equal(tampon.enYakinYaz(taban + 480n, 50, cikti), false);
+
+  // Eşit uzaklıkta daha yeni örnek
+  assert.equal(tampon.enYakinYaz(taban + 250n, 100, cikti), true);
+  assert.equal(cikti.t_ns, taban + 300n);
+  assert.equal(cikti.farkNs, 50);
+
+  // Aynı zaman damgalı yinelenen örnekler: en yeni (son eklenen) yeğlenir
+  const ayni = new KonumTamponu(4);
+  ayni.ekle(taban + 100n, 1, 0, 1, 0);
+  ayni.ekle(taban + 100n, 2, 0, 1, 0);
+  ayni.ekle(taban + 300n, 3, 0, 1, 0);
+  assert.equal(ayni.enYakinYaz(taban + 100n, 10, cikti), true);
+  assert.equal(cikti.kuzey, 2);
+  assert.equal(ayni.enYakinYaz(taban + 50n, 100, cikti), true);
+  assert.equal(cikti.kuzey, 2);
 });

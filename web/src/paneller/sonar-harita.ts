@@ -25,6 +25,7 @@ import {
   izgaraSinirlari,
   KonumTamponu,
   nedHucreIndisi,
+  Ping360BeklemeKuyrugu,
   ping360Menzil,
   rgbaCss,
   SonarIzgara,
@@ -35,6 +36,8 @@ import {
   VARSAYILAN_IZGARA_KENAR,
   type BirlestirmeModu,
   type KirliBolge,
+  type KirliBolgeYazilabilir,
+  type KonumCikti,
 } from './sonar-harita-hesap';
 
 type KonumKaynagi = 'kestirim' | 'gercek';
@@ -61,13 +64,18 @@ const DURUM_IZLEME: number = (() => {
   return k === undefined ? -1 : Number(k[0]);
 })();
 
-/** Sonar satırı ile konum örneği arasındaki en büyük kabul edilen zaman farkı (2 s). */
-const AZAMI_ESLEME_FARKI_NS = 2_000_000_000n;
+/**
+ * Kayıttan izlemede `izleme_durumu` (`islem = "arandi"`) olayı dışında yedek geri sarma ölçütü:
+ * kanal zamanı görülen en büyük kayıt zamanından bundan fazla geriye giderse harita sıfırlanır (0,5 s).
+ */
+const GERI_SARMA_ESIGI_NS = 500_000_000n;
 /** Boş ızgara, ilk sonar satırında araç merkezden bu mesafeden uzaksa araca taşınır (m). */
 const MERKEZ_KAYDIRMA_ESIGI_M = 20;
 
 const SONAR_LUT = sonarPaleti();
 const DERINLIK_LUT = derinlikPaleti();
+/** Çizim döngüsünde dize ayırmamak için önceden hazırlanmış 256'lık Ping1D CSS renk tablosu. */
+const DERINLIK_CSS: readonly string[] = Array.from(DERINLIK_LUT, (v) => rgbaCss(v));
 
 function paletGradyani(lut: Uint32Array): string {
   const duraklar: string[] = [];
@@ -188,6 +196,7 @@ panelBaslat(
       if (durumlar.includes('kayittan')) kaynak.kayittan();
       else if (durumlar.includes('canli')) kaynak.gizle();
       else if (durumlar.includes('yok')) kaynak.yok();
+      izlemeGorunumuGuncelle();
     };
 
     const panelKart = kart('Sonar haritası', kaynak.cip);
@@ -227,6 +236,12 @@ panelBaslat(
     const kP1d = katmanKutusu('Ping1D taban derinliği', true);
     const kArac = katmanKutusu('Araç ve iz', true);
     const kYol = katmanKutusu('Görev yol noktaları', true);
+    const yolIzlemeNot = el(
+      'span',
+      { class: 'kart-not', hidden: true, style: 'margin-left:6px;font-size:10.5px' },
+      'kayıttan izlemede gösterilmez',
+    );
+    kYol.etiket.append(yolIzlemeNot);
     const katmanGrup = el(
       'div',
       { class: 'sh-bolum' },
@@ -237,9 +252,18 @@ panelBaslat(
     // Okumalar
     const oHucre = okuma('Dolu hücre');
     const oSatir = okuma('Ping360 satır');
+    const oEslenmeyen = okuma('Eşlenemeyen satır');
     const oTaban = okuma('Taban derinliği', 'm');
     const oFark = okuma('Konum farkı', 'm');
-    const okumaGrup = el('div', { class: 'okumalar sh-okumalar' }, oHucre.kok, oSatir.kok, oTaban.kok, oFark.kok);
+    const okumaGrup = el(
+      'div',
+      { class: 'okumalar sh-okumalar' },
+      oHucre.kok,
+      oSatir.kok,
+      oEslenmeyen.kok,
+      oTaban.kok,
+      oFark.kok,
+    );
 
     // İki zorunlu not
     const notlar = el(
@@ -257,6 +281,7 @@ panelBaslat(
     const p1dMaxEl = el('span', { class: 'sabit' }, '—');
     const izLejantSvg = lejantCizgiSvg('--veri-kestirim', false);
     const izLejantMetin = el('span', null, 'araç izi (kart kestirimi)');
+    const yolLejantEl = el('div', { class: 'lejant-oge' }, lejantCizgiSvg('--veri-yol', true), 'görev yol noktaları');
     const lejant = el(
       'div',
       { class: 'harita-lejant yuzen sh-lejant' },
@@ -273,7 +298,7 @@ panelBaslat(
         el('div', { class: 'sh-bar-satir' }, p1dMinEl, el('span', { class: 'renk-cubugu', style: `background:${paletGradyani(DERINLIK_LUT)}` }), p1dMaxEl),
       ),
       el('div', { class: 'lejant-oge' }, izLejantSvg, izLejantMetin),
-      el('div', { class: 'lejant-oge' }, lejantCizgiSvg('--veri-yol', true), 'görev yol noktaları'),
+      yolLejantEl,
     );
     const imlec = el('div', { class: 'harita-imlec yuzen sabit' }, 'K —  D —');
     kok.append(lejant, imlec);
@@ -293,10 +318,16 @@ panelBaslat(
     });
     const kestirimKonum = new KonumTamponu();
     const gercekKonum = new KonumTamponu();
+    const kestirimKuyruk = new Ping360BeklemeKuyrugu();
+    const gercekKuyruk = new Ping360BeklemeKuyrugu();
     const kestirimTabanIz = new TabanDerinlikIzi();
     const gercekTabanIz = new TabanDerinlikIzi();
     const kestirimIz = new AracIzi();
     const gercekIz = new AracIzi();
+
+    // Satır başına geçici nesne üretmemek için önceden ayrılmış çalışma alanları.
+    const kirliCikti: KirliBolgeYazilabilir = { degisen: 0, minSatir: -1, maxSatir: -1, minSutun: -1, maxSutun: -1 };
+    const ping1dPoz: KonumCikti = { t_ns: 0n, kuzey: 0, dogu: 0, derinlik: 0, pruvaRad: 0, farkNs: 0 };
 
     // Tek ekran dışı tuval: yalnız seçili kaynağın ızgarası çizilir.
     const izgaraKanvas = document.createElement('canvas');
@@ -325,6 +356,11 @@ panelBaslat(
     let senaryoIstekNo = 0;
     let sonRun: string | null = null;
     let sonIzleme = false;
+    let izlemeMaxDurumT: bigint | null = null;
+    let izlemeMaxFizikT: bigint | null = null;
+    let izlemeMaxKartT: bigint | null = null;
+    let izlemeMaxP360T: bigint | null = null;
+    let izlemeMaxP1dT: bigint | null = null;
     let simT = 0n;
     let sonMenzilM = 0;
     let gecersizSatir = 0;
@@ -352,9 +388,25 @@ panelBaslat(
     };
 
     const etkinIzgara = (): SonarIzgara => (konumKaynagi === 'kestirim' ? kestirimIzgara : gercekIzgara);
+    const etkinKonum = (): KonumTamponu => (konumKaynagi === 'kestirim' ? kestirimKonum : gercekKonum);
+    const etkinKuyruk = (): Ping360BeklemeKuyrugu => (konumKaynagi === 'kestirim' ? kestirimKuyruk : gercekKuyruk);
     const etkinTabanIzi = (): TabanDerinlikIzi => (konumKaynagi === 'kestirim' ? kestirimTabanIz : gercekTabanIz);
     const etkinAracIzi = (): AracIzi => (konumKaynagi === 'kestirim' ? kestirimIz : gercekIz);
     const etkinArac = (): AracKonumu | null => (konumKaynagi === 'kestirim' ? sonKestirimArac : sonGercekArac);
+
+    const izlemedeMi = (): boolean =>
+      sonIzleme ||
+      p360KaynakDurum === 'kayittan' ||
+      p1dKaynakDurum === 'kayittan' ||
+      fizikKaynakDurum === 'kayittan' ||
+      kartKaynakDurum === 'kayittan';
+
+    function izlemeGorunumuGuncelle(): void {
+      const izlemede = izlemedeMi();
+      yolIzlemeNot.hidden = !izlemede;
+      kYol.girdi.disabled = izlemede;
+      yolLejantEl.hidden = izlemede;
+    }
 
     function kirliBolgeEkle(k: KirliBolge): void {
       if (k.degisen === 0) return;
@@ -372,6 +424,14 @@ panelBaslat(
       kirliMaxSutun = -1;
     }
 
+    function izlemeZamanlariniSifirla(): void {
+      izlemeMaxDurumT = null;
+      izlemeMaxFizikT = null;
+      izlemeMaxKartT = null;
+      izlemeMaxP360T = null;
+      izlemeMaxP1dT = null;
+    }
+
     function haritayiTemizle(konumlariDaSil: boolean): void {
       kestirimIzgara.merkezAyarla(0, 0);
       gercekIzgara.merkezAyarla(0, 0);
@@ -379,9 +439,14 @@ panelBaslat(
       gercekTabanIz.temizle();
       kestirimIz.temizle();
       gercekIz.temizle();
+      kestirimKuyruk.temizle();
+      gercekKuyruk.temizle();
+      sonKestirimArac = null;
+      sonGercekArac = null;
       if (konumlariDaSil) {
         kestirimKonum.temizle();
         gercekKonum.temizle();
+        izlemeZamanlariniSifirla();
       }
       sonMenzilM = 0;
       gecersizSatir = 0;
@@ -396,6 +461,19 @@ panelBaslat(
       kirli = true;
     }
 
+    /**
+     * Kayıttan izlemede yedek konuma-gitme (geri sarma) denetimi: kanal zamanı önceki en büyük
+     * kayıt zamanından `GERI_SARMA_ESIGI_NS` kadar geriye gittiyse birikim ve kuyruklar sıfırlanır.
+     */
+    function geriSarmaDenetle(kanalMax: bigint | null, yeniT: bigint, kayittan: boolean): bigint | null {
+      if (!kayittan && !sonIzleme) return null;
+      if (kanalMax !== null && yeniT + GERI_SARMA_ESIGI_NS < kanalMax) {
+        haritayiTemizle(true);
+        return yeniT;
+      }
+      return kanalMax === null || yeniT > kanalMax ? yeniT : kanalMax;
+    }
+
     function bosIzgaraMerkezle(izgara: SonarIzgara, kuzey: number, dogu: number, etkinMi: boolean): void {
       if (izgara.eklenenSatir > 0) return;
       const dn = kuzey - izgara.geometri.merkezKuzey;
@@ -404,6 +482,53 @@ panelBaslat(
         izgara.merkezAyarla(Math.round(kuzey), Math.round(dogu));
         if (etkinMi) goruntuTamKirli = true;
       }
+    }
+
+    function kestirimSatirIsle(
+      poz: Readonly<KonumCikti>,
+      aciGrad: number,
+      rMax: number,
+      ornekler: Uint8Array,
+      ornekSayisi: number,
+    ): void {
+      bosIzgaraMerkezle(kestirimIzgara, poz.kuzey, poz.dogu, konumKaynagi === 'kestirim');
+      const bolge = kestirimIzgara.satirBiriktir(
+        poz.kuzey,
+        poz.dogu,
+        poz.pruvaRad,
+        aciGrad,
+        rMax,
+        ornekler,
+        ornekSayisi,
+        kirliCikti,
+      );
+      if (konumKaynagi === 'kestirim') kirliBolgeEkle(bolge);
+    }
+
+    function gercekSatirIsle(
+      poz: Readonly<KonumCikti>,
+      aciGrad: number,
+      rMax: number,
+      ornekler: Uint8Array,
+      ornekSayisi: number,
+    ): void {
+      bosIzgaraMerkezle(gercekIzgara, poz.kuzey, poz.dogu, konumKaynagi === 'gercek');
+      const bolge = gercekIzgara.satirBiriktir(
+        poz.kuzey,
+        poz.dogu,
+        poz.pruvaRad,
+        aciGrad,
+        rMax,
+        ornekler,
+        ornekSayisi,
+        kirliCikti,
+      );
+      if (konumKaynagi === 'gercek') kirliBolgeEkle(bolge);
+    }
+
+    function kuyruklariBosalt(simdiMs: number): void {
+      if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, simdiMs, kestirimSatirIsle);
+      if (gercekKuyruk.boyut > 0) gercekKuyruk.bosalt(gercekKonum, simdiMs, gercekSatirIsle);
     }
 
     function izgaraGoruntusunuGuncelle(): void {
@@ -470,7 +595,7 @@ panelBaslat(
           }
         });
         yolNoktalari = noktalar;
-        if (ilkSigdirma && yolNoktalari.length > 0) sigdirAyarla();
+        if (ilkSigdirma && !izlemedeMi() && yolNoktalari.length > 0) sigdirAyarla();
         kirli = true;
       } catch {
         if (istekNo !== senaryoIstekNo) return;
@@ -483,8 +608,19 @@ panelBaslat(
       const yeniBagli = bi.durum === 'bagli';
       if (yeniBagli === bagli) return;
       bagli = yeniBagli;
-      if (bagli) void senaryoyuOku();
-      else {
+      if (bagli) {
+        if (bi.merhaba !== null) {
+          const yeniRun = bi.merhaba.run_id ?? '';
+          if (sonRun === null) {
+            sonRun = yeniRun;
+          } else if (yeniRun !== sonRun) {
+            sonRun = yeniRun;
+            haritayiTemizle(true);
+            ilkSigdirma = true;
+          }
+        }
+        void senaryoyuOku();
+      } else {
         senaryoIstekNo++;
         yolNoktalari = [];
         kirli = true;
@@ -492,7 +628,17 @@ panelBaslat(
     });
 
     b.olaylar((o) => {
-      if (!bagli || o.kaynak_kayit || o.tur !== 'senaryo_yuklendi') return;
+      if (!bagli || o.kaynak_kayit) return;
+      // Kayıttan izleme olayları (A3-K115; kayit-istek.ts): `arandi` hem geri hem ileri konuma gitmeyi bildirir.
+      if (o.tur === 'izleme_durumu' && !o.gecmisten && o.ayrinti !== null) {
+        const islem = o.ayrinti['islem'];
+        if (islem === 'arandi' || islem === 'basladi' || islem === 'bitti') {
+          haritayiTemizle(true);
+          if (islem === 'basladi' || islem === 'bitti') ilkSigdirma = true;
+        }
+        return;
+      }
+      if (o.tur !== 'senaryo_yuklendi') return;
       const acilisSirasi = b.bilgi.merhaba?.son_olay_sirasi;
       if (o.gecmisten && acilisSirasi !== undefined && !siraYeni(o.sira, acilisSirasi)) return;
       ilkSigdirma = true;
@@ -507,6 +653,9 @@ panelBaslat(
         sonIzleme = izlemede;
         haritayiTemizle(true);
         ilkSigdirma = true;
+        izlemeGorunumuGuncelle();
+      } else if (izlemede) {
+        izlemeMaxDurumT = geriSarmaDenetle(izlemeMaxDurumT, c.baslik.t_ns, true);
       }
       if (sonRun === null) {
         sonRun = c.yuk.run_id;
@@ -523,8 +672,14 @@ panelBaslat(
     b.abone(
       'fizik/durum',
       (c) => {
-        fizikKaynakDurum = kayittanMi(c) ? 'kayittan' : 'canli';
+        const kayittan = kayittanMi(c);
+        const yeniDurum: KanalKaynakDurumu = kayittan ? 'kayittan' : 'canli';
+        if (fizikKaynakDurum !== null && fizikKaynakDurum !== 'yok' && fizikKaynakDurum !== yeniDurum) {
+          sonGercekArac = null;
+        }
+        fizikKaynakDurum = yeniDurum;
         kaynakGuncelle();
+        izlemeMaxFizikT = geriSarmaDenetle(izlemeMaxFizikT, c.baslik.t_ns, kayittan);
         for (const g of c.yuk.govdeler) {
           if (g.tur !== 0) continue;
           const n = g.p_n[0];
@@ -536,6 +691,7 @@ panelBaslat(
           sonGercekArac = { n, e, d, yon };
           gercekKonum.ekle(c.baslik.t_ns, n, e, d, yon);
           gercekIz.ekle(n, e, 0.05);
+          if (gercekKuyruk.boyut > 0) gercekKuyruk.bosalt(gercekKonum, performance.now(), gercekSatirIsle);
           break;
         }
         kirli = true;
@@ -544,7 +700,6 @@ panelBaslat(
       () => {
         fizikKaynakDurum = 'yok';
         kaynakGuncelle();
-        sonGercekArac = null;
         haritayiTemizle(true);
       },
     );
@@ -552,27 +707,41 @@ panelBaslat(
     b.abone(
       'kart/durum',
       (c) => {
-        kartKaynakDurum = kayittanMi(c) ? 'kayittan' : 'canli';
+        const kayittan = kayittanMi(c);
+        const yeniDurum: KanalKaynakDurumu = kayittan ? 'kayittan' : 'canli';
+        if (kartKaynakDurum !== null && kartKaynakDurum !== 'yok' && kartKaynakDurum !== yeniDurum) {
+          sonKestirimArac = null;
+        }
+        kartKaynakDurum = yeniDurum;
         kaynakGuncelle();
+        const tNs = c.yuk.kart_t_ns >= 0n ? c.yuk.kart_t_ns : c.baslik.t_ns;
+        izlemeMaxKartT = geriSarmaDenetle(izlemeMaxKartT, tNs, kayittan);
+
+        // `kestirim_gecerli`: 0=hayir, 1=evet, 255=bilinmiyor (katalog.ts:173, durum.ts:211).
+        // Geçersiz örnekler konum tamponuna girmez; geçersizlik sürerken gelen satırlar eski pozla işlenmez.
+        const kestirimGecerli = !c.gecersiz.includes('kestirim_gecerli') && c.yuk.kestirim_gecerli === 1;
         const [n, e, dPn] = c.yuk.p_n;
         const eu = euler(c.yuk.q_nb);
-        if (n == null || e == null || !Number.isFinite(n) || !Number.isFinite(e) || eu === null) {
-          if (sonKestirimArac !== null) kirli = true;
-          sonKestirimArac = null;
+        if (!kestirimGecerli || n == null || e == null || !Number.isFinite(n) || !Number.isFinite(e) || eu === null) {
+          kestirimKonum.gecersizIsaretle(tNs);
+          if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, performance.now(), kestirimSatirIsle);
+          if (sonKestirimArac !== null) {
+            sonKestirimArac = null;
+            kirli = true;
+          }
           return;
         }
         const d = c.yuk.derinlik_m ?? dPn ?? Number.NaN;
-        const tNs = c.yuk.kart_t_ns >= 0n ? c.yuk.kart_t_ns : c.baslik.t_ns;
         sonKestirimArac = { n, e, d, yon: eu.yon };
         kestirimKonum.ekle(tNs, n, e, d, eu.yon);
         kestirimIz.ekle(n, e, 0.05);
+        if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, performance.now(), kestirimSatirIsle);
         kirli = true;
       },
       25,
       () => {
         kartKaynakDurum = 'yok';
         kaynakGuncelle();
-        sonKestirimArac = null;
         haritayiTemizle(true);
       },
     );
@@ -580,8 +749,11 @@ panelBaslat(
     b.abone(
       'sonar/ping360',
       (c) => {
-        p360KaynakDurum = kayittanMi(c) ? 'kayittan' : 'canli';
+        const kayittan = kayittanMi(c);
+        p360KaynakDurum = kayittan ? 'kayittan' : 'canli';
         kaynakGuncelle();
+        const tTx = c.baslik.t_ns;
+        izlemeMaxP360T = geriSarmaDenetle(izlemeMaxP360T, tTx, kayittan);
         const y = c.yuk;
         const n = y.ornekler.length;
         const rMax = n === y.n_ornek && !c.gecersiz.includes('aci_grad') ? ping360Menzil(y, c.gecersiz) : null;
@@ -590,21 +762,12 @@ panelBaslat(
           return;
         }
         sonMenzilM = rMax;
-        const tTx = c.baslik.t_ns;
-
-        const kPoz = kestirimKonum.enYakin(tTx, AZAMI_ESLEME_FARKI_NS);
-        if (kPoz !== null) {
-          bosIzgaraMerkezle(kestirimIzgara, kPoz.kuzey, kPoz.dogu, konumKaynagi === 'kestirim');
-          const kBolge = kestirimIzgara.satirBiriktir(kPoz.kuzey, kPoz.dogu, kPoz.pruvaRad, y.aci_grad, rMax, y.ornekler);
-          if (konumKaynagi === 'kestirim') kirliBolgeEkle(kBolge);
-        }
-
-        const gPoz = gercekKonum.enYakin(tTx, AZAMI_ESLEME_FARKI_NS);
-        if (gPoz !== null) {
-          bosIzgaraMerkezle(gercekIzgara, gPoz.kuzey, gPoz.dogu, konumKaynagi === 'gercek');
-          const gBolge = gercekIzgara.satirBiriktir(gPoz.kuzey, gPoz.dogu, gPoz.pruvaRad, y.aci_grad, rMax, y.ornekler);
-          if (konumKaynagi === 'gercek') kirliBolgeEkle(gBolge);
-        }
+        const simdi = performance.now();
+        // Satır geldiği anda eşlenmez: sabit boyutlu bekleme kuyruğuna girer;
+        // sonraki konum örneği zaten gelmişse ya da bekleme sınırı dolmuşsa hemen işlenir.
+        kestirimKuyruk.ekle(tTx, y.aci_grad, rMax, y.ornekler, simdi);
+        gercekKuyruk.ekle(tTx, y.aci_grad, rMax, y.ornekler, simdi);
+        kuyruklariBosalt(simdi);
       },
       undefined,
       () => {
@@ -617,27 +780,27 @@ panelBaslat(
     b.abone(
       'sonar/ping1d',
       (c) => {
-        p1dKaynakDurum = kayittanMi(c) ? 'kayittan' : 'canli';
+        const kayittan = kayittanMi(c);
+        p1dKaynakDurum = kayittan ? 'kayittan' : 'canli';
         kaynakGuncelle();
+        const tTx = c.baslik.t_ns;
+        izlemeMaxP1dT = geriSarmaDenetle(izlemeMaxP1dT, tTx, kayittan);
         const mesafe = c.yuk.mesafe_m;
         sonPing1dMesafe = mesafe;
         sonPing1dGuven = c.yuk.guven;
         if (mesafe === null || !Number.isFinite(mesafe) || mesafe < 0) return;
 
-        const tTx = c.baslik.t_ns;
-        const kPoz = kestirimKonum.enYakin(tTx, AZAMI_ESLEME_FARKI_NS);
-        if (kPoz !== null) {
-          const td = tabanDerinligi(kPoz.derinlik, mesafe);
+        if (kestirimKonum.enYakinYaz(tTx, kestirimKonum.eslemeYasSiniriNs(), ping1dPoz)) {
+          const td = tabanDerinligi(ping1dPoz.derinlik, mesafe);
           if (td !== null) {
-            kestirimTabanIz.ekle(kPoz.kuzey, kPoz.dogu, td, 0.25);
+            kestirimTabanIz.ekle(ping1dPoz.kuzey, ping1dPoz.dogu, td, 0.25);
             sonKestirimTaban = td;
           }
         }
-        const gPoz = gercekKonum.enYakin(tTx, AZAMI_ESLEME_FARKI_NS);
-        if (gPoz !== null) {
-          const td = tabanDerinligi(gPoz.derinlik, mesafe);
+        if (gercekKonum.enYakinYaz(tTx, gercekKonum.eslemeYasSiniriNs(), ping1dPoz)) {
+          const td = tabanDerinligi(ping1dPoz.derinlik, mesafe);
           if (td !== null) {
-            gercekTabanIz.ekle(gPoz.kuzey, gPoz.dogu, td, 0.25);
+            gercekTabanIz.ekle(ping1dPoz.kuzey, ping1dPoz.dogu, td, 0.25);
             sonGercekTaban = td;
           }
         }
@@ -655,6 +818,8 @@ panelBaslat(
     function kaynakSec(yeni: KonumKaynagi): void {
       if (konumKaynagi === yeni) return;
       konumKaynagi = yeni;
+      sonKestirimArac = null;
+      sonGercekArac = null;
       btnKestirim.setAttribute('aria-pressed', String(yeni === 'kestirim'));
       btnGercek.setAttribute('aria-pressed', String(yeni === 'gercek'));
       const yolSvg = izLejantSvg.querySelector('path');
@@ -721,7 +886,9 @@ panelBaslat(
         if (e < eMin) eMin = e;
         if (e > eMax) eMax = e;
       };
-      for (const y of yolNoktalari) genislet(y.n, y.e);
+      if (!izlemedeMi()) {
+        for (const y of yolNoktalari) genislet(y.n, y.e);
+      }
       const dolu = etkinIzgara().doluSinirlar();
       if (dolu !== null) {
         genislet(dolu.kuzeyAlt, dolu.doguSol);
@@ -957,8 +1124,8 @@ panelBaslat(
       ctx.textBaseline = 'top';
       ctx.fillText('O', X(0) + 5, Yy(0) + 4);
 
-      // Görev yol noktaları
-      if (gosterYol && yolNoktalari.length > 0) {
+      // Görev yol noktaları (kayıttan izlemede gizlenir: yüklü senaryo kayda ait olmayabilir)
+      if (gosterYol && !izlemedeMi() && yolNoktalari.length > 0) {
         ctx.strokeStyle = C.yol;
         ctx.globalAlpha = 0.55;
         ctx.setLineDash([2, 4]);
@@ -1000,14 +1167,34 @@ panelBaslat(
         yaz(p1dMaxEl, `${sayi(dMax, 1)} m`);
 
         const noktaR = Math.max(2.5, Math.min(5.5, s * 0.22));
-        for (let i = 0; i < tabanIzi.boyut; i++) {
+        const payM = (noktaR + 2) / s;
+        const eGorSol = eSol - payM;
+        const eGorSag = eSag + payM;
+        const nGorAlt = nAlt - payM;
+        const nGorUst = nUst + payM;
+        const enAzPx = Math.max(2, noktaR * 0.9);
+        const enAzPxKare = enAzPx * enAzPx;
+        const tersAralik = 255 / (dMax - dMin);
+        const sonNokta = tabanIzi.boyut - 1;
+        let sonPx = Number.NaN;
+        let sonPy = Number.NaN;
+        for (let i = 0; i <= sonNokta; i++) {
           const d = tabanIzi.dizin(i);
-          const px = X(tabanIzi.dogu[d]!);
-          const py = Yy(tabanIzi.kuzey[d]!);
-          if (px < -10 || px > G + 10 || py < -10 || py > Y + 10) continue;
-          const oranD = Math.max(0, Math.min(1, (tabanIzi.derinlik[d]! - dMin) / (dMax - dMin)));
-          const lutV = DERINLIK_LUT[Math.round(oranD * 255)]!;
-          ctx.fillStyle = rgbaCss(lutV);
+          const eNokta = tabanIzi.dogu[d]!;
+          const nNokta = tabanIzi.kuzey[d]!;
+          if (eNokta < eGorSol || eNokta > eGorSag || nNokta < nGorAlt || nNokta > nGorUst) continue;
+          const px = X(eNokta);
+          const py = Yy(nNokta);
+          if (i < sonNokta && Number.isFinite(sonPx)) {
+            const dx = px - sonPx;
+            const dy = py - sonPy;
+            if (dx * dx + dy * dy < enAzPxKare) continue;
+          }
+          sonPx = px;
+          sonPy = py;
+          const hamIndis = Math.round((tabanIzi.derinlik[d]! - dMin) * tersAralik);
+          const renkIndis = hamIndis <= 0 ? 0 : hamIndis >= 255 ? 255 : hamIndis;
+          ctx.fillStyle = DERINLIK_CSS[renkIndis]!;
           ctx.beginPath();
           ctx.arc(px, py, noktaR, 0, Math.PI * 2);
           ctx.fill();
@@ -1121,6 +1308,15 @@ panelBaslat(
             : 'bekleniyor',
         gecersizSatir > 0 ? 'gecersiz-deger' : null,
       );
+      const kuyruk = etkinKuyruk();
+      const yasSiniriMs = etkinKonum().eslemeYasSiniriNs() / 1e6;
+      oEslenmeyen.ayarla(
+        tamsayi(kuyruk.eslenemeyen),
+        kuyruk.tasan > 0
+          ? `${tamsayi(kuyruk.tasan)} taşma · sınır ${sayi(yasSiniriMs, 0)} ms`
+          : `yaş sınırı ${sayi(yasSiniriMs, 0)} ms`,
+        kuyruk.eslenemeyen > 0 ? 'gecersiz-deger' : null,
+      );
       const etkinTaban = konumKaynagi === 'kestirim' ? sonKestirimTaban : sonGercekTaban;
       oTaban.ayarla(
         sayi(etkinTaban, 2),
@@ -1140,6 +1336,9 @@ panelBaslat(
     let sonBilgi = 0;
     const dongu = (t: number): void => {
       requestAnimationFrame(dongu);
+      if (kestirimKuyruk.boyut > 0 || gercekKuyruk.boyut > 0) {
+        kuyruklariBosalt(performance.now());
+      }
       if (document.hidden) return;
       if (t - sonBilgi > 250) {
         sonBilgi = t;
