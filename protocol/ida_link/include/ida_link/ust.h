@@ -346,6 +346,8 @@ typedef struct {
     uint8_t  ozel_nihai_bas;
     uint32_t ozel_nihai[IDA_LINK_UST_NIHAI_N];
     uint32_t ozel_last_cmd_id;
+    /* W5-K70: zaman çerçevesiz step engellendi sayısı (A1 sayaç listesinde değil; iç sayaç). */
+    uint32_t ozel_step_tf_yok;
 
     /* Olaylar */
     ida_link_ozel_olay_t ozel_olay[IDA_LINK_UST_N_OLAY];
@@ -416,6 +418,14 @@ void ida_link_ust_poll_tx(ida_link_ust_t *l);
  * YOK dönüşünde *in yazılmaz. l ya da in NULL ise YOK.
  */
 ida_link_cagri_t ida_link_ust_take(ida_link_ust_t *l, ida_in_t *in);
+
+/*
+ * ida_link_ust_cagri_gecerli — çağrı türünün girdiyle tutarlılığı (W5-K70).
+ * STEP zaman çerçevesi (`tf.present = 1`) ister; değilse false döner ve
+ * `say[IDA_LINK_SAY_STEP_TF_YOK]` bir artar. Platform böyle bir girdi üretmez; bu, çağrı
+ * yollarının savunma denetimidir. false dönüşte çağıran çekirdeği step olarak çağırmaz.
+ */
+bool ida_link_ust_cagri_gecerli(ida_link_ust_t *l, const ida_in_t *in, ida_link_cagri_t tur);
 
 /*
  * ida_link_ust_put_out — take'in verdiği çağrı döndü. in take'in doldurup çekirdeğe verdiği
