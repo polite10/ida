@@ -10,6 +10,7 @@
 
 #include "ida/fizik/kutle_durumu.hpp"
 #include "ida/fizik/parametreler.hpp"
+#include "ida/fizik/torpido.hpp"
 
 #include <array>
 #include <cstdint>
@@ -161,6 +162,14 @@ public:
     Vek3 su_hizi(const Vek3& p_n, std::int64_t t_ns) const;
     Vek3 su_ivmesi_yerel(const Vek3& p_n, std::int64_t t_ns) const;
     Mat3 su_hiz_gradyani(const Vek3& p_n, std::int64_t t_ns) const;
+
+    // Hedefler ve torpido fırlatma / çarpışma (W7-atis-simulasyon).
+    void hedefleri_ver(std::vector<HedefTanimi> hedefler);
+    bool torpido_firlat(int tup, std::uint32_t a2_kimlik, std::uint32_t a3_kimlik);
+    const std::vector<HedefDurumu>& hedefler() const;
+    const std::vector<TorpidoDurumu>& torpidolar() const;
+    void isabetleri_al(std::vector<IsabetOlayi>& cikti);
+    void torpido_olumlerini_al(std::vector<TorpidoOlumOlayi>& cikti);
 
 private:
     struct Ic;

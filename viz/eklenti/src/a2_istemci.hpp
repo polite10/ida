@@ -7,6 +7,7 @@
 //   sahne_kurulmali(bilgi)       → betik sahneyi kurar, sahne_sonucu(durum, özet) çağırır
 //   govde_olustur(kimlik, varlık, tür) → betik düğümü yaratır, govde_kaydet(...) çağırır
 //   govde_kaldir(kimlik)         → betik düğümü siler
+//   isabet(torpido, hedef, konum, normal, bagil_hiz) → isabet anı (t_op ile eşzamanlı)
 //   ortam_degisti(ortam), sifirlandi(neden), baglanti_degisti(durum, ayrıntı)
 // NED → Godot dönüşümü ve kuaterniyon sırasının çevrilmesi yalnız burada yapılır (07 §2.3).
 #ifndef IDA_VIZ_EKLENTI_A2_ISTEMCI_HPP

@@ -7,6 +7,8 @@
 #ifndef IDA_VIZ_SAHNE_HPP
 #define IDA_VIZ_SAHNE_HPP
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <limits>
@@ -48,9 +50,46 @@ struct Poz {
   std::uint8_t dolu_tupler = 0;
 };
 
+struct IsabetKaydi {
+  std::int64_t t_ns = 0;
+  std::uint32_t torpido = 0;
+  std::uint32_t hedef = 0;
+  std::array<double, 3> nokta_n{};
+  std::array<double, 3> normal_n{};
+  std::array<double, 3> bagil_hiz_n{};
+};
+
 class Sahne {
  public:
-  void temizle() { govdeler_.clear(); }
+  static constexpr std::size_t kAzamiIsabet = 64;
+
+  void temizle() {
+    govdeler_.clear();
+    isabetler_.clear();
+  }
+  void sifirla() { temizle(); }
+  void isabetleri_temizle() { isabetler_.clear(); }
+
+  void isabet_ekle(const IsabetKaydi& k) {
+    if (isabetler_.size() >= kAzamiIsabet) isabetler_.pop_front();
+    isabetler_.push_back(k);
+  }
+
+  template <class F>
+  void isabetleri_al(std::int64_t t_op, F&& f) {
+    if (isabetler_.empty()) return;
+    std::deque<IsabetKaydi> hazir;
+    for (auto it = isabetler_.begin(); it != isabetler_.end();) {
+      if (it->t_ns <= t_op) {
+        hazir.push_back(*it);
+        it = isabetler_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (const auto& k : hazir) f(k);
+  }
+
   GovdeKaydi* bul(std::uint32_t kimlik);
   const GovdeKaydi* bul(std::uint32_t kimlik) const;
   GovdeKaydi& ekle(std::uint32_t kimlik, std::uint16_t varlik, std::uint8_t tur);
@@ -87,6 +126,7 @@ class Sahne {
 
  private:
   std::map<std::uint32_t, GovdeKaydi> govdeler_;
+  std::deque<IsabetKaydi> isabetler_;
 };
 
 // Operatör saati, A2-K31 aynen (sol #5): her karede t_op = t_son − D_op; t_son alınmış son

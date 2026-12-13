@@ -215,7 +215,19 @@ TanimSonucu tanim_kur(const senaryo::DogrulanmisSenaryo& cozumlenmis, const sena
         return TanimSonucu::hata;
     }
 
-    // ---- Araç varlığı (A5 arac.varlik → A7 varliklar[] indeksi) ----
+    // ---- Araç, torpido ve hedef varlıkları (A5 → A7 varliklar[] indeksi) ----
+    if (const auto vit = manifest.find("varliklar"); vit != manifest.end() && vit->is_array()) {
+        std::size_t idx = 0;
+        for (const nlohmann::json& o : *vit) {
+            if (o.is_object() && idx <= 0xFFFEu) {
+                const auto k = o.find("kimlik");
+                if (k != o.end() && k->is_string()) {
+                    tanim.varlik_indeksleri.emplace(k->get_ref<const std::string&>(), static_cast<std::uint16_t>(idx));
+                }
+            }
+            ++idx;
+        }
+    }
     const Deger* arac = c.yol_bul("arac.varlik");
     const int ai = arac != nullptr && arac->dizgi_mi() ? kimlik_indeksi(manifest, "varliklar", arac->dizgi) : -1;
     if (ai < 0 || ai > 0xFFFE) {
@@ -223,6 +235,12 @@ TanimSonucu tanim_kur(const senaryo::DogrulanmisSenaryo& cozumlenmis, const sena
         return TanimSonucu::hata;
     }
     tanim.arac_varlik = static_cast<std::uint16_t>(ai);
+    if (const Deger* torp = c.yol_bul("arac.torpido.varlik"); torp != nullptr && torp->dizgi_mi() && !torp->dizgi.empty()) {
+        const int ti = kimlik_indeksi(manifest, "varliklar", torp->dizgi);
+        if (ti >= 0 && ti <= 0xFFFE) {
+            tanim.torpido_varlik = static_cast<std::uint16_t>(ti);
+        }
+    }
 
     // ---- Ortam (A5 §3.9 → A2 §3.4) ----
     a2::Ortam& o = tanim.ortam;
@@ -367,18 +385,38 @@ const char* A2Baglanti::durum_adi() const noexcept { return a2::a2_durumu_adi(il
 
 std::string A2Baglanti::aciklama() const { return ilk_aciklama_; }
 
+std::optional<std::uint16_t> A2Baglanti::varlik_indeksi(const std::string& kimlik) const noexcept
+{
+    const auto it = tanim_.varlik_indeksleri.find(kimlik);
+    if (it == tanim_.varlik_indeksleri.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
 bool A2Baglanti::calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& ortam, const fizik::DurumAnlik& d,
                                     const std::array<bool, 2>& dolu,
                                     const std::vector<fizik::DalgaBileseni>* dalga,
-                                    std::uint64_t dalga_tohum, bool bariyer) noexcept
+                                    std::uint64_t dalga_tohum, bool bariyer,
+                                    std::span<const a2::GovdeKaydi> ek_kayitlar,
+                                    std::span<const a2::GovdeAni> ek_anlar) noexcept
 {
     if (!etkin_) {
         return false;
     }
     arac_kimligi_ = a2b::yeni_govde_kimligi();   // W5-K32
-    const std::array<a2::GovdeKaydi, 1> govdeler{
-        a2::GovdeKaydi{arac_kimligi_, tanim_.arac_varlik, a2::GovdeTuru::arac, a2b::dolu_tup_maskesi(dolu)}};
-    const std::array<a2::GovdeAni, 1> anlar{a2b::govde_ani(arac_kimligi_, d)};
+    std::array<a2::GovdeKaydi, a2::kAzamiGovde> govdeler{};
+    std::array<a2::GovdeAni, a2::kAzamiGovde> anlar{};
+    govdeler[0] = a2::GovdeKaydi{arac_kimligi_, tanim_.arac_varlik, a2::GovdeTuru::arac, a2b::dolu_tup_maskesi(dolu)};
+    anlar[0] = a2b::govde_ani(arac_kimligi_, d);
+    std::size_t govde_n = 1u;
+    const std::size_t ek_n = std::min({ek_kayitlar.size(), ek_anlar.size(),
+                                       static_cast<std::size_t>(a2::kAzamiGovde) - 1u});
+    for (std::size_t i = 0; i < ek_n; ++i) {
+        govdeler[govde_n] = ek_kayitlar[i];
+        anlar[govde_n] = ek_anlar[i];
+        ++govde_n;
+    }
 
     a2::CalistirmaTanimi t;
     t.sim_kipi = kip != Kip::hil ? a2::SimKipi::sil : (bariyer ? a2::SimKipi::hil_bariyer : a2::SimKipi::hil_1x);
@@ -407,8 +445,8 @@ bool A2Baglanti::calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& or
     t.dalga.derinlik_m = t.dalga.derin_su ? 0.0 : ortam.derinlik;
     t.ortam = tanim_.ortam;
     t.malzeme = tanim_.malzeme;
-    t.govdeler = govdeler;
-    t.anlar = anlar;
+    t.govdeler = std::span<const a2::GovdeKaydi>(govdeler.data(), govde_n);
+    t.anlar = std::span<const a2::GovdeAni>(anlar.data(), govde_n);
     tanimli_ = sv_->yayinci().yeni_calistirma(t);
     if (tanimli_) {
         son_adim_ = d.adim_no;
@@ -418,14 +456,19 @@ bool A2Baglanti::calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& or
     return tanimli_;
 }
 
-void A2Baglanti::adim_siniri(const fizik::DurumAnlik& d) noexcept
+void A2Baglanti::adim_siniri(const fizik::DurumAnlik& d, std::span<const a2::GovdeAni> ek_govdeler) noexcept
 {
     if (!tanimli_ || d.adim_no <= son_adim_) {
         return;   // A2'siz, tanımsız, ya da bu sınır zaten verildi (tanımdaki başlangıç sınırı dahil)
     }
     const Saat::time_point t0 = Saat::now();
-    const std::array<a2::GovdeAni, 1> anlar{a2b::govde_ani(arac_kimligi_, d)};
-    const bool uygulandi = sv_->yayinci().adim_siniri(d.adim_no, anlar);
+    std::array<a2::GovdeAni, a2::kAzamiGovde> anlar{};
+    anlar[0] = a2b::govde_ani(arac_kimligi_, d);
+    const std::size_t ek_n = std::min(ek_govdeler.size(), static_cast<std::size_t>(a2::kAzamiGovde) - 1u);
+    for (std::size_t i = 0; i < ek_n; ++i) {
+        anlar[1u + i] = ek_govdeler[i];
+    }
+    const bool uygulandi = sv_->yayinci().adim_siniri(d.adim_no, std::span<const a2::GovdeAni>(anlar.data(), 1u + ek_n));
     const std::int64_t ns = gecen_ns(t0);
     son_adim_ = d.adim_no;
     ++adim_siniri_;
@@ -434,6 +477,48 @@ void A2Baglanti::adim_siniri(const fizik::DurumAnlik& d) noexcept
         cagri_en_kotu_ns_ = ns;
     }
     if (!uygulandi) {
+        ++reddedilen_;
+    }
+}
+
+bool A2Baglanti::govde_dogdu(std::uint64_t adim_no, const a2::GovdeKaydi& kayit, std::uint8_t kaynak_tup) noexcept
+{
+    if (!tanimli_) {
+        return false;
+    }
+    if (!sv_->yayinci().govde_dogdu(adim_no, kayit, kaynak_tup)) {
+        ++reddedilen_;
+        return false;
+    }
+    return true;
+}
+
+void A2Baglanti::govde_oldu(std::uint64_t adim_no, std::uint32_t kimlik, a2::OlumNedeni neden) noexcept
+{
+    if (tanimli_ && !sv_->yayinci().govde_oldu(adim_no, kimlik, neden)) {
+        ++reddedilen_;
+    }
+}
+
+void A2Baglanti::kutle_durumu(std::uint64_t adim_no, std::uint8_t yeni_tupler) noexcept
+{
+    if (tanimli_ && !sv_->yayinci().kutle_durumu(adim_no, arac_kimligi_, yeni_tupler)) {
+        ++reddedilen_;
+    }
+}
+
+void A2Baglanti::sureklilik_kir(std::uint64_t adim_no) noexcept
+{
+    if (tanimli_ && !sv_->yayinci().sureklilik_kir(adim_no, arac_kimligi_)) {
+        ++reddedilen_;
+    }
+}
+
+void A2Baglanti::isabet(std::uint64_t adim_no, std::uint32_t torpido, std::uint32_t hedef,
+                        const std::array<double, 3>& nokta_n, const std::array<double, 3>& normal_n,
+                        const std::array<double, 3>& bagil_hiz_n) noexcept
+{
+    if (tanimli_ && !sv_->yayinci().isabet(adim_no, torpido, hedef, nokta_n, normal_n, bagil_hiz_n)) {
         ++reddedilen_;
     }
 }

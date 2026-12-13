@@ -32,8 +32,10 @@
 //    alınır. Soket kopukken seçilebilen ve gönderilebilen komutlar yalnız `kopukkenGonderilebilir`
 //    olanlardır (katalogda `daraltici`, tek adımlı); nötr ve genişletici komutlar kapalı kalır.
 //  - W5-K53: kısayol, toplu eylem ve önceden işaretli onay yoktur; jeton yalnız bellekte durur.
-//  - W5-K54: atış tetikleyen istek yoktur; yer istasyonu listesi sunucudan gelir, istemci
-//    genişletmez; atış isteği komutları listeden çıkarılır (yalnız daraltma).
+//  - W7-atis-simulasyon: atış kontrol komutları (`fc_arm`, `fc_fire`, `fc_abort`, `fc_disarm`, `fc_reset`)
+//    sunucunun katalogundan okunur; genişletici ve atış tetikleyen komutlar (`fc_arm`, `fc_fire`, `fc_reset`,
+//    `arm`, `set_mode_genisletici`) her zaman iki adımlı onay jetonu + işaretsiz onay kutusu + `emniyet_rev`
+//    ile gönderilir; daraltıcılar (`fc_abort`, `fc_disarm`) tek adımda kısıtlayan yoldan gider.
 
 import type { A3Baglanti } from './baglanti';
 import { kayittanMi } from './cerceve';
@@ -56,12 +58,59 @@ export interface Secim {
 export const JETON_PAYI_MS = 1000;
 
 /**
- * Atış tetikleyen komutlar yer istasyonu formunda gösterilmez (W5-K54). Ad ve A1 eşlemesi
- * (`a1.tur`, ör. `IDAW_FC_OP_FIRE`) birlikte denetlenir; biri atış isteğine benziyorsa gizlenir
- * (en kısıtlayan okuma: yanlış gizlemek yanlış göstermekten güvenlidir).
+ * Atış tetikleyen komutları ad ve A1 eşlemesinden (`a1.tur`, ör. `IDAW_FC_OP_FIRE`) ayırt eder.
+ * Bu komutlar katalogda nasıl işaretlenirse işaretlensin her zaman iki adımlı onay jetonu ister
+ * ve bağlantı kopukken asla gönderilmez.
  */
 export function atisKomutuMu(k: { ad: string; a1?: unknown }): boolean {
   return /fire|ates|atis/i.test(k.ad) || /fire/i.test(JSON.stringify(k.a1 ?? null));
+}
+
+export type AtisGenisleticiKomut = 'fc_arm' | 'fc_fire' | 'fc_reset';
+export type AtisDaralticiKomut = 'fc_abort' | 'fc_disarm';
+export type HazirlikKomutu = 'arm' | 'guided';
+
+function tupEtiketi(p: Record<string, unknown>): string {
+  return p['tube'] === 0 ? 'f1' : p['tube'] === 1 ? 'f2' : String(p['tube'] ?? '?');
+}
+
+/** Açıyı `guided_sp.yaw` şemasının istediği `(-π, π]` aralığına indirger (`-π` → `+π`). */
+export function normalleYaw(yawRad: number): number {
+  let y = (yawRad + Math.PI) % (2 * Math.PI);
+  if (y < 0) y += 2 * Math.PI;
+  y -= Math.PI;
+  if (y <= -Math.PI || y > Math.PI) y = Math.PI;
+  return Object.is(y, -0) ? 0 : y;
+}
+
+export function yerKomutOzeti(ad: string, parametreler: Record<string, unknown>): string {
+  switch (ad) {
+    case 'fc_arm':
+      return `FC_ARM · tüp ${tupEtiketi(parametreler)} (atış silahlandır)`;
+    case 'fc_fire':
+      return `FC_FIRE · tüp ${tupEtiketi(parametreler)} (ATEŞLE)`;
+    case 'fc_reset':
+      return `FC_RESET · tüp ${tupEtiketi(parametreler)} (arıza sıfırla)`;
+    case 'fc_abort':
+      return 'FC_ABORT (atış iptal)';
+    case 'fc_disarm':
+      return 'FC_DISARM (atış silahsızlandır)';
+    case 'arm':
+      return 'ARM (aracı silahlandır)';
+    case 'disarm':
+      return 'DISARM (aracı silahsızlandır)';
+    case 'set_mode_genisletici':
+    case 'set_mode_daraltici':
+      return `SET_MODE → ${String(parametreler['mode'] ?? '?')}`;
+    case 'guided_sp': {
+      const parcalar: string[] = [];
+      if (typeof parametreler['depth'] === 'number') parcalar.push(`der ${parametreler['depth'].toFixed(2)} m`);
+      if (typeof parametreler['yaw'] === 'number') parcalar.push(`pruva ${((parametreler['yaw'] * 180) / Math.PI).toFixed(1)}°`);
+      return parcalar.length > 0 ? `GUIDED_SP · ${parcalar.join(' · ')}` : `GUIDED_SP ${kanonik(parametreler)}`;
+    }
+    default:
+      return `${ad} ${kanonik(parametreler)}`;
+  }
 }
 
 export function secimHatasi(s: Secim): string | null {
@@ -417,7 +466,7 @@ export class EmniyetIstekleri {
   // ---------------------------------------------------------------- yer istasyonu
 
   /**
-   * `GET /yer_istasyonu/komutlar`: sunucunun listesi; atış isteği komutları çıkarılır (W5-K54).
+   * `GET /yer_istasyonu/komutlar`: sunucunun listesi olduğu gibi alınır; istemci listeyi genişletmez.
    * Yalnız HTTP kullanır, WebSocket durumuna bakmaz (bulgu (d3)); başarısız olursa önceki liste korunur.
    */
   async yerKomutlari(): Promise<{ komutlar: KomutTanimi[]; gizlenen: string[] } | { hata: { kod: string; ileti: string } }> {
@@ -430,24 +479,33 @@ export class EmniyetIstekleri {
     }
     if (!Array.isArray(y.komutlar)) return { hata: { kod: 'yanit_cozulemedi', ileti: hataIletisi('yanit_cozulemedi') } };
     const hepsi = y.komutlar as KomutTanimi[];
-    const gizlenen = hepsi.filter((k) => atisKomutuMu(k)).map((k) => k.ad);
-    this.katalog_ = hepsi.filter((k) => !atisKomutuMu(k));
-    return { komutlar: this.katalog_, gizlenen };
+    this.katalog_ = hepsi;
+    return { komutlar: this.katalog_, gizlenen: [] };
+  }
+
+  /** Sunucudan alınmış son yer istasyonu komut kataloğu (henüz alınmadıysa null). */
+  katalog(): readonly KomutTanimi[] | null {
+    return this.katalog_;
+  }
+
+  /** Verilen komut sunucu kataloğunda bulunuyor mu. */
+  komutVar(ad: string): boolean {
+    return this.tanim(ad) !== null;
   }
 
   private tanim(ad: string): KomutTanimi | null {
     return this.katalog_?.find((k) => k.ad === ad) ?? null;
   }
 
-  /** Komut iki adımlı mı: onay isteyen ya da genişletici (en kısıtlayan okuma). */
+  /** Komut iki adımlı mı: onay isteyen, genişletici ya da atış tetikleyen (en kısıtlayan okuma). */
   static ikiAdimli(t: KomutTanimi): boolean {
-    return t.onay || t.sinif === 'genisletici';
+    return t.onay || t.sinif === 'genisletici' || atisKomutuMu(t);
   }
 
   /**
    * WebSocket kopukken de seçilebilen ve gönderilebilen komut: katalogda `daraltici` VE tek adımlı
-   * (A3-K104). Nötr, genişletici ve onay isteyen komutlar soket kopukken kapalıdır. Panelin seçicisi
-   * ve `yerGonder` aynı ölçütü kullanır.
+   * (A3-K104). Nötr, genişletici, atış tetikleyen ve onay isteyen komutlar soket kopukken kapalıdır.
+   * Panelin seçicisi ve `yerGonder` aynı ölçütü kullanır.
    */
   static kopukkenGonderilebilir(t: KomutTanimi): boolean {
     return t.sinif === 'daraltici' && !EmniyetIstekleri.ikiAdimli(t);
@@ -458,12 +516,12 @@ export class EmniyetIstekleri {
     if (t === null) return { hata: { kod: 'komut_listede_yok', ileti: hataIletisi('komut_listede_yok') } };
     if (!EmniyetIstekleri.ikiAdimli(t)) return { hata: { kod: 'jeton_gerekmez', ileti: 'Bu komut tek adımlıdır.' } };
     this.jetonuDusur('Yeni jeton istendi; öncekinin yerine geçti.');
-    return this.jetonAl('yer_istasyonu', '/yer_istasyonu/onay_jetonu', { beklenen_run_id: this.runId(), komut: ad, parametreler }, { komut: ad, parametreler, ozet: `${ad} ${kanonik(parametreler)}` });
+    return this.jetonAl('yer_istasyonu', '/yer_istasyonu/onay_jetonu', { beklenen_run_id: this.runId(), komut: ad, parametreler }, { komut: ad, parametreler, ozet: yerKomutOzeti(ad, parametreler) });
   }
 
   /** Yer istasyonu komutu: listede yoksa gönderilmez; iki adımlı komutta gevşetme kuralları geçerli. */
   yerGonder(ad: string, parametreler: Record<string, unknown>, onay = false): Promise<KomutKaydi> | KomutKaydi {
-    const ozet = `${ad} ${kanonik(parametreler)}`;
+    const ozet = yerKomutOzeti(ad, parametreler);
     const t = this.tanim(ad);
     if (t === null) return this.komutlar.engelle('yer_istasyonu_komut', 'komut_listede_yok', hataIletisi('komut_listede_yok'), ozet);
     // Kısıtlayan (katalogda `daraltici`, tek adımlı) komut WebSocket durumundan bağımsız gider (A3-K104;
@@ -500,5 +558,73 @@ export class EmniyetIstekleri {
     const govde = { beklenen_run_id: j.run_id, komut: ad, parametreler: j.parametreler ?? {}, onay: true, onay_jetonu: j.jeton, beklenen_emniyet_rev: j.emniyet_rev };
     this.jetonuDusur('Onay jetonu kullanıldı (tek kullanımlık).');
     return gonder(govde, true);
+  }
+
+  // ---------------------------------------------------------------- atış kontrolü ve hazırlık yardımcıları
+
+  /** Genişletici atış kontrol komutu için 1. adım (onay jetonu): `fc_arm`, `fc_fire`, `fc_reset`. */
+  atisJetonIste(komut: AtisGenisleticiKomut, tup: 0 | 1): Promise<JetonSonucu> {
+    return this.yerJetonIste(komut, { tube: tup });
+  }
+
+  /** Genişletici atış kontrol komutu için 2. adım (onaylı gönderim): `fc_arm`, `fc_fire`, `fc_reset`. */
+  atisGonder(komut: AtisGenisleticiKomut, tup: 0 | 1, onay: boolean): Promise<KomutKaydi> | KomutKaydi {
+    return this.yerGonder(komut, { tube: tup }, onay);
+  }
+
+  /** Daraltıcı atış kontrol komutu (tek adım, kopukken de gönderilmeye çalışılır): `fc_abort`, `fc_disarm`. */
+  atisDaralt(komut: AtisDaralticiKomut): Promise<KomutKaydi> | KomutKaydi {
+    return this.yerGonder(komut, {}, false);
+  }
+
+  /** Tekil araç hazırlık komutu için 1. adım (onay jetonu): `arm` ya da `GUIDED` kip geçişi. */
+  hazirlikJetonIste(komut: HazirlikKomutu): Promise<JetonSonucu> {
+    return komut === 'arm'
+      ? this.yerJetonIste('arm', {})
+      : this.yerJetonIste('set_mode_genisletici', { mode: 'GUIDED' });
+  }
+
+  /** Tekil araç hazırlık komutu için 2. adım (onaylı gönderim): `arm` ya da `GUIDED` kip geçişi. */
+  hazirlikGonder(komut: HazirlikKomutu, onay: boolean): Promise<KomutKaydi> | KomutKaydi {
+    return komut === 'arm'
+      ? this.yerGonder('arm', {}, onay)
+      : this.yerGonder('set_mode_genisletici', { mode: 'GUIDED' }, onay);
+  }
+
+  /**
+   * Hedefe kilitlenme yardımcısı (`guided_sp`, `sinif: "notr"`, tek adım): mevcut yatay konumu
+   * (`posNe`) koruyarak derinliği (`depth >= 0`) ve pruvayı (`yawRad`, `(-π, π]` aralığına
+   * indirgenir) hedefe hizalar.
+   */
+  hedefeKilitlen(posNe: [number, number], depth: number, yawRad: number): Promise<KomutKaydi> {
+    if (
+      !Number.isFinite(posNe[0]) ||
+      !Number.isFinite(posNe[1]) ||
+      !Number.isFinite(depth) ||
+      !Number.isFinite(yawRad)
+    ) {
+      return Promise.resolve(
+        this.komutlar.engelle(
+          'yer_istasyonu_komut',
+          'gecersiz_deger',
+          'Hedefe kilitlenme parametreleri sonlu sayı olmalı.',
+          'GUIDED_SP (hedefe kilitlen)',
+        ),
+      );
+    }
+    const guvenliDerinlik = Math.max(0, depth);
+    const yaw = normalleYaw(yawRad);
+    return Promise.resolve(
+      this.yerGonder(
+        'guided_sp',
+        {
+          mask: ['VEL_NE', 'DEPTH', 'YAW'],
+          vel_ned: [0, 0, 0],
+          depth: guvenliDerinlik,
+          yaw,
+        },
+        false,
+      ),
+    );
   }
 }

@@ -219,6 +219,11 @@ struct SayisalAyarlar {
     bool guc_modeli_etkin = false;
     // Dalga spektrumu ve fizik rastgelelik akışları için A5 ana tohumu (A5-K82, Ek D).
     std::uint64_t ana_tohum = 0;
+    // Torpido tahrik ve ömür ayarları (W7-atis-simulasyon; varsayılan 0.0: mevcut fizik testleriyle bit-eşit).
+    double torpido_itki_n = 0.0;         // N; yanma süresince eksenel itki
+    double torpido_yanma_s = 10.0;       // s; tahrik yanma süresi
+    bool torpido_notr_yuzerlik = false;  // true: itkili kipte su altında düz seyir
+    double torpido_omur_s = 15.0;        // s; azami uçuş süresi
 };
 
 // İDA-0 varsayılanları: scenarios/ida0.toml (A5 araç dosyası) ile aynı değerler.

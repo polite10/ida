@@ -15,6 +15,7 @@ import { A3Hatasi } from '../a3/http';
 import { siraYeni } from '../a3/sira';
 import { aracNedHizi, euler, sayi, simZamani, tamsayi, yonDerece } from '../ortak/bicim';
 import { el, kanvasBoyutla, kart, okuma, renk, yaz } from '../ortak/dom';
+import { HedefImhaIzleyici } from '../ortak/emniyet';
 import { panelBaslat } from '../ortak/kabuk';
 import { kaynakIsareti } from '../ortak/kaynak';
 import { gorevKumandaPaneli } from './gorev-kumanda-paneli';
@@ -79,6 +80,7 @@ function yolEtiketi(nolar: readonly number[]): string {
 
 interface Hedef {
   ad: string;
+  kimlik: number | null;
   n: number;
   e: number;
   d: number;
@@ -125,7 +127,7 @@ function guzelAdim(hamMetre: number): number {
   return (k < 1.5 ? 1 : k < 3.5 ? 2 : k < 7.5 ? 5 : 10) * us;
 }
 
-function lejantSvg(tur: 'gercek' | 'kestirim' | 'yol' | 'hedef'): SVGSVGElement {
+function lejantSvg(tur: 'gercek' | 'kestirim' | 'yol' | 'hedef' | 'torpido'): SVGSVGElement {
   const ns = 'http://www.w3.org/2000/svg';
   const s = document.createElementNS(ns, 'svg');
   s.setAttribute('width', '22');
@@ -137,6 +139,11 @@ function lejantSvg(tur: 'gercek' | 'kestirim' | 'yol' | 'hedef'): SVGSVGElement 
     p.setAttribute('fill', 'none');
     p.setAttribute('stroke', renk('--veri-hedef'));
     p.setAttribute('stroke-width', '1.6');
+  } else if (tur === 'torpido') {
+    p.setAttribute('d', 'M2 5 H15 M12 2 L19 5 L12 8 Z');
+    p.setAttribute('fill', '#ff9f1c');
+    p.setAttribute('stroke', '#ff9f1c');
+    p.setAttribute('stroke-width', '1.4');
   } else {
     p.setAttribute('d', 'M1 5 H21');
     p.setAttribute('stroke', renk(tur === 'gercek' ? '--veri-gercek' : tur === 'kestirim' ? '--veri-kestirim' : '--veri-yol'));
@@ -202,6 +209,7 @@ panelBaslat(
       el('div', { class: 'lejant-oge' }, lejantSvg('kestirim'), 'kart kestirimi izi'),
       el('div', { class: 'lejant-oge' }, lejantSvg('yol'), 'görev yol noktaları'),
       el('div', { class: 'lejant-oge' }, lejantSvg('hedef'), 'hedef (senaryo)'),
+      el('div', { class: 'lejant-oge' }, lejantSvg('torpido'), 'torpido'),
     );
     const imlec = el('div', { class: 'harita-imlec yuzen sabit' }, 'K —  D —');
     kok.append(lejant, imlec);
@@ -221,6 +229,11 @@ panelBaslat(
     let bagli = false;
     let senaryoIstekNo = 0;
     const canliHedef = new Map<number, { n: number; e: number; d: number }>();
+    const canliTorpido = new Map<number, { n: number; e: number; d: number; yon: number; hiz: number }>();
+    const torpidoIzleri = new Map<number, Iz>();
+    const gorulenHedefIdler = new Set<number>();
+    const imhaIzleyici = new HedefImhaIzleyici();
+    let fizikGoruldu = false;
     let arac: { n: number; e: number; d: number; yon: number; hiz: number } | null = null;
     let kestirim: { n: number; e: number; yon: number | null } | null = null;
     let sonRun: string | null = null;
@@ -314,10 +327,16 @@ panelBaslat(
           }
           return planOgesi;
         });
-        const h = (s['hedefler'] ?? {}) as Record<string, { konum?: number[] }>;
+        const h = (s['hedefler'] ?? {}) as Record<string, { kimlik?: unknown; konum?: number[] }>;
         hedefler = Object.entries(h)
           .filter(([, v]) => Array.isArray(v.konum) && v.konum.length === 3)
-          .map(([ad, v]) => ({ ad, n: v.konum![0]!, e: v.konum![1]!, d: v.konum![2]! }));
+          .map(([ad, v]) => ({
+            ad,
+            kimlik: typeof v.kimlik === 'number' && Number.isFinite(v.kimlik) ? v.kimlik : null,
+            n: v.konum![0]!,
+            e: v.konum![1]!,
+            d: v.konum![2]!,
+          }));
         yolNoktalari = noktalar;
         gorevOzetiniYaz();
         if (ilkSigdirma) sigdirAyarla();
@@ -339,17 +358,31 @@ panelBaslat(
         senaryoIstekNo++;
         gorevDurumu = gorevOgesi = null;
         canliHedef.clear();
+        canliTorpido.clear();
+        torpidoIzleri.clear();
+        gorulenHedefIdler.clear();
+        imhaIzleyici.temizle();
+        fizikGoruldu = false;
         senaryoGosteriminiTemizle('Görev planı · Bağlantı yok');
       }
     });
 
     b.olaylar((o) => {
-      if (!bagli || o.kaynak_kayit || o.tur !== 'senaryo_yuklendi') return;
+      if (!bagli || o.kaynak_kayit) return;
+      const imhaSonuc = imhaIzleyici.olayIsle(o);
+      if (imhaSonuc !== null) kirli = true;
+      if (o.tur !== 'senaryo_yuklendi') return;
       const acilisSirasi = b.bilgi.merhaba?.son_olay_sirasi;
       // Bağlantı açılışındaki GET bu sıraya kadar yüklenen senaryoları zaten kapsar.
+      // Ancak `imhaIzleyici.olayIsle(o)` yukarıda eski çalıştırmanın imha kayıtlarını temizledi (Ö-3).
       if (o.gecmisten && acilisSirasi !== undefined && !siraYeni(o.sira, acilisSirasi)) return;
       gorevDurumu = gorevOgesi = null;
       canliHedef.clear();
+      canliTorpido.clear();
+      torpidoIzleri.clear();
+      gorulenHedefIdler.clear();
+      imhaIzleyici.temizle();
+      fizikGoruldu = false;
       ilkSigdirma = true;
       void senaryoyuOku();
     });
@@ -365,6 +398,11 @@ panelBaslat(
         gercekIz.temizle();
         kestirimIz.temizle();
         canliHedef.clear();
+        canliTorpido.clear();
+        torpidoIzleri.clear();
+        gorulenHedefIdler.clear();
+        imhaIzleyici.temizle();
+        fizikGoruldu = false;
         ilkSigdirma = true;
         gorevDurumu = gorevOgesi = null;
         gorevOzetiniYaz();
@@ -378,7 +416,9 @@ panelBaslat(
       (c) => {
         fizikKaynak = kayittanMi(c) ? 'kayittan' : 'canli';
         aracKaynakGuncelle();
+        fizikGoruldu = true;
         canliHedef.clear();
+        canliTorpido.clear();
         for (const g of c.yuk.govdeler) {
           if (g.tur === 0) {
             const eu = euler(g.q_nb);
@@ -386,7 +426,22 @@ panelBaslat(
             const [vn, ve] = aracNedHizi(g.q_nb, g.nu); // gövde hızı → NED, tam yönelimle
             arac = { n: g.p_n[0]!, e: g.p_n[1]!, d: g.p_n[2]!, yon, hiz: Math.hypot(vn, ve) };
             gercekIz.ekle(arac.n, arac.e, 0.05);
-          } else if (g.tur === 2) canliHedef.set(g.govde_id, { n: g.p_n[0]!, e: g.p_n[1]!, d: g.p_n[2]! });
+          } else if (g.tur === 1) {
+            const eu = euler(g.q_nb);
+            const [vn, ve] = aracNedHizi(g.q_nb, g.nu);
+            const hiz = Math.hypot(vn, ve);
+            const yon = hiz > 0.05 ? Math.atan2(ve, vn) : (eu?.yon ?? 0);
+            canliTorpido.set(g.govde_id, { n: g.p_n[0]!, e: g.p_n[1]!, d: g.p_n[2]!, yon, hiz });
+            let tIz = torpidoIzleri.get(g.govde_id);
+            if (tIz === undefined) {
+              tIz = new Iz();
+              torpidoIzleri.set(g.govde_id, tIz);
+            }
+            tIz.ekle(g.p_n[0]!, g.p_n[1]!, 0.05);
+          } else if (g.tur === 2) {
+            canliHedef.set(g.govde_id, { n: g.p_n[0]!, e: g.p_n[1]!, d: g.p_n[2]! });
+            gorulenHedefIdler.add(g.govde_id);
+          }
         }
         kirli = true;
       },
@@ -397,6 +452,11 @@ panelBaslat(
         aracKaynakGuncelle();
         arac = null;
         canliHedef.clear();
+        canliTorpido.clear();
+        torpidoIzleri.clear();
+        gorulenHedefIdler.clear();
+        imhaIzleyici.temizle();
+        fizikGoruldu = false;
         gercekIz.temizle();
         bilgiGuncelle();
         kirli = true;
@@ -497,6 +557,7 @@ panelBaslat(
     temizle.addEventListener('click', () => {
       gercekIz.temizle();
       kestirimIz.temizle();
+      torpidoIzleri.clear();
       kirli = true;
     });
 
@@ -712,10 +773,44 @@ panelBaslat(
         ctx.font = '10.5px ui-monospace, Menlo, Consolas, monospace';
       }
 
-      // hedefler (senaryo konumu; canlı gövde konumu varsa onu kullan)
-      const hedefCiz = (n: number, e: number, d: number, ad: string): void => {
+      // hedefler (senaryo konumu; canlı gövde konumu varsa onu kullan, imha edilenleri işaretle)
+      const hedefCiz = (n: number, e: number, d: number, ad: string, imha: boolean): void => {
         const x = X(e);
         const yy = Yy(n);
+        if (imha) {
+          ctx.save();
+          ctx.globalAlpha = 0.65;
+          ctx.strokeStyle = '#f85149';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([3, 2]);
+          ctx.beginPath();
+          ctx.moveTo(x, yy - 9);
+          ctx.lineTo(x + 9, yy);
+          ctx.lineTo(x, yy + 9);
+          ctx.lineTo(x - 9, yy);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x - 7, yy - 7);
+          ctx.lineTo(x + 7, yy + 7);
+          ctx.moveTo(x + 7, yy - 7);
+          ctx.lineTo(x - 7, yy + 7);
+          ctx.stroke();
+          const etiket = `${ad} · İMHA`;
+          ctx.fillStyle = '#f85149';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(etiket, x + 14, yy);
+          const genislik = ctx.measureText(ad).width;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(x + 14, yy);
+          ctx.lineTo(x + 14 + genislik, yy);
+          ctx.stroke();
+          ctx.restore();
+          return;
+        }
         ctx.strokeStyle = C.hedef;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
@@ -733,10 +828,29 @@ panelBaslat(
         ctx.textBaseline = 'middle';
         ctx.fillText(`${ad} · ${sayi(d, 1)} m`, x + 14, yy);
       };
-      if (canliHedef.size > 0) {
-        let i = 0;
-        for (const [id, h] of canliHedef) hedefCiz(h.n, h.e, h.d, hedefler[i++]?.ad ?? `gövde ${id}`);
-      } else for (const h of hedefler) hedefCiz(h.n, h.e, h.d, h.ad);
+      const cizilenCanliHedef = new Set<number>();
+      for (const h of hedefler) {
+        let canli: { id: number; n: number; e: number; d: number } | null = null;
+        if (h.kimlik !== null && canliHedef.has(h.kimlik)) {
+          const v = canliHedef.get(h.kimlik)!;
+          canli = { id: h.kimlik, ...v };
+        } else if (hedefler.length === 1 && canliHedef.size === 1) {
+          const ilk = canliHedef.entries().next().value;
+          if (ilk !== undefined) canli = { id: ilk[0], ...ilk[1] };
+        }
+        if (canli !== null) {
+          cizilenCanliHedef.add(canli.id);
+          hedefCiz(canli.n, canli.e, canli.d, h.ad, false);
+        } else {
+          const imha =
+            imhaIzleyici.imhaMi(h.ad, h.kimlik) ||
+            (fizikGoruldu && ((h.kimlik !== null && gorulenHedefIdler.has(h.kimlik)) || (hedefler.length === 1 && gorulenHedefIdler.size > 0)));
+          hedefCiz(h.n, h.e, h.d, h.ad, imha);
+        }
+      }
+      for (const [id, v] of canliHedef) {
+        if (!cizilenCanliHedef.has(id)) hedefCiz(v.n, v.e, v.d, `gövde ${id}`, false);
+      }
 
       // izler
       const izCiz = (iz: Iz, rk: string, kesik: boolean, kalinlik: number): void => {
@@ -755,6 +869,36 @@ panelBaslat(
       };
       izCiz(gercekIz, C.gercek, false, 2);
       izCiz(kestirimIz, C.kestirim, true, 1.5);
+      for (const tIz of torpidoIzleri.values()) izCiz(tIz, '#ffb703', false, 1.8);
+
+      // uçuşta olan torpidolar (parlak ok)
+      for (const [id, tp] of canliTorpido) {
+        const tx = X(tp.e);
+        const ty = Yy(tp.n);
+        ctx.save();
+        ctx.translate(tx, ty);
+        ctx.rotate(tp.yon);
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(4.5, 6);
+        ctx.lineTo(0, 3);
+        ctx.lineTo(-4.5, 6);
+        ctx.closePath();
+        ctx.fillStyle = '#ff9f1c';
+        ctx.shadowColor = 'rgba(255, 159, 28, 0.75)';
+        ctx.shadowBlur = 8;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = '#ffb703';
+        ctx.font = '600 10.5px ui-monospace, Menlo, Consolas, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`T#${id} · ${sayi(tp.hiz, 1)} m/s`, tx + 11, ty);
+      }
 
       // araç simgeleri
       const aracCiz = (n: number, e: number, yon: number, rk: string, dolu: boolean): void => {
