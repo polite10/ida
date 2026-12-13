@@ -444,42 +444,416 @@
   }
 }
 
-/* ---------------- 4. Sonar ---------------- */
+/* ---------------- 4. Sonar (birleşik: Ping360 + taban haritası + Ping1D eko şeridi) ---------------- */
+
+.icerik.sonar-sayfa {
+  padding: 8px 10px;
+  overflow: hidden;
+}
+
+.sonar-sayfa .kart-bas {
+  min-height: 28px;
+  padding: 4px 10px;
+  gap: 6px;
+}
+
+.sonar-rozet {
+  font-size: 9.5px;
+  padding: 2px 6px;
+  flex: none;
+}
 
 .sonar-duzen {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: var(--bosluk);
+  grid-template-rows: minmax(0, 58fr) minmax(220px, 42fr);
+  gap: 8px;
   height: 100%;
   min-height: 0;
 }
 
-.sonar-sag {
+.sonar-ust {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: var(--bosluk);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+}
+
+.sonar-alt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(248px, 286px);
+  gap: 8px;
   min-height: 0;
 }
 
 .sonar-tuval {
   position: relative;
   min-height: 0;
+  min-width: 0;
   flex: 1;
+  overflow: hidden;
+  background: var(--sonar-zemin);
 }
 
 .sonar-tuval canvas {
   position: absolute;
   inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
 }
 
-.sonar-okumalar {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.sonar-eko-kanvas {
+  cursor: crosshair;
 }
 
-.sonar-okumalar .okuma .deger {
-  font-size: 15px;
+.sonar-kucuk {
+  height: 22px;
+  min-width: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.sonar-secici {
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--cizgi-guclu);
+  border-radius: 3px;
+  background: var(--yuzey-2);
+  color: var(--metin);
+  font: 500 11px/1 var(--yazi);
+}
+
+.sonar-kaydirici {
+  width: 62px;
+  margin: 0;
+  accent-color: var(--vurgu);
+}
+
+.sonar-deger-not {
+  font-size: 10.5px;
+  color: var(--metin-2);
+  min-width: 28px;
+}
+
+/* Taban haritası bileşeni (üst sağ kart) */
+.sh-bilesen {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sh-arac-cubugu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  padding: 4px 8px;
+  background: var(--yuzey-2);
+  border-bottom: 1px solid var(--cizgi-ince);
+  flex: none;
+}
+
+.sonar-acilir {
+  position: relative;
+}
+
+.sonar-acilir > summary {
+  list-style: none;
+  user-select: none;
+}
+
+.sonar-acilir > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sonar-acilir[open] > summary {
+  color: var(--vurgu);
+  border-color: rgba(103, 232, 249, 0.5);
+  background: var(--vurgu-zayif);
+}
+
+.sonar-acilir-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 18;
+  width: 268px;
+  max-width: min(268px, 80vw);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sonar-acilir-dar {
+  width: 204px;
+}
+
+.sh-katmanlar {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sh-katmanlar .secim {
+  padding: 2px 3px;
+  font-size: 11.5px;
+}
+
+.sh-okumalar {
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cizgi-ince);
+}
+
+.sh-okumalar .okuma .deger {
+  font-size: 13px;
+}
+
+.sh-notlar {
+  border-top: 1px solid var(--cizgi-ince);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--metin-3);
+}
+
+.sh-notlar p {
+  margin: 0;
+}
+
+.sh-kaydirici {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--metin-2);
+}
+
+.sh-kaydirici-ust {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.sh-kaydirici input[type='range'] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--vurgu);
+}
+
+.sh-tuval-kapsayici {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.sh-yakinlas {
+  top: 8px;
+  left: 8px;
+  gap: 4px;
+}
+
+.sh-lejant-kompakt {
+  left: 8px;
+  bottom: 8px;
+  padding: 5px 7px;
+  gap: 3px;
+  font-size: 10px;
+}
+
+.sh-lejant-satir {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sh-bar-satir {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--metin-2);
+}
+
+.sh-kucuk-bar {
+  width: 64px;
+  height: 6px;
+}
+
+.sh-egik-not {
+  font-size: 9.5px;
+  color: var(--metin-3);
+}
+
+.sh-imlec-kompakt {
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 7px;
+  font-size: 10px;
+}
+
+/* Ping1D eko şeridi (alt sol kart) */
+.sonar-eko-govde {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sonar-eko-denetim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  background: var(--yuzey-2);
+  border-bottom: 1px solid var(--cizgi-ince);
+  flex: none;
+}
+
+.sonar-denetim-oge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.sonar-imlec-okuma {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--metin-2);
+  white-space: nowrap;
+}
+
+/* Okuma sütunu (alt sağ kart) */
+.sonar-okuma-govde {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.sonar-p1d-blok {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: opacity 0.2s;
+}
+
+.sonar-p360-blok {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cizgi-ince);
+  transition: opacity 0.2s;
+}
+
+.veri-yok-soluk {
+  opacity: 0.45;
+}
+
+.sonar-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 6px;
+  align-items: end;
+}
+
+.sonar-hero-ana,
+.sonar-hero-yan {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sonar-hero-deger {
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--metin);
+  white-space: nowrap;
+}
+
+.sonar-hero-alt {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--metin);
+  white-space: nowrap;
+}
+
+.sonar-hero-deger .birim,
+.sonar-hero-alt .birim,
+.sonar-mini-okuma .deger .birim {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--metin-3);
+  margin-left: 3px;
+}
+
+.sonar-alt-not {
+  font-size: 10px;
+  color: var(--metin-3);
+  white-space: nowrap;
+}
+
+.sonar-guven-satir {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 6px;
+}
+
+.sonar-guven-iz {
+  height: 6px;
+  background: var(--yuzey-3);
+  border: 1px solid var(--cizgi);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.sonar-guven-dolgu {
+  height: 100%;
+  width: 0%;
+  background: var(--iyi);
+  transition: width 0.15s;
+}
+
+.sonar-guven-satir > .sabit {
+  font-size: 11px;
+  text-align: right;
+}
+
+.sonar-mini-izgara {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 8px;
+}
+
+.sonar-mini-okuma {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sonar-mini-okuma .deger {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.sonar-blok-baslik {
+  color: var(--metin-2);
 }
 
 .renk-cubugu {
@@ -491,17 +865,48 @@
   border: 1px solid var(--cizgi);
 }
 
-@media (max-width: 900px) {
+@media (max-height: 780px) {
+  .sonar-okuma-govde {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .sonar-p1d-blok {
+    gap: 4px;
+  }
+  .sonar-p360-blok {
+    gap: 3px;
+    padding-top: 4px;
+  }
+  .sonar-hero-deger {
+    font-size: 19px;
+  }
+  .sonar-hero-alt {
+    font-size: 13px;
+  }
+  .sonar-mini-izgara {
+    gap: 3px 6px;
+  }
+  .sonar-mini-okuma .deger {
+    font-size: 12px;
+    line-height: 1.05;
+  }
+}
+
+@media (max-width: 1020px) {
+  .icerik.sonar-sayfa {
+    overflow: auto;
+  }
   .sonar-duzen {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 420px auto;
+    grid-template-rows: auto auto;
     height: auto;
   }
-  .sonar-sag {
-    grid-template-rows: 300px auto;
+  .sonar-ust {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 340px;
   }
-  .sonar-okumalar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .sonar-alt {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 300px auto;
   }
 }
 
