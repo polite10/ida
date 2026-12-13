@@ -111,6 +111,20 @@ const RENK_YEDEK: Record<string, string> = {
   '--metin-2': '#9eabb8',
   '--metin-3': '#6b7885',
   '--vurgu': '#67e8f9',
+  '--iyi': '#3fb950',
+  '--uyari': '#d29922',
+  '--sonar-zemin': '#060a0f',
+  '--sonar-zemin-ic': '#0a121a',
+  '--sonar-izgara': 'rgba(160, 190, 210, 0.14)',
+  '--sonar-izgara-guclu': 'rgba(160, 190, 210, 0.28)',
+  '--sonar-taban-izi': '#f4f8fb',
+  '--sonar-taban-dusuk': 'rgba(244, 248, 251, 0.55)',
+  '--sonar-taban-golge': 'rgba(4, 7, 11, 0.82)',
+  '--sonar-arac-cizgi': '#67e8f9',
+  '--sonar-akapsam-dolgu': 'rgba(103, 232, 249, 0.16)',
+  '--sonar-akapsam-cizgi': '#67e8f9',
+  '--sonar-imlec': 'rgba(217, 225, 232, 0.48)',
+  '--sonar-esik-cizgi': 'rgba(210, 153, 34, 0.72)',
 };
 
 /** CSS değişkeninin değeri. */

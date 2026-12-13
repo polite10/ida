@@ -1,0 +1,195 @@
+# Nokta inceleme senaryosu, SIL eşi (W6-gorev-tarama-inceleme): bilimsel keşif ve kaya çevresi tarama görevi.
+# HIL eşi `inceleme-kayalik-hil.toml`dır; ikisi yalnız `[meta]` ad/açıklaması ve `[calistirma]` tablosuyla
+# ayrılır (`kip` ve kipe bağlı hız alanları: HIL'de `sil_hiz_carpani`/`sil_azami_hiz` verilemez, A5-K76).
+# Başka hiçbir satır farklı olmamalıdır.
+#
+# Küme: kayalik (W6-taban-kayalik)
+# Ortalama taban 8,0 m derindedir; inceleme derinliği 6,0 m'dir (araç tabandan ≈ 2,0 m yukarıda;
+# tepesi 5,16 m'deki büyük kaya K1 araç seviyesinin üstüne yükselir). Konum kestirimindeki ≈ 2 m
+# kayma payı için bakış noktaları K1 (6, 10) ve K2 (16, −4) olarak uzaklaştırılmıştır;
+# (6, 10) → (16, −4) geçiş hattı K1'in güneyinden geçer (merkeze 6,51 m, plan sınırına 4,01 m).
+#
+# Görev (A5-K55, A5-K57; A1 Tablo 3.6a; `core/src/gorev/gorev_tarama.c`):
+#   0     bulunduğu yerde (K 0, D 0 m) 6,0 m'ye dalış (0,2 m/s → tahmin ~30 s)
+#   1     kaya K1'in (merkez K 14, D 10 m) 8 m güneyindeki bakış noktasına (K 6, D 10 m) WAYPOINT
+#         (11,66 m; 0,3 m/s → tahmin ~39 s)
+#   2     (K 6, D 10 m) noktasında `SCAN_POINT`: 45 s süre ve 360° tam tur (konum toleransı 0,8 m;
+#         en az tam tur süresi 2*pi / 0,20 rad/s ≈ 31,4 s; 45 s'de yavaş tam tur → tahmin ~45 s)
+#   3     kaya sırtı K2'nin ((22, −6)→(30, 6); orta K 26, D 0 m) güneybatı ucuna 6,32 m
+#         (ortasına 10,77 m) uzaklıktaki ikinci bakış noktasına (K 16, D −4 m) WAYPOINT
+#         (17,20 m; 0,3 m/s → tahmin ~57 s)
+#   4     (K 16, D −4 m) noktasında `SCAN_POINT`: 45 s süre ve 360° tam tur (konum toleransı 0,8 m
+#         → tahmin ~45 s)
+#   5     bulunduğu yerde kısa `HOLD` (15 s; konum toleransı 0,8 m → tahmin ~15 s)
+#   6     yüzeye çıkış (0,2 m/s → tahmin ~30 s)
+#   410 s DISARM
+# Toplam görev bitiş süresi (tahmin; mesafe / hız, ARM 10 s + AUTO 10,5 s dahil): ~272 s (≤ 600 s;
+# DISARM öncesi ≥ 60 s pay bırakır). Bu süreler kayalik kümesiyle simülatörde ölçülmedi (tahmin).
+#
+# Gösterim (kartsız): ida_sim --senaryo scenarios/inceleme-kayalik-sil.toml --sonar
+# Sonar yalnız `--sonar` bayrağıyla kurulur; senaryoda `kalite.sonar = "sade"`.
+# Su optiği ve ışık değerleri ölçüm değil, yer tutucudur (A5-K101).
+# Sözleşme: docs/sozlesmeler/A5-senaryo.md (1.0). Birimler SI; açılar radyan; süreler tamsayı ns.
+
+[meta]
+sema_surumu = "1.0"
+tur = "senaryo"
+ad = "inceleme-kayalik-sil"
+aciklama = "Nokta inceleme SIL esi (kayalik kumesi, 8 m taban): 6 m dalis, K1 ve K2 bakis noktalarinda iki SCAN_POINT taramasi, kisa HOLD ve yuzeye cikis."
+
+[arac]
+dosya = "ida0.toml"
+
+[arac.sensorler.kamera0]
+etkin = false
+
+[varliklar]
+kume = "kayalik"
+kume_surumu = 1
+manifest_ozeti = "7d466b9ac8729f92c4c4d13f166a80169f91b5b0ed279173917aa857b0128536"
+
+[calistirma]
+kip = "sil"
+sure_ns = 420_000_000_000     # 420 s
+sil_hiz_carpani = 1.0         # gerçek zaman (gösterim)
+sil_azami_hiz = false
+
+[otopilot]
+parametreler = [
+  { kimlik = 534, tip = "f32", deger = 9.82 },                  # YER_G = ortam.yercekimi
+  { kimlik = 532, tip = "f32", deger = 0.04471300408133902 },   # BARO_KAL_D = başlangıç O_b derinliği
+  { kimlik = 533, tip = "f32", deger = 1025.0 },                # SU_RHO = ortam.su.yogunluk (A5-K98)
+]
+
+[ortam]
+tur = "acik_su"
+sahne = "deniz_tabani_kayalik"
+derinlik = 8.0
+manyetik_alan = [25.6e-6, 2.7e-6, 40.3e-6]
+
+[ortam.sahne_poz]
+konum = [0.0, 0.0, 8.0]
+yonelim = [1.0, 0.0, 0.0, 0.0]
+
+[ortam.orijin]
+enlem = 0.7155849933176751
+boylam = 0.5061454830783556
+yukseklik = 0.0
+
+[ortam.su]
+sicaklik_c = 20.0
+
+# Görünüm (A5-K101): kıyı suyu; gökyüzünden ortam ışığı; güneş eğik (gorev-acik-su-3b.toml ile aynı).
+[ortam.su_optigi]
+beta_d_m = [0.40, 0.070, 0.050]
+beta_b_m = [0.20, 0.070, 0.060]
+b_sonsuz_rgb_dogrusal = [0.008, 0.10, 0.16]
+
+[ortam.isik]
+gunes_yonu_n = [0.4649905549752772, -0.3487429162314579, -0.8137334712067349]
+ortam_isigi_rgb_dogrusal = [0.30, 0.40, 0.55]
+
+[rastgelelik]
+ana_tohum = 1
+
+[kalite]
+kamera = "kapali"
+gorunum = "tam"
+sonar = "sade"
+
+[baslangic]
+konum = [0.0, 0.0, 0.04471300408133902]
+yonelim = [1.0, 0.0, 0.0, 0.0]
+yuklu_tupler = ["f1", "f2"]
+
+[gorev]
+yukleme_zamani_ns = 1_000_000_000
+
+[[gorev.ogeler]]                # 0: bulunduğu yerde 6 m'ye dalış
+item_type = "DIVE_TO"
+frame = "NONE"
+p = [0.2, 0.2, 0.0, 0.0]        # dikey hız 0,2 m/s; derinlik toleransı 0,2 m
+lat_e7 = 0
+lon_e7 = 0
+north_m = 0.0
+east_m = 0.0
+depth = 6.0
+
+[[gorev.ogeler]]                # 1: kaya K1 (K 14, D 10) güneyindeki 8 m bakış noktasına seyir
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.3, 0.0, 0.0]        # kabul yarıçapı 0,5 m; seyir hızı 0,3 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 6.0
+east_m = 10.0
+depth = 6.0
+
+[[gorev.ogeler]]                # 2: K1 bakış noktasında 360° nokta taraması
+item_type = "SCAN_POINT"
+frame = "LOCAL"
+p = [45.0, 0.8, 0.0, 0.0]       # süre 45 s (tam tur ≥ 31,4 s); konum toleransı 0,8 m
+lat_e7 = 0
+lon_e7 = 0
+north_m = 6.0
+east_m = 10.0
+depth = 6.0
+
+[[gorev.ogeler]]                # 3: kaya sırtı K2 (22, −6)→(30, 6) güneybatısındaki bakış noktasına seyir
+item_type = "WAYPOINT"
+frame = "LOCAL"
+p = [0.5, 0.3, 0.0, 0.0]        # kabul yarıçapı 0,5 m; seyir hızı 0,3 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 16.0
+east_m = -4.0
+depth = 6.0
+
+[[gorev.ogeler]]                # 4: K2 bakış noktasında 360° nokta taraması
+item_type = "SCAN_POINT"
+frame = "LOCAL"
+p = [45.0, 0.8, 0.0, 0.0]       # süre 45 s (tam tur ≥ 31,4 s); konum toleransı 0,8 m
+lat_e7 = 0
+lon_e7 = 0
+north_m = 16.0
+east_m = -4.0
+depth = 6.0
+
+[[gorev.ogeler]]                # 5: bulunduğu yerde kısa bekleme
+item_type = "HOLD"
+frame = "NONE"
+p = [15.0, 0.8, 0.0, 0.0]       # bekleme süresi 15 s; konum toleransı 0,8 m
+lat_e7 = 0
+lon_e7 = 0
+north_m = 0.0
+east_m = 0.0
+depth = 6.0
+
+[[gorev.ogeler]]                # 6: yüzeye çıkış
+item_type = "SURFACE"
+frame = "NONE"
+p = [0.2, 0.0, 0.0, 0.0]        # çıkış hızı 0,2 m/s
+lat_e7 = 0
+lon_e7 = 0
+north_m = 0.0
+east_m = 0.0
+depth = 0.0
+
+[[olaylar]]
+kimlik = "arm"
+sinif = "gcs_komutu"
+zaman_ns = 10_000_000_000
+komut = "ARM"
+
+[[olaylar]]
+kimlik = "auto"
+sinif = "gcs_komutu"
+zaman_ns = 10_500_000_000
+komut = "SET_MODE"
+kip = "AUTO"
+
+[[olaylar]]
+kimlik = "disarm"
+sinif = "gcs_komutu"
+zaman_ns = 410_000_000_000
+komut = "DISARM"

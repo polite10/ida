@@ -52,9 +52,11 @@ export function sahteAyari() {
 
 export function sayfalariKopyala() {
   const kaynak = join(kok, 'sayfalar');
+  const gecerliHtml = new Set(PANELLER.filter((p) => p !== 'index').map((p) => `${p}.html`));
   mkdirSync(join(kok, 'dist', 'panel', 'varlik'), { recursive: true });
   cpSync(join(kaynak, 'index.html'), join(kok, 'dist', 'index.html'));
   for (const f of readdirSync(join(kaynak, 'panel'))) {
+    if (f.endsWith('.html') && !gecerliHtml.has(f)) continue;
     cpSync(join(kaynak, 'panel', f), join(kok, 'dist', 'panel', f), { recursive: true });
   }
 }

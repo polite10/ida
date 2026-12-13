@@ -16,7 +16,7 @@ export const PANELLER: readonly { ad: PanelAdi; baslik: string; kisa: string; ac
   { ad: 'durum', baslik: 'Araç ve sistem', kisa: 'Durum', aciklama: 'Araç durumu, güç ve iticiler, kart sağlığı, gerçek zaman sayaçları, olay günlüğü' },
   { ad: 'grafik', baslik: 'Canlı grafikler', kisa: 'Grafik', aciklama: 'Seçilen büyüklüklerin zaman serileri; yer gerçeği ve kart kestirimi ayrı renkte' },
   { ad: 'harita', baslik: 'Harita', kisa: 'Harita', aciklama: 'NED yerel düzlem: gerçek iz, kestirim izi, yol noktaları, hedef' },
-  { ad: 'sonar', baslik: 'Sonar', kisa: 'Sonar', aciklama: 'Ping360 kutupsal tarama ve Ping1D zaman–menzil şeridi' },
+  { ad: 'sonar', baslik: 'Sonar', kisa: 'Sonar', aciklama: 'Ping360 kutupsal tarama, taban haritası ve Ping1D eko şeridi' },
   { ad: 'atis', baslik: 'Atış kontrol ve emniyet', kisa: 'Emniyet', aciklama: 'Emniyet zinciri durumu, sanal girdiler ve kart geri okuması (yalnız gösterim)' },
   { ad: 'emniyet', baslik: 'Emniyet girdileri ve yer istasyonu', kisa: 'Girdiler', aciklama: 'Sanal acil durdurma, silahlandırma fişi ve emniyet pimi (gevşetme iki adımlı); yer istasyonu komutu' },
   { ad: 'senaryo', baslik: 'Senaryo', kisa: 'Senaryo', aciklama: 'Senaryo dosyaları: listele, doğrula, yükle; yüklü senaryo ve ön denetim raporu' },
