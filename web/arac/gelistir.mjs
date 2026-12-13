@@ -10,10 +10,10 @@
 import * as esbuild from 'esbuild';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { watch } from 'node:fs';
+import { existsSync, readdirSync, rmSync, watch } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { panelAyari, sahteAyari, sayfalariKopyala } from './derle.mjs';
+import { PANELLER, panelAyari, sahteAyari, sayfalariKopyala } from './derle.mjs';
 
 const kok = dirname(dirname(fileURLToPath(import.meta.url)));
 const ekArgumanlar = process.argv.slice(2);
@@ -37,6 +37,25 @@ function sahteBaslat() {
   });
 }
 
+/** Geliştirme başlangıcında `dist/panel/` altındaki emekli panel çıktılarını (.html/.js/.map) siler. */
+function emekliPanelCiktilariniTemizle() {
+  const panelDizini = join(kok, 'dist', 'panel');
+  if (!existsSync(panelDizini)) return;
+  const gecerliHtml = new Set(PANELLER.filter((p) => p !== 'index').map((p) => `${p}.html`));
+  const gecerliJs = new Set(PANELLER.map((p) => `${p}.js`));
+  const gecerliMap = new Set(PANELLER.flatMap((p) => [`${p}.js.map`, `${p}.map`]));
+  for (const giris of readdirSync(panelDizini, { withFileTypes: true })) {
+    if (!giris.isFile()) continue;
+    const ad = giris.name;
+    const emekli =
+      (ad.endsWith('.html') && !gecerliHtml.has(ad)) ||
+      (ad.endsWith('.js') && !gecerliJs.has(ad)) ||
+      (ad.endsWith('.map') && !gecerliMap.has(ad));
+    if (emekli) rmSync(join(panelDizini, ad), { force: true });
+  }
+}
+
+emekliPanelCiktilariniTemizle();
 sayfalariKopyala();
 const panel = await esbuild.context({
   ...panelAyari({ uretim: false }),

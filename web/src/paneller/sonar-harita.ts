@@ -13,7 +13,7 @@
 // - `kart/durum`: yükteki `kart_t_ns` (kestirimin ait olduğu ölçüm zamanı; grafik.ts ile aynı).
 
 import type { A3Baglanti } from '../a3/baglanti';
-import { kayittanMi } from '../a3/cerceve';
+import { BAYRAK, kayittanMi } from '../a3/cerceve';
 import { YUKLER } from '../a3/katalog';
 import { siraYeni } from '../a3/sira';
 import { euler, sayi, simZamani, tamsayi } from '../ortak/bicim';
@@ -404,6 +404,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   let senaryoIstekNo = 0;
   let sonRun: string | null = null;
   let sonIzleme = false;
+  let aramaOzetTemizSayac = 0;
   let izlemeMaxDurumT: bigint | null = null;
   let izlemeMaxFizikT: bigint | null = null;
   let izlemeMaxKartT: bigint | null = null;
@@ -422,6 +423,8 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   let takipEt = true;
   let varsayilanOlcekBekliyor = true;
   let ilkMerkezBekliyor = true;
+  let ilkCanliPlanSigdirildi = false;
+  let ilkPlanSigdirBekliyor = false;
   let kirli = true;
 
   let goruntuTamKirli = true;
@@ -674,6 +677,19 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
         }
       });
       yolNoktalari = noktalar;
+      // İlk canlı görev planı geldiğinde tek seferlik "Sığdır" (plan + araç kadraja);
+      // sonraki plan güncellemelerinde görünüme dokunulmaz.
+      if (!izlemedeMi() && noktalar.length > 0 && !ilkCanliPlanSigdirildi) {
+        ilkCanliPlanSigdirildi = true;
+        takipEt = false;
+        takip.setAttribute('aria-pressed', 'false');
+        const r = kanvas.getBoundingClientRect();
+        if (r.width >= 40 && r.height >= 40) {
+          sigdirAyarla();
+        } else {
+          ilkPlanSigdirBekliyor = true;
+        }
+      }
       kirli = true;
     } catch {
       if (istekNo !== senaryoIstekNo) return;
@@ -700,6 +716,8 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       void senaryoyuOku();
     } else {
       senaryoIstekNo++;
+      aramaOzetTemizSayac = 0;
+      sonIzleme = false;
       yolNoktalari = [];
       kirli = true;
     }
@@ -709,16 +727,25 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     if (!bagli || o.kaynak_kayit) return;
     if (o.tur === 'izleme_durumu' && !o.gecmisten && o.ayrinti !== null) {
       const islem = o.ayrinti['islem'];
-      if (islem === 'arandi' || islem === 'basladi' || islem === 'bitti') {
+      if (islem === 'arandi') {
+        // Gerçek sunucuda arama özeti `arandi` olayından önce `BAYRAK.OZET` ile gelir;
+        // temizlik o anda yapıldıysa burada yeniden temizleyip yeni özeti silme.
+        if (aramaOzetTemizSayac > 0) {
+          aramaOzetTemizSayac--;
+        } else {
+          haritayiTemizle(true);
+        }
+      } else if (islem === 'basladi' || islem === 'bitti') {
+        aramaOzetTemizSayac = 0;
+        ilkPlanSigdirBekliyor = false;
         haritayiTemizle(true);
-        if (islem === 'basladi' || islem === 'bitti') varsayilanGorunumuSifirla(null);
+        varsayilanGorunumuSifirla(null);
       }
       return;
     }
     if (o.tur !== 'senaryo_yuklendi') return;
     const acilisSirasi = b.bilgi.merhaba?.son_olay_sirasi;
     if (o.gecmisten && acilisSirasi !== undefined && !siraYeni(o.sira, acilisSirasi)) return;
-    varsayilanGorunumuSifirla(null);
     void senaryoyuOku();
   });
 
@@ -728,12 +755,22 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     simTAlindi = true;
     const izlemede = !kayittanMi(c) && !c.gecersiz.includes('durum') && c.yuk.durum === DURUM_IZLEME;
     if (izlemede !== sonIzleme) {
+      aramaOzetTemizSayac = 0;
+      ilkPlanSigdirBekliyor = false;
       sonIzleme = izlemede;
       haritayiTemizle(true);
       varsayilanGorunumuSifirla(null);
       izlemeGorunumuGuncelle();
     } else if (izlemede) {
-      izlemeMaxDurumT = geriSarmaDenetle(izlemeMaxDurumT, c.baslik.t_ns, true);
+      if ((c.baslik.bayraklar & BAYRAK.OZET) !== 0) {
+        // Konuma gitme özetinin ilk çerçevesi (`izleme_surucu.cpp:434-441`, `cekirdek.cpp:4098-4116`):
+        // yeni konumun fizik/kart/ping1d özetleri işlenmeden önce bir kez temizle.
+        haritayiTemizle(true);
+        aramaOzetTemizSayac++;
+        izlemeMaxDurumT = c.baslik.t_ns;
+      } else {
+        izlemeMaxDurumT = geriSarmaDenetle(izlemeMaxDurumT, c.baslik.t_ns, true);
+      }
     }
     if (sonRun === null) {
       sonRun = c.yuk.run_id;
@@ -1000,6 +1037,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     gorunum.e = (eMin + eMax) / 2;
     varsayilanOlcekBekliyor = false;
     ilkMerkezBekliyor = false;
+    ilkPlanSigdirBekliyor = false;
     kirli = true;
   }
 
@@ -1018,6 +1056,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     gorunum.e = eOnce - (x - r.width / 2) / gorunum.olcek;
     gorunum.n = nOnce + (y - r.height / 2) / gorunum.olcek;
     varsayilanOlcekBekliyor = false;
+    ilkPlanSigdirBekliyor = false;
     kirli = true;
   }
 
@@ -1096,6 +1135,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       gorunum.e = surukle.e - (e.clientX - surukle.x) / gorunum.olcek;
       gorunum.n = surukle.n + (e.clientY - surukle.y) / gorunum.olcek;
       ilkMerkezBekliyor = false;
+      ilkPlanSigdirBekliyor = false;
       kirli = true;
     }
   });
@@ -1113,6 +1153,10 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     if (!ctx) return;
     const G = g / oran;
     const Y = y / oran;
+    if (ilkPlanSigdirBekliyor && G >= 40 && Y >= 40) {
+      ilkPlanSigdirBekliyor = false;
+      sigdirAyarla();
+    }
     if (varsayilanOlcekBekliyor && G >= 40 && Y >= 40) {
       gorunum.olcek = olcekSinirlari(G, Y).varsayilan;
       varsayilanOlcekBekliyor = false;

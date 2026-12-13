@@ -5,9 +5,9 @@
 //
 // Ping360 menzili A3 §3.4 formülüyle hesaplanır:
 //   r_i = c · (2i + 1) · ornek_periyodu · 25 ns / 4,  c = ses_hizi_mps.
-// Ping1D yükü (`yuk_ping1d`) profilin menzil penceresini taşımaz; eko şeridi
-// profil menzilini A5 varsayılan otomatik menzil çarpanı (1,5× dibe mesafe)
-// ile kestirir (`tahminiProfilMenzili`).
+// Ping1D yükü (`yuk_ping1d`) profilin tarama penceresini taşımaz; eko şeridi
+// simülatörün otomatik menzil kuralını (`sim/sonar/src/sonar_kumesi.cpp:762-769, 866-885`)
+// izleyerek her pingin penceresini önceki pingin sonucundan kestirir (`ping1dPencereIlerle`).
 
 import { BAYRAK, kayittanMi } from '../a3/cerceve';
 import { YUKLER } from '../a3/katalog';
@@ -16,27 +16,40 @@ import { el, kanvasBoyutla, kart, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
 import { kaynakIsareti } from '../ortak/kaynak';
 import {
+  akisBekleniyorMu,
+  akisVeriYokDurumu,
   degerdenPiksele,
   EkoGecmisHalkasi,
   eksenCentikAdimi,
   eksenCentikleri,
   ekoSiddetUygula,
   GUVEN_DUSUK_ESIGI,
+  KayanAzami,
+  KISA_BOSLUK_UST_SINIR_S,
+  kisaBoslukEsigiS,
   otomatikMenzilPenceresi,
   PALET_ADLARI,
   paletRgbaLut,
   paletRgbTablosu,
   pikseldenDegere,
+  pikseldenSutuna,
+  ping1dAkisDurumu,
+  ping1dPencereIlerle,
   ping1dTabanGecerli,
+  PingAralikOrtalamasi,
   profilOrnekIndisi,
+  sagKenarIlerlet,
   satirBosMu,
-  tahminiProfilMenzili,
+  selaleDoldurmaAraligi,
+  sutunGeriS,
+  sutunMerkezX,
   VARSAYILAN_PROFIL_MENZIL_M,
-  veriBosluguOlcutu,
   zamanCentikAdimi,
+  zamanSutunu,
   type EkoOlcekKipi,
   type EkoPaletAdi,
   type MenzilPencereSecenegi,
+  type Ping1dRozetTuru,
   type ZamanPenceresiS,
 } from './sonar-eko-hesap';
 import { kur as tabanHaritasiKur } from './sonar-harita';
@@ -48,6 +61,14 @@ const SELALE_GEN = 900; // Şelale iç tuval genişliği (sütun)
 const SELALE_YUK = 256; // Şelale iç tuval yüksekliği (satır)
 const GERI_SARMA_ESIGI_NS = 500_000_000n;
 
+// Çizim döngüsünde dizi ayırmamak için önceden ayrılmış sabitler.
+const KESIK_YOK: number[] = [];
+const KESIK_ARAC: number[] = [4, 3];
+const KESIK_TABAN: number[] = [4, 4];
+const KESIK_KISA: number[] = [3, 3];
+const BAR_ETIKET_UZUN = [255, 192, 128, 64, 0] as const;
+const BAR_ETIKET_KISA = [255, 128, 0] as const;
+
 /** `calistirma/durum.durum` enum değerleri (A3 Tablo 4.7a; katalogdan). */
 const DURUM_KODU = (ad: string): number => {
   const a = YUKLER.yuk_calistirma_durum.find((x) => x.ad === 'durum') as unknown as { degerler: Record<number, string> };
@@ -55,7 +76,6 @@ const DURUM_KODU = (ad: string): number => {
   return k === undefined ? -1 : Number(k[0]);
 };
 const DURUM_KOSUYOR = DURUM_KODU('kosuyor');
-const DURUM_DURAKLATILDI = DURUM_KODU('duraklatildi');
 const DURUM_IZLEME = DURUM_KODU('izleme');
 
 /** Sabit boyutlu hız ve medyan aralık izleyici (döngüde bellek ayırmaz). */
@@ -166,7 +186,7 @@ function kucukOkuma(etiket: string, birim = ''): {
 
 panelBaslat(
   'sonar',
-  ({ baglanti: b, icerik }) => {
+  ({ baglanti: b, icerik, bayat }) => {
     // ---- Ortak tema renkleri ----
     const C = {
       zemin: renk('--sonar-zemin'),
@@ -230,6 +250,8 @@ panelBaslat(
     // ---- Kart 3: Ping1D · eko şeridi ----
     const p1dCip = el('span', { class: 'kart-not sabit' }, '—');
     const p1dKart = kart('Ping1D · eko şeridi', p1dKaynak.cip, p1dVeriYokCip, p1dDondurCip, p1dCip);
+    p1dKart.bas.title =
+      'A3 sonar/ping1d kanalı tarama penceresini taşımaz; profil menzili önceki pingin sonucundan simülatörün otomatik menzil kuralıyla kestirilir.';
 
     // Eko şeridi görüntü denetimleri (yalnız görünümü etkiler)
     const btnMenzil = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'true', title: 'Dikey eksen: dönüştürücüye göre menzil' }, 'Menzil');
@@ -360,19 +382,25 @@ panelBaslat(
 
     // ---- Ortak çalıştırma / araç derinliği durumu ----
     let calismaDurum = -1;
-    let duraklamaBasMs: number | null = null;
-    let simTNs = 0n;
+    let izlemeOynuyor = false;
+    let sonIzlemeDurumTNs: bigint | null = null;
+    let aramaOzetTemizSayac = 0;
     let simTS = 0;
     let simTAlindi = false;
     let sonRun: string | null = null;
     let sonIzleme = false;
     let izlemeMaxP360T: bigint | null = null;
     let izlemeMaxP1dT: bigint | null = null;
+    let sonBoslukTickMs: number | null = null;
 
     let kartDerinlikM = Number.NaN;
     let fizikDerinlikM = Number.NaN;
     const etkinAracDerinlikM = (): number =>
       Number.isFinite(kartDerinlikM) ? kartDerinlikM : Number.isFinite(fizikDerinlikM) ? fizikDerinlikM : Number.NaN;
+    const derinlikleriSifirla = (): void => {
+      kartDerinlikM = Number.NaN;
+      fizikDerinlikM = Number.NaN;
+    };
 
     // ---- Ping360 arabelleği ve durumu ----
     const kutup = document.createElement('canvas');
@@ -401,8 +429,16 @@ panelBaslat(
     let p360Dusen = 0;
     let p360Gecersiz = 0;
     const p360Hiz = new HizIzleyici(256);
-    let p360SonVeriMs: number | null = null;
-    let p360SonSimNs: bigint | null = null;
+    let p360BeklemeGecenMs = 0;
+    let p360VeriGeldi = false;
+
+    // Ping360 çizim önbellekleri (döngüde dizi/gradyan ayırmaz)
+    let sonP360HalkaMenzil = -1;
+    let sonP360Halkalar: readonly number[] = [];
+    let p360BarGrad: CanvasGradient | null = null;
+    let p360BarPalet: EkoPaletAdi | null = null;
+    let p360BarY = -1;
+    let p360BarYuk = -1;
 
     function kutupYenidenRenklendir(): void {
       for (let i = 0; i < kutupPiksel.length; i++) {
@@ -420,13 +456,15 @@ panelBaslat(
       kutupCtx.putImageData(kutupGoruntu, 0, 0);
       sonAci = null;
       menzilM = 0;
+      sonP360HalkaMenzil = -1;
+      sonP360Halkalar = [];
       eslemAnahtar = '';
       p360SatirSayisi = 0;
       p360Dusen = 0;
       p360Gecersiz = 0;
       p360Hiz.temizle();
-      p360SonVeriMs = null;
-      p360SonSimNs = null;
+      p360BeklemeGecenMs = 0;
+      p360VeriGeldi = false;
       izlemeMaxP360T = null;
       kutupKirli = true;
     }
@@ -444,6 +482,10 @@ panelBaslat(
 
     // ---- Ping1D eko şeridi durumu ve önceden ayrılmış tamponlar ----
     const gecmis = new EkoGecmisHalkasi(6400);
+    const donukGecmis = new EkoGecmisHalkasi(6400);
+    const menzilKayanAzami = new KayanAzami(6400);
+    const derinlikKayanAzami = new KayanAzami(6400);
+
     const selaleKanvas = document.createElement('canvas');
     selaleKanvas.width = SELALE_GEN;
     selaleKanvas.height = SELALE_YUK;
@@ -455,6 +497,44 @@ panelBaslat(
     tamPiksel.fill(ZEMIN_U32);
     selaleCtx.putImageData(tamGoruntu, 0, 0);
 
+    // Sütun ↔ ping eşlemesi (şelale çizimi, taban izi ve imleç aynı haritayı kullanır).
+    const sutunPingIndisi = new Int32Array(SELALE_GEN);
+    const sutunPingNo = new Int32Array(SELALE_GEN);
+    const sutunPingZamanS = new Float64Array(SELALE_GEN);
+    sutunPingIndisi.fill(-1);
+    sutunPingNo.fill(-1);
+
+    // Çizim döngüsünde ayırmasız önbellekli yol tamponları ve gradyan/çentik önbellekleri.
+    const aracX = new Float32Array(SELALE_GEN);
+    const aracY = new Float32Array(SELALE_GEN);
+    const aracBasla = new Uint8Array(SELALE_GEN);
+    let aracN = 0;
+    let sonAracYOnbellek = Number.NaN;
+    const tyX = new Float32Array(SELALE_GEN);
+    const tyY = new Float32Array(SELALE_GEN);
+    const tyBasla = new Uint8Array(SELALE_GEN);
+    let tyN = 0;
+    const tdX = new Float32Array(SELALE_GEN);
+    const tdY = new Float32Array(SELALE_GEN);
+    const tdBasla = new Uint8Array(SELALE_GEN);
+    let tdN = 0;
+    let izYolKirli = true;
+    let izYolSol = -1;
+    let izYolGen = -1;
+    let izYolUst = -1;
+    let izYolYuk = -1;
+    let izYolPencere = -1;
+    let izYolKip: EkoOlcekKipi = 'menzil';
+
+    let p1dBarGrad: CanvasGradient | null = null;
+    let p1dBarPalet: EkoPaletAdi | null = null;
+    let p1dBarUst = -1;
+    let p1dBarAlt = -1;
+    let sonCentikPencere = -1;
+    let sonCentikHedef = -1;
+    let metreAdimOnbellek = 1;
+    let metreCentiklerOnbellek: readonly number[] = [];
+
     let olcekKipi: EkoOlcekKipi = 'menzil';
     let pencereSecenegi: MenzilPencereSecenegi = 'oto';
     let gorunenPencereM = VARSAYILAN_PROFIL_MENZIL_M;
@@ -463,36 +543,52 @@ panelBaslat(
     let esik = 0;
     let donduruldu = false;
 
-    let sonProfilMenzilM = VARSAYILAN_PROFIL_MENZIL_M;
-    let sonSutunNo = -1; // mutlak sütun numarası (Math.floor(tS / dtSutun))
+    // Dondurulmuş anlık görüntü (fare hareketi ve palet/ölçek değişimi bu veriyi kullanır).
+    let donukSagSutunNo = -1;
+    let donukSagKenarTS = 0;
+    let donukVeriYok = false;
+    let donukSonIdx = -1;
+    let donukSonMesafeM: number | null = null;
+    let donukSonGuven = 0;
+    let donukSonGecerli = false;
+
+    let sonrakiProfilMenzilM = VARSAYILAN_PROFIL_MENZIL_M;
+    let sagSutunNo = -1; // tek yönde ilerleyen sağ kenar mutlak sütun numarası
     let sagKenarTS = 0; // şelalenin sağ kenarının sim zamanı (s)
+    let sonYazilanSutunNo = -1; // şelaleye yazılan son sıralı pingin mutlak sütun numarası
     let sonPingTS = Number.NaN;
+    const p1dSimAralik = new PingAralikOrtalamasi(16);
+    const tamCizimAralik = new PingAralikOrtalamasi(16);
     let selaleTamKirli = true;
     let seritKirli = true;
 
     const p1dHiz = new HizIzleyici(256);
-    let p1dSonVeriMs: number | null = null;
+    let p1dBeklemeGecenMs = 0;
+    let p1dProfilGeldi = false;
+    let p1dRozetDurum: Ping1dRozetTuru = 'gizli';
+    let p1dSonIdx = -1;
     let p1dSonSimNs: bigint | null = null;
-    let p1dVeriYok = true;
+    let p1dSonProfilBoy = 0;
+    let p1dSonAracD = Number.NaN;
     let p1dSonMesafeM: number | null = null;
     let p1dSonGuven = 0;
     let p1dSonGecerli = false;
 
     // İmleç ve son çizim yerleşimi (fare okuması için)
     let imlecKonum: { px: number; py: number } | null = null;
-    const sonDuzen = { sol: 50, selaleGen: 200, plotUst: 12, plotYuk: 160, aSol: 260, aGen: 64 };
+    const sonDuzen = { sol: 54, selaleGen: 200, plotUst: 14, plotYuk: 160, aSol: 260, aGen: 64 };
 
-    function p1dBoslukEsigiS(): number {
-      const aralikS = p1dHiz.medyanAralikMs() / 1000;
-      return aralikS > 0 ? Math.max(0.6, Math.min(4.0, aralikS * 4)) : 1.0;
-    }
-
-    function p1dSutunuHazirla(idx: number): void {
-      const n = gecmis.ornekSayisi[idx]!;
-      const profilMenzil = gecmis.profilMenzilM[idx]!;
-      const aracD = gecmis.aracDerinlikM[idx]!;
-      const tabanOfset = idx * gecmis.azamiOrnek;
-      const dOfset = olcekKipi === 'derinlik' && Number.isFinite(aracD) ? aracD : 0;
+    function p1dSutunuHazirla(kaynak: EkoGecmisHalkasi, idx: number): void {
+      const n = kaynak.ornekSayisi[idx]!;
+      const profilMenzil = kaynak.profilMenzilM[idx]!;
+      const aracD = kaynak.aracDerinlikM[idx]!;
+      // Derinlik kipinde poz (araç derinliği) yoksa o ping derinlik kipinde çizilmez.
+      if (olcekKipi === 'derinlik' && !Number.isFinite(aracD)) {
+        sutunPiksel.fill(ZEMIN_U32);
+        return;
+      }
+      const tabanOfset = idx * kaynak.azamiOrnek;
+      const dOfset = olcekKipi === 'derinlik' ? aracD : 0;
 
       for (let r = 0; r < SELALE_YUK; r++) {
         const yM = ((r + 0.5) / SELALE_YUK) * gorunenPencereM;
@@ -502,129 +598,281 @@ panelBaslat(
           sutunPiksel[r] = ZEMIN_U32;
           continue;
         }
-        const siddet = ekoSiddetUygula(gecmis.profiller[tabanOfset + oi]!, esik, kazanc);
+        const siddet = ekoSiddetUygula(kaynak.profiller[tabanOfset + oi]!, esik, kazanc);
         sutunPiksel[r] = siddet < 0 ? ZEMIN_U32 : aktifLut[siddet]!;
       }
     }
 
     function sutunSil(sutunNo: number): void {
       const k = ((sutunNo % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
+      sutunPingIndisi[k] = -1;
+      sutunPingNo[k] = sutunNo;
       selaleCtx.fillStyle = C.zemin;
       selaleCtx.fillRect(k, 0, 1, SELALE_YUK);
     }
 
-    function sutunYaz(sutunNo: number): void {
+    function sutunYaz(sutunNo: number, idx: number, tS: number): void {
       const k = ((sutunNo % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
+      sutunPingIndisi[k] = idx;
+      sutunPingNo[k] = sutunNo;
+      sutunPingZamanS[k] = tS;
       selaleCtx.putImageData(sutunGoruntu, k, 0);
     }
 
-    /** Tüm şelale tuvalini sabit halka tamponundan yeniden oluşturur (ölçek/pencere/palet/eşik/kazanç değişimi). */
-    function selaleTamYenidenCiz(): void {
-      tamPiksel.fill(ZEMIN_U32);
-      const dtSutun = zamanPenceresiS / SELALE_GEN;
-      if (gecmis.boyut === 0) {
-        sonSutunNo = -1;
-        selaleCtx.putImageData(tamGoruntu, 0, 0);
-        selaleTamKirli = false;
-        return;
-      }
-
-      const hedefSagTS = Math.max(sagKenarTS, gecmis.zamanS[gecmis.sonDizin()]!);
-      const sagSutun = Math.floor(hedefSagTS / dtSutun);
-      const solSutun = sagSutun - SELALE_GEN + 1;
-      const boslukEsigi = p1dBoslukEsigiS();
-
-      let oncekiCol = -1;
-      let oncekiT = Number.NaN;
+    function kayanAzamileriYenidenKur(): void {
+      menzilKayanAzami.temizle();
+      derinlikKayanAzami.temizle();
+      if (gecmis.boyut === 0) return;
+      const basTS = Math.max(0, sagKenarTS - zamanPenceresiS);
       for (let sira = 0; sira < gecmis.boyut; sira++) {
         const idx = gecmis.dizin(sira);
+        if (gecmis.gecerli[idx]! === 0) continue;
         const t = gecmis.zamanS[idx]!;
-        if (t > hedefSagTS + 1e-6) break;
-        const col = Math.floor(t / dtSutun);
-        if (col < solSutun) {
-          oncekiCol = col;
-          oncekiT = t;
-          continue;
-        }
-        p1dSutunuHazirla(idx);
-        const surekli = Number.isFinite(oncekiT) && t - oncekiT <= boslukEsigi && col > oncekiCol;
-        const basCol = surekli ? Math.max(solSutun, oncekiCol + 1, col - 12) : col;
-        for (let c = basCol; c <= col; c++) {
-          const k = ((c % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
-          for (let r = 0; r < SELALE_YUK; r++) {
-            tamPiksel[r * SELALE_GEN + k] = sutunPiksel[r]!;
-          }
-        }
-        oncekiCol = col;
-        oncekiT = t;
+        if (t < basTS) continue;
+        const m = gecmis.mesafeM[idx]!;
+        if (!Number.isFinite(m) || m < 0) continue;
+        menzilKayanAzami.ekle(t, m, basTS);
+        const d = gecmis.aracDerinlikM[idx]!;
+        if (Number.isFinite(d)) derinlikKayanAzami.ekle(t, d + m, basTS);
       }
-
-      sonSutunNo = sagSutun;
-      sagKenarTS = hedefSagTS;
-      selaleCtx.putImageData(tamGoruntu, 0, 0);
-      selaleTamKirli = false;
     }
 
-    /** Yeni gelen tek Ping1D satırını şelaleye kaydırmalı olarak işler (tam yeniden çizim yok). */
-    function selaleArtirimliEkle(idx: number, tS: number): void {
-      const dtSutun = zamanPenceresiS / SELALE_GEN;
-      const yeniSutun = Math.floor(tS / dtSutun);
-
-      if (sonSutunNo < 0 || yeniSutun < sonSutunNo || yeniSutun - sonSutunNo >= SELALE_GEN) {
-        sagKenarTS = tS;
-        selaleTamKirli = true;
+    /** Tüm şelale tuvalini etkin halka tamponundan yeniden oluşturur (ölçek/pencere/palet/eşik/kazanç/çözme). */
+    function selaleTamYenidenCiz(): void {
+      tamPiksel.fill(ZEMIN_U32);
+      sutunPingIndisi.fill(-1);
+      sutunPingNo.fill(-1);
+      const kaynak = donduruldu ? donukGecmis : gecmis;
+      if (kaynak.boyut === 0) {
+        if (donduruldu) {
+          donukSagSutunNo = -1;
+        } else {
+          sagSutunNo = -1;
+          sonYazilanSutunNo = -1;
+        }
+        selaleCtx.putImageData(tamGoruntu, 0, 0);
+        selaleTamKirli = false;
+        izYolKirli = true;
         return;
       }
 
-      const boslukEsigi = p1dBoslukEsigiS();
-      const dtPing = Number.isFinite(sonPingTS) ? tS - sonPingTS : Number.POSITIVE_INFINITY;
-      const surekli = dtPing >= 0 && dtPing <= boslukEsigi;
+      const dtSutun = zamanPenceresiS / SELALE_GEN;
+      const sonKayitIdx = donduruldu
+        ? donukSonIdx >= 0
+          ? donukSonIdx
+          : kaynak.sonDizin()
+        : p1dSonIdx >= 0
+          ? p1dSonIdx
+          : kaynak.sonDizin();
+      const hedefSagTS = donduruldu
+        ? Math.max(donukSagKenarTS, kaynak.zamanS[sonKayitIdx]!)
+        : Math.max(sagKenarTS, kaynak.zamanS[sonKayitIdx]!);
+      const sagSutun = zamanSutunu(hedefSagTS, zamanPenceresiS, SELALE_GEN);
+      const solSutun = sagSutun - SELALE_GEN + 1;
 
-      p1dSutunuHazirla(idx);
-      if (yeniSutun === sonSutunNo) {
-        sutunYaz(yeniSutun);
-      } else if (surekli) {
-        const doldurBas = Math.max(sonSutunNo + 1, yeniSutun - 12);
-        for (let c = sonSutunNo + 1; c < doldurBas; c++) sutunSil(c);
-        for (let c = doldurBas; c <= yeniSutun; c++) sutunYaz(c);
-      } else {
-        for (let c = sonSutunNo + 1; c < yeniSutun; c++) sutunSil(c);
-        sutunYaz(yeniSutun);
+      tamCizimAralik.temizle();
+      let oncekiCol = -1;
+      let oncekiT = Number.NaN;
+      for (let sira = 0; sira < kaynak.boyut; sira++) {
+        const idx = kaynak.dizin(sira);
+        const t = kaynak.zamanS[idx]!;
+        if (t > hedefSagTS + 1e-6) continue;
+        const col = zamanSutunu(t, zamanPenceresiS, SELALE_GEN);
+        if (col < 0 || col > sagSutun) continue;
+
+        const ortAralikS = tamCizimAralik.ortalamaS();
+        if (col >= solSutun) {
+          const aralik = selaleDoldurmaAraligi(oncekiCol, oncekiT, col, t, ortAralikS, dtSutun, solSutun);
+          p1dSutunuHazirla(kaynak, idx);
+          for (let c = aralik.basSutunNo; c <= aralik.sonSutunNo; c++) {
+            const k = ((c % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
+            sutunPingIndisi[k] = idx;
+            sutunPingNo[k] = c;
+            sutunPingZamanS[k] = t;
+            for (let r = 0; r < SELALE_YUK; r++) {
+              tamPiksel[r * SELALE_GEN + k] = sutunPiksel[r]!;
+            }
+          }
+        }
+        if (!Number.isFinite(oncekiT)) {
+          oncekiCol = col;
+          oncekiT = t;
+        } else if (t >= oncekiT) {
+          if (t > oncekiT) tamCizimAralik.ekle(t - oncekiT);
+          oncekiCol = col;
+          oncekiT = t;
+        }
       }
-      sonSutunNo = yeniSutun;
-      sagKenarTS = tS;
+
+      if (donduruldu) {
+        donukSagSutunNo = sagSutun;
+      } else {
+        sagSutunNo = sagSutun;
+        sagKenarTS = hedefSagTS;
+        sonYazilanSutunNo = oncekiCol;
+      }
+      selaleCtx.putImageData(tamGoruntu, 0, 0);
+      selaleTamKirli = false;
+      izYolKirli = true;
+    }
+
+    /** Yeni gelen tek Ping1D satırını şelaleye kaydırmalı işler; sağ kenar gerilemez, geç ping yalnız kendi sütununa yazılır. */
+    function selaleArtirimliEkle(
+      idx: number,
+      tS: number,
+      oncekiPingTS: number,
+      oncekiYazilanSutun: number,
+      ortAralikS: number,
+    ): void {
+      const yeniSutun = zamanSutunu(tS, zamanPenceresiS, SELALE_GEN);
+      if (yeniSutun < 0) return;
+
+      const dtSutun = zamanPenceresiS / SELALE_GEN;
+
+      if (sagSutunNo < 0) {
+        sagSutunNo = yeniSutun;
+        sagKenarTS = tS;
+        sonYazilanSutunNo = yeniSutun;
+        p1dSutunuHazirla(gecmis, idx);
+        sutunYaz(yeniSutun, idx, tS);
+        izYolKirli = true;
+        return;
+      }
+
+      const eskiSagSutun = sagSutunNo;
+      const adim = sagKenarIlerlet(eskiSagSutun, yeniSutun, SELALE_GEN);
+      if (!adim.gorunur) return;
+
+      if (adim.pencereAsti) {
+        tamPiksel.fill(ZEMIN_U32);
+        sutunPingIndisi.fill(-1);
+        sutunPingNo.fill(-1);
+        selaleCtx.putImageData(tamGoruntu, 0, 0);
+        p1dSutunuHazirla(gecmis, idx);
+        sutunYaz(yeniSutun, idx, tS);
+        sagSutunNo = adim.yeniSagSutunNo;
+        sagKenarTS = Math.max(sagKenarTS, tS);
+        sonYazilanSutunNo = yeniSutun;
+        izYolKirli = true;
+        return;
+      }
+
+      const yeniSagSutun = adim.yeniSagSutunNo;
+      const solSutun = yeniSagSutun - SELALE_GEN + 1;
+      const aralik = selaleDoldurmaAraligi(
+        oncekiYazilanSutun,
+        oncekiPingTS,
+        yeniSutun,
+        tS,
+        ortAralikS,
+        dtSutun,
+        solSutun,
+      );
+
+      // Sağ kenar ilerlediyse eski sağ kenar ile yazılacak aralığın başı arasındaki
+      // sütunları temizle (halka tuvalde eski sarılmış veriler kalmasın).
+      if (yeniSagSutun > eskiSagSutun) {
+        const silSon = Math.min(yeniSagSutun, aralik.basSutunNo - 1);
+        for (let c = eskiSagSutun + 1; c <= silSon; c++) sutunSil(c);
+      }
+
+      p1dSutunuHazirla(gecmis, idx);
+      for (let c = aralik.basSutunNo; c <= aralik.sonSutunNo; c++) {
+        sutunYaz(c, idx, tS);
+      }
+
+      sagSutunNo = yeniSagSutun;
+      sagKenarTS = Math.max(sagKenarTS, tS);
+      if (!Number.isFinite(oncekiPingTS) || tS >= oncekiPingTS) {
+        sonYazilanSutunNo = yeniSutun;
+      }
+      izYolKirli = true;
     }
 
     function seritTemizle(): void {
       gecmis.temizle();
+      donukGecmis.temizle();
+      menzilKayanAzami.temizle();
+      derinlikKayanAzami.temizle();
       tamPiksel.fill(ZEMIN_U32);
+      sutunPingIndisi.fill(-1);
+      sutunPingNo.fill(-1);
       selaleCtx.putImageData(tamGoruntu, 0, 0);
-      sonSutunNo = -1;
+      sagSutunNo = -1;
       sagKenarTS = 0;
+      sonYazilanSutunNo = -1;
+      donukSagSutunNo = -1;
+      donukSagKenarTS = 0;
+      donukSonIdx = -1;
+      donukSonMesafeM = null;
+      donukSonGuven = 0;
+      donukSonGecerli = false;
+      donukVeriYok = false;
       sonPingTS = Number.NaN;
-      sonProfilMenzilM = VARSAYILAN_PROFIL_MENZIL_M;
+      p1dSimAralik.temizle();
+      sonrakiProfilMenzilM = VARSAYILAN_PROFIL_MENZIL_M;
       if (pencereSecenegi === 'oto') gorunenPencereM = VARSAYILAN_PROFIL_MENZIL_M;
       p1dHiz.temizle();
-      p1dSonVeriMs = null;
+      p1dBeklemeGecenMs = 0;
+      p1dProfilGeldi = false;
+      p1dRozetDurum = 'gizli';
+      p1dSonIdx = -1;
       p1dSonSimNs = null;
+      p1dSonProfilBoy = 0;
+      p1dSonAracD = Number.NaN;
       p1dSonMesafeM = null;
       p1dSonGuven = 0;
       p1dSonGecerli = false;
       izlemeMaxP1dT = null;
       selaleTamKirli = false;
+      izYolKirli = true;
       seritKirli = true;
     }
 
+    function p1dOkumalariYaz(
+      simNs: bigint | null,
+      profilBoy: number,
+      tabanGecerli: boolean,
+      mesafeM: number | null,
+      guvenVal: number,
+      aracD: number,
+    ): void {
+      if (simNs !== null) {
+        yaz(p1dCip, `${simZamani(simNs)} · ${profilBoy} örnek`);
+      } else {
+        yaz(p1dCip, '—');
+      }
+      if (tabanGecerli && mesafeM !== null) {
+        yaz(heroMesafeSayi, sayi(mesafeM, 2));
+        heroMesafeSayi.classList.remove('yok');
+        if (Number.isFinite(aracD)) {
+          yaz(heroTabanDeger, sayi(aracD + mesafeM, 2));
+          heroTabanDeger.classList.remove('yok');
+          yaz(heroAracDerinlik, `araç ${sayi(aracD, 2)} m`);
+        } else {
+          yaz(heroTabanDeger, '—');
+          heroTabanDeger.classList.add('yok');
+          yaz(heroAracDerinlik, 'araç — m');
+        }
+        const yuzde = Math.round(guvenVal * 100);
+        guvenDolgu.style.width = `${yuzde}%`;
+        guvenDolgu.style.background = guvenVal >= GUVEN_DUSUK_ESIGI ? C.iyi : C.uyari;
+        yaz(guvenSayi, `${yuzde} %`);
+        guvenSayi.classList.remove('yok');
+      } else {
+        yaz(heroMesafeSayi, '—');
+        heroMesafeSayi.classList.add('yok');
+        yaz(heroTabanDeger, '—');
+        heroTabanDeger.classList.add('yok');
+        yaz(heroAracDerinlik, Number.isFinite(aracD) ? `araç ${sayi(aracD, 2)} m` : 'araç — m');
+        guvenDolgu.style.width = '0%';
+        yaz(guvenSayi, '—');
+        guvenSayi.classList.add('yok');
+      }
+    }
+
     function p1dOkumalariSifirla(): void {
-      yaz(p1dCip, '—');
-      yaz(heroMesafeSayi, '—');
-      heroMesafeSayi.classList.add('yok');
-      yaz(heroTabanDeger, '—');
-      heroTabanDeger.classList.add('yok');
-      yaz(heroAracDerinlik, 'araç — m');
-      guvenDolgu.style.width = '0%';
-      yaz(guvenSayi, '—');
-      guvenSayi.classList.add('yok');
+      p1dOkumalariYaz(null, 0, false, null, 0, Number.NaN);
       oPingHizi.ayarla('—');
     }
 
@@ -633,16 +881,26 @@ panelBaslat(
         if (gorunenPencereM !== pencereSecenegi) {
           gorunenPencereM = pencereSecenegi;
           selaleTamKirli = true;
+          izYolKirli = true;
           seritKirli = true;
         }
         return;
       }
-      const basTS = Math.max(0, sagKenarTS - zamanPenceresiS);
-      const azami = gecmis.pencereAzamiM(basTS, olcekKipi);
+      let azami: number;
+      if (donduruldu) {
+        const basTS = Math.max(0, donukSagKenarTS - zamanPenceresiS);
+        azami = donukGecmis.pencereAzamiM(basTS, olcekKipi);
+      } else {
+        const basTS = Math.max(0, sagKenarTS - zamanPenceresiS);
+        const kayan = olcekKipi === 'derinlik' ? derinlikKayanAzami : menzilKayanAzami;
+        kayan.kirp(basTS);
+        azami = kayan.azami();
+      }
       const yeni = otomatikMenzilPenceresi(azami, gorunenPencereM);
       if (yeni !== gorunenPencereM) {
         gorunenPencereM = yeni;
         selaleTamKirli = true;
+        izYolKirli = true;
         seritKirli = true;
       }
     }
@@ -655,6 +913,7 @@ panelBaslat(
       btnDerinlik.setAttribute('aria-pressed', String(kip === 'derinlik'));
       pencereGuncelle();
       selaleTamKirli = true;
+      izYolKirli = true;
       seritKirli = true;
     }
     btnMenzil.addEventListener('click', () => olcekKipiSec('menzil'));
@@ -670,13 +929,16 @@ panelBaslat(
         gorunenPencereM = pencereSecenegi;
       }
       selaleTamKirli = true;
+      izYolKirli = true;
       seritKirli = true;
     });
 
     zamanSec.addEventListener('change', () => {
       zamanPenceresiS = Number(zamanSec.value) as ZamanPenceresiS;
+      kayanAzamileriYenidenKur();
       pencereGuncelle();
       selaleTamKirli = true;
+      izYolKirli = true;
       seritKirli = true;
     });
 
@@ -704,67 +966,127 @@ panelBaslat(
     });
 
     dondurBtn.addEventListener('click', () => {
-      donduruldu = !donduruldu;
-      dondurBtn.setAttribute('aria-pressed', String(donduruldu));
-      p1dDondurCip.hidden = !donduruldu;
       if (!donduruldu) {
+        if (selaleTamKirli) selaleTamYenidenCiz();
+        donukGecmis.kopyala(gecmis);
+        donukSagSutunNo = sagSutunNo;
+        donukSagKenarTS = sagKenarTS;
+        donukVeriYok = p1dRozetDurum === 'veri_yok';
+        donukSonIdx = p1dSonIdx;
+        donukSonMesafeM = p1dSonMesafeM;
+        donukSonGuven = p1dSonGuven;
+        donukSonGecerli = p1dSonGecerli;
+        donduruldu = true;
+        dondurBtn.setAttribute('aria-pressed', 'true');
+        p1dDondurCip.hidden = false;
+      } else {
+        donduruldu = false;
+        dondurBtn.setAttribute('aria-pressed', 'false');
+        p1dDondurCip.hidden = true;
         if (gecmis.boyut > 0) {
-          sagKenarTS = Math.max(simTS, gecmis.zamanS[gecmis.sonDizin()]!);
+          const sonIdx = p1dSonIdx >= 0 ? p1dSonIdx : gecmis.sonDizin();
+          const sonT = gecmis.zamanS[sonIdx]!;
+          const akis = akisBekleniyorMu(!bayat(), calismaDurum, izlemeOynuyor, DURUM_KOSUYOR, DURUM_IZLEME);
+          const kisaEsik = kisaBoslukEsigiS(p1dSimAralik.ortalamaS(), zamanPenceresiS / SELALE_GEN);
+          sagKenarTS = akis && simTAlindi && simTS - sonT > kisaEsik ? Math.max(simTS, sonT) : sonT;
+        } else {
+          sagKenarTS = 0;
         }
+        kayanAzamileriYenidenKur();
         pencereGuncelle();
+        p1dOkumalariYaz(p1dSonSimNs, p1dSonProfilBoy, p1dSonGecerli, p1dSonMesafeM, p1dSonGuven, p1dSonAracD);
+        veriBosluguGuncelle(performance.now());
         selaleTamKirli = true;
+        izYolKirli = true;
         seritKirli = true;
+      }
+    });
+
+    function tumunuTemizle(): void {
+      kutupTemizle();
+      seritTemizle();
+      derinlikleriSifirla();
+      p360OkumalariSifirla();
+      p1dOkumalariSifirla();
+    }
+
+    b.durumDinle((bi) => {
+      if (bi.durum !== 'bagli') {
+        aramaOzetTemizSayac = 0;
+        sonIzleme = false;
+        izlemeOynuyor = false;
+        sonIzlemeDurumTNs = null;
+        derinlikleriSifirla();
+        veriBosluguGuncelle(performance.now());
       }
     });
 
     // ---- Kanal abonelikleri ----
     b.abone('calistirma/durum', (c) => {
-      simTNs = c.baslik.t_ns;
       simTS = saniye(c.baslik.t_ns);
       simTAlindi = true;
 
-      const oncekiDurum = calismaDurum;
       calismaDurum = c.gecersiz.includes('durum') ? -1 : c.yuk.durum;
-      if (calismaDurum === DURUM_DURAKLATILDI && oncekiDurum !== DURUM_DURAKLATILDI) {
-        duraklamaBasMs = performance.now();
-      } else if (calismaDurum !== DURUM_DURAKLATILDI && duraklamaBasMs !== null) {
-        const duraklamaSure = performance.now() - duraklamaBasMs;
-        duraklamaBasMs = null;
-        if (p1dSonVeriMs !== null) p1dSonVeriMs += duraklamaSure;
-        if (p360SonVeriMs !== null) p360SonVeriMs += duraklamaSure;
-      }
 
       const izlemede = !kayittanMi(c) && calismaDurum === DURUM_IZLEME;
+      const ozet = (c.baslik.bayraklar & BAYRAK.OZET) !== 0;
       if (izlemede !== sonIzleme) {
+        aramaOzetTemizSayac = 0;
         sonIzleme = izlemede;
-        kutupTemizle();
-        seritTemizle();
-        p360OkumalariSifirla();
-        p1dOkumalariSifirla();
+        izlemeOynuyor = false;
+        sonIzlemeDurumTNs = izlemede ? c.baslik.t_ns : null;
+        tumunuTemizle();
+      } else if (izlemede) {
+        if (ozet) {
+          // Konuma gitme özetinin ilk çerçevesi (`izleme_surucu.cpp:434-441`, `cekirdek.cpp:4098-4116`):
+          // fizik/kart/ping1d özetleri işlenmeden önce bir kez temizle.
+          tumunuTemizle();
+          aramaOzetTemizSayac++;
+          sonIzlemeDurumTNs = c.baslik.t_ns;
+        } else {
+          if (c.yuk.gerceklesen_carpan === 0) {
+            izlemeOynuyor = false;
+          } else if (sonIzlemeDurumTNs !== null && c.baslik.t_ns > sonIzlemeDurumTNs) {
+            izlemeOynuyor = true;
+          }
+          sonIzlemeDurumTNs = c.baslik.t_ns;
+        }
+      } else {
+        izlemeOynuyor = false;
+        sonIzlemeDurumTNs = null;
       }
 
       if (sonRun === null) {
         sonRun = c.yuk.run_id;
-        return;
-      }
-      if (c.yuk.run_id !== sonRun) {
+      } else if (c.yuk.run_id !== sonRun) {
         sonRun = c.yuk.run_id;
-        kutupTemizle();
-        seritTemizle();
-        p360OkumalariSifirla();
-        p1dOkumalariSifirla();
+        tumunuTemizle();
       }
+      veriBosluguGuncelle(performance.now());
     });
 
     b.olaylar((o) => {
       if (o.kaynak_kayit || o.gecmisten) return;
       if (o.tur === 'izleme_durumu' && o.ayrinti !== null) {
         const islem = o.ayrinti['islem'];
-        if (islem === 'arandi' || islem === 'basladi' || islem === 'bitti') {
-          kutupTemizle();
-          seritTemizle();
-          p360OkumalariSifirla();
-          p1dOkumalariSifirla();
+        if (islem === 'oynuyor') {
+          izlemeOynuyor = true;
+          veriBosluguGuncelle(performance.now());
+        } else if (islem === 'duraklatildi' || islem === 'kayit_sonu') {
+          izlemeOynuyor = false;
+          veriBosluguGuncelle(performance.now());
+        } else if (islem === 'arandi') {
+          if (aramaOzetTemizSayac > 0) {
+            aramaOzetTemizSayac--;
+          } else {
+            tumunuTemizle();
+          }
+        } else if (islem === 'basladi' || islem === 'bitti') {
+          aramaOzetTemizSayac = 0;
+          izlemeOynuyor = false;
+          sonIzlemeDurumTNs = null;
+          tumunuTemizle();
+          veriBosluguGuncelle(performance.now());
         }
       }
     });
@@ -829,8 +1151,8 @@ panelBaslat(
         // Yüzeyde havada tümü sıfır ya da VALID=0 satırlar veri boşluğu sayacını sıfırlamaz.
         const gecerliVeDolu = (y.flags & 1) !== 0 && !satirBosMu(y.ornekler);
         if (gecerliVeDolu) {
-          p360SonVeriMs = simdi;
-          p360SonSimNs = c.baslik.t_ns;
+          p360BeklemeGecenMs = 0;
+          p360VeriGeldi = true;
           p360Hiz.ekle(simdi);
         }
 
@@ -917,6 +1239,7 @@ panelBaslat(
         if (kayittan || sonIzleme) {
           if (izlemeMaxP1dT !== null && c.baslik.t_ns + GERI_SARMA_ESIGI_NS < izlemeMaxP1dT) {
             seritTemizle();
+            derinlikleriSifirla();
           }
           if (izlemeMaxP1dT === null || c.baslik.t_ns > izlemeMaxP1dT) izlemeMaxP1dT = c.baslik.t_ns;
         }
@@ -925,8 +1248,33 @@ panelBaslat(
         const simdi = performance.now();
         const tS = saniye(c.baslik.t_ns);
         const tabanGecerli = ping1dTabanGecerli(y.mesafe_m, y.flags);
-        const profilMenzil = tahminiProfilMenzili(tabanGecerli ? y.mesafe_m : null, sonProfilMenzilM);
-        if (tabanGecerli) sonProfilMenzilM = profilMenzil;
+        const gecPing = Number.isFinite(sonPingTS) && tS < sonPingTS;
+
+        // Simülatör kuralı (`sonar_kumesi.cpp:762-769, 866-885`): bu pingin profili ÖNCEKİ pingin
+        // belirlediği pencereyle (ilk pingde 5,0 m) örneklenmiştir. Geç gelen ping güncel pencereyi ezmez.
+        let profilMenzil: number;
+        if (gecPing) {
+          let oncekiIdx = -1;
+          for (let sira = gecmis.boyut - 1; sira >= 0; sira--) {
+            const k = gecmis.dizin(sira);
+            if (gecmis.zamanS[k]! < tS) {
+              oncekiIdx = k;
+              break;
+            }
+          }
+          profilMenzil =
+            oncekiIdx >= 0
+              ? ping1dPencereIlerle(
+                  gecmis.profilMenzilM[oncekiIdx]!,
+                  gecmis.gecerli[oncekiIdx]! === 1,
+                  Number.isFinite(gecmis.mesafeM[oncekiIdx]!) ? gecmis.mesafeM[oncekiIdx]! : null,
+                ).sonrakiPencereM
+              : VARSAYILAN_PROFIL_MENZIL_M;
+        } else {
+          const pencereAdimi = ping1dPencereIlerle(sonrakiProfilMenzilM, tabanGecerli, y.mesafe_m);
+          profilMenzil = pencereAdimi.buPingPencereM;
+          sonrakiProfilMenzilM = pencereAdimi.sonrakiPencereM;
+        }
 
         const aracD = etkinAracDerinlikM();
         const mesafeVal = tabanGecerli && y.mesafe_m !== null ? y.mesafe_m : Number.NaN;
@@ -935,64 +1283,57 @@ panelBaslat(
         // Sabit halka tampona daima ekle (dondurulmuşken veri kaybolmasın).
         const idx = gecmis.ekle(tS, mesafeVal, guvenVal, aracD, profilMenzil, tabanGecerli, y.profil);
 
-        if (tabanGecerli) {
-          p1dSonVeriMs = simdi;
-          p1dSonSimNs = c.baslik.t_ns;
+        // Profil alımı taban geçerliliğinden ayrı izlenir: profil geldiyse akış canlıdır.
+        if (y.profil.length > 0) {
+          p1dBeklemeGecenMs = 0;
+          p1dProfilGeldi = true;
           p1dHiz.ekle(simdi);
         }
 
-        p1dSonMesafeM = tabanGecerli ? y.mesafe_m : null;
-        p1dSonGuven = tabanGecerli ? guvenVal : 0;
-        p1dSonGecerli = tabanGecerli;
+        const basTS = Math.max(0, Math.max(sagKenarTS, tS) - zamanPenceresiS);
+        if (tabanGecerli && Number.isFinite(mesafeVal) && mesafeVal >= 0) {
+          menzilKayanAzami.ekle(tS, mesafeVal, basTS);
+          if (Number.isFinite(aracD)) derinlikKayanAzami.ekle(tS, aracD + mesafeVal, basTS);
+        }
+
+        const oncekiPingTS = sonPingTS;
+        const oncekiYazilanSutun = sonYazilanSutunNo;
+        const ortAralikS = p1dSimAralik.ortalamaS();
+        if (!gecPing) {
+          if (Number.isFinite(oncekiPingTS) && tS > oncekiPingTS) {
+            p1dSimAralik.ekle(tS - oncekiPingTS);
+          }
+          sonPingTS = tS;
+          p1dSonIdx = idx;
+          p1dSonSimNs = c.baslik.t_ns;
+          p1dSonProfilBoy = y.profil.length;
+          p1dSonAracD = aracD;
+          p1dSonMesafeM = tabanGecerli ? y.mesafe_m : null;
+          p1dSonGuven = tabanGecerli ? guvenVal : 0;
+          p1dSonGecerli = tabanGecerli;
+        }
 
         if (!donduruldu) {
           const oncekiPencere = gorunenPencereM;
           if (pencereSecenegi === 'oto') {
-            const basTS = Math.max(0, tS - zamanPenceresiS);
-            const azami = gecmis.pencereAzamiM(basTS, olcekKipi);
-            gorunenPencereM = otomatikMenzilPenceresi(azami, gorunenPencereM);
+            const kayan = olcekKipi === 'derinlik' ? derinlikKayanAzami : menzilKayanAzami;
+            kayan.kirp(basTS);
+            gorunenPencereM = otomatikMenzilPenceresi(kayan.azami(), gorunenPencereM);
           }
-          if (gorunenPencereM !== oncekiPencere) {
-            sagKenarTS = tS;
+          if (gorunenPencereM !== oncekiPencere || selaleTamKirli) {
+            sagKenarTS = Math.max(sagKenarTS, tS);
             selaleTamKirli = true;
+            izYolKirli = true;
           } else {
-            selaleArtirimliEkle(idx, tS);
+            selaleArtirimliEkle(idx, tS, oncekiPingTS, oncekiYazilanSutun, ortAralikS);
           }
-          sonPingTS = tS;
           seritKirli = true;
-        } else {
-          sonPingTS = tS;
-        }
-
-        yaz(p1dCip, `${simZamani(c.baslik.t_ns)} · ${y.profil.length} örnek`);
-
-        // Okuma sütunu anlık değerleri
-        if (tabanGecerli && y.mesafe_m !== null) {
-          yaz(heroMesafeSayi, sayi(y.mesafe_m, 2));
-          heroMesafeSayi.classList.remove('yok');
-          if (Number.isFinite(aracD)) {
-            yaz(heroTabanDeger, sayi(aracD + y.mesafe_m, 2));
-            heroTabanDeger.classList.remove('yok');
-            yaz(heroAracDerinlik, `araç ${sayi(aracD, 2)} m`);
-          } else {
-            yaz(heroTabanDeger, '—');
-            heroTabanDeger.classList.add('yok');
-            yaz(heroAracDerinlik, 'araç — m');
+          if (!gecPing) {
+            p1dOkumalariYaz(c.baslik.t_ns, y.profil.length, tabanGecerli, y.mesafe_m, guvenVal, aracD);
           }
-          const yuzde = Math.round(guvenVal * 100);
-          guvenDolgu.style.width = `${yuzde}%`;
-          guvenDolgu.style.background = guvenVal >= GUVEN_DUSUK_ESIGI ? C.iyi : C.uyari;
-          yaz(guvenSayi, `${yuzde} %`);
-          guvenSayi.classList.remove('yok');
-        } else {
-          yaz(heroMesafeSayi, '—');
-          heroMesafeSayi.classList.add('yok');
-          yaz(heroTabanDeger, '—');
-          heroTabanDeger.classList.add('yok');
-          yaz(heroAracDerinlik, Number.isFinite(aracD) ? `araç ${sayi(aracD, 2)} m` : 'araç — m');
-          guvenDolgu.style.width = '0%';
-          yaz(guvenSayi, '—');
-          guvenSayi.classList.add('yok');
+          if (p1dRozetDurum === 'veri_yok' || (p1dRozetDurum === 'taban_yok') !== !p1dSonGecerli) {
+            veriBosluguGuncelle(simdi);
+          }
         }
       },
       25,
@@ -1017,21 +1358,29 @@ panelBaslat(
         yaz(imlecEl, 'İmleç: —');
         return;
       }
-      const geriS = ((sol + selaleGen - px) / selaleGen) * zamanPenceresiS;
-      const tHedefS = sagKenarTS - geriS;
+      if (selaleTamKirli) selaleTamYenidenCiz();
+      const aktifSagSutun = donduruldu ? donukSagSutunNo : sagSutunNo;
+      const kaynak = donduruldu ? donukGecmis : gecmis;
       const yM = pikseldenDegere(py, 0, gorunenPencereM, plotUst, plotYuk);
 
-      let siddetMetni = '—';
-      if (gecmis.boyut > 0 && sonSutunNo >= 0) {
-        const dtSutun = zamanPenceresiS / SELALE_GEN;
-        const aramaFarki = Math.max(dtSutun * 2, p1dBoslukEsigiS() * 0.5);
-        const idx = gecmis.enYakinDizin(tHedefS, aramaFarki);
-        if (idx >= 0) {
-          const aracD = gecmis.aracDerinlikM[idx]!;
-          const menzil = olcekKipi === 'derinlik' && Number.isFinite(aracD) ? yM - aracD : yM;
-          const oi = profilOrnekIndisi(menzil, gecmis.profilMenzilM[idx]!, gecmis.ornekSayisi[idx]!);
-          if (oi >= 0) {
-            siddetMetni = tamsayi(gecmis.profiller[idx * gecmis.azamiOrnek + oi]!);
+      const col = pikseldenSutuna(px, aktifSagSutun, SELALE_GEN, sol, selaleGen);
+      const geriS =
+        col >= 0
+          ? sutunGeriS(col, aktifSagSutun, zamanPenceresiS, SELALE_GEN)
+          : ((sol + selaleGen - px) / selaleGen) * zamanPenceresiS;
+
+      let siddetMetni = 'veri yok';
+      if (col >= 0 && kaynak.boyut > 0) {
+        const k = ((col % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
+        const idx = sutunPingNo[k] === col ? sutunPingIndisi[k]! : -1;
+        if (idx >= 0 && idx < kaynak.kapasite && Math.abs(kaynak.zamanS[idx]! - sutunPingZamanS[k]!) <= 1e-9) {
+          const aracD = kaynak.aracDerinlikM[idx]!;
+          if (olcekKipi === 'derinlik' && !Number.isFinite(aracD)) {
+            siddetMetni = 'veri yok';
+          } else {
+            const menzil = olcekKipi === 'derinlik' ? yM - aracD : yM;
+            const oi = profilOrnekIndisi(menzil, kaynak.profilMenzilM[idx]!, kaynak.ornekSayisi[idx]!);
+            siddetMetni = oi >= 0 ? tamsayi(kaynak.profiller[idx * kaynak.azamiOrnek + oi]!) : '—';
           }
         }
       }
@@ -1091,8 +1440,12 @@ panelBaslat(
         ctx.fillText(d === 0 ? 'PRUVA' : `${d}°`, cx + (R + 17) * sinT, cy - (R + 11.5) * cosT);
       }
 
-      // Menzil halkaları
-      const halkalar = menzilM > 0 ? menzilHalkalari(menzilM) : [];
+      // Menzil halkaları (menzil değişmedikçe önbellekten; döngüde dizi ayırmaz)
+      if (menzilM !== sonP360HalkaMenzil) {
+        sonP360HalkaMenzil = menzilM;
+        sonP360Halkalar = menzilM > 0 ? menzilHalkalari(menzilM) : [];
+      }
+      const halkalar = sonP360Halkalar;
       if (menzilM > 0) {
         const k45 = Math.SQRT1_2;
         for (const r of halkalar) {
@@ -1223,14 +1576,20 @@ panelBaslat(
         ctx.textBaseline = 'top';
         ctx.fillText('ŞİDDET', G - 10, 8);
 
-        const rgbTablo = paletRgbTablosu(aktifPalet);
-        const grad = ctx.createLinearGradient(0, barY + barYuk, 0, barY);
-        for (let i = 0; i <= 16; i++) {
-          const frac = i / 16;
-          const c = rgbTablo[Math.round(frac * 255)]!;
-          grad.addColorStop(frac, `rgb(${c.r},${c.g},${c.b})`);
+        if (p360BarGrad === null || p360BarPalet !== aktifPalet || p360BarY !== barY || p360BarYuk !== barYuk) {
+          const rgbTablo = paletRgbTablosu(aktifPalet);
+          const grad = ctx.createLinearGradient(0, barY + barYuk, 0, barY);
+          for (let i = 0; i <= 16; i++) {
+            const frac = i / 16;
+            const c = rgbTablo[Math.round(frac * 255)]!;
+            grad.addColorStop(frac, `rgb(${c.r},${c.g},${c.b})`);
+          }
+          p360BarGrad = grad;
+          p360BarPalet = aktifPalet;
+          p360BarY = barY;
+          p360BarYuk = barYuk;
         }
-        ctx.fillStyle = grad;
+        ctx.fillStyle = p360BarGrad;
         ctx.fillRect(barX, barY, barGen, barYuk);
         ctx.strokeStyle = C.izgaraGuclu;
         ctx.lineWidth = 1;
@@ -1239,11 +1598,169 @@ panelBaslat(
         ctx.fillStyle = C.metin3;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        for (const v of [255, 128, 0]) {
+        for (const v of BAR_ETIKET_KISA) {
           const by = barY + barYuk - (v / 255) * barYuk;
           ctx.fillText(String(v), barX + barGen + 4, by);
         }
       }
+    }
+
+    /** Önbellekli araç ve taban izi yol tamponlarını tek sütun geçişinde (≤ SELALE_GEN) günceller. */
+    function izYolleriniGuncelle(sol: number, selaleGen: number, plotUst: number, plotYuk: number): void {
+      aracN = 0;
+      sonAracYOnbellek = Number.NaN;
+      tyN = 0;
+      tdN = 0;
+      izYolSol = sol;
+      izYolGen = selaleGen;
+      izYolUst = plotUst;
+      izYolYuk = plotYuk;
+      izYolPencere = gorunenPencereM;
+      izYolKip = olcekKipi;
+      izYolKirli = false;
+
+      const kaynak = donduruldu ? donukGecmis : gecmis;
+      const aktifSagSutun = donduruldu ? donukSagSutunNo : sagSutunNo;
+      if (kaynak.boyut === 0 || aktifSagSutun < 0) return;
+
+      const solSutun = aktifSagSutun - SELALE_GEN + 1;
+
+      let aracOncekiT = Number.NaN;
+      let aracDevam = false;
+      let tyOncekiT = Number.NaN;
+      let tyDevam = false;
+      let tdOncekiT = Number.NaN;
+      let tdDevam = false;
+
+      for (let col = solSutun; col <= aktifSagSutun; col++) {
+        const k = ((col % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
+        if (sutunPingNo[k] !== col) {
+          aracDevam = false;
+          tyDevam = false;
+          tdDevam = false;
+          continue;
+        }
+        const idx = sutunPingIndisi[k]!;
+        if (idx < 0 || idx >= kaynak.kapasite) {
+          aracDevam = false;
+          tyDevam = false;
+          tdDevam = false;
+          continue;
+        }
+        const t = kaynak.zamanS[idx]!;
+        if (Math.abs(t - sutunPingZamanS[k]!) > 1e-9) {
+          aracDevam = false;
+          tyDevam = false;
+          tdDevam = false;
+          continue;
+        }
+
+        const pingCol = zamanSutunu(t, zamanPenceresiS, SELALE_GEN);
+        const aracD = kaynak.aracDerinlikM[idx]!;
+        const aracGecerli = Number.isFinite(aracD);
+        const m = kaynak.mesafeM[idx]!;
+        const tabanOk =
+          kaynak.gecerli[idx]! === 1 &&
+          Number.isFinite(m) &&
+          (olcekKipi === 'menzil' || aracGecerli);
+
+        if (col !== pingCol) {
+          // Kısa boşluğu dolduran sütun: geçerli veride iz sürekliliğini korur, geçersizde kırar.
+          if (olcekKipi === 'derinlik' && !aracGecerli) {
+            aracDevam = false;
+            aracOncekiT = Number.NaN;
+          }
+          if (!tabanOk) {
+            tyDevam = false;
+            tdDevam = false;
+            tyOncekiT = Number.NaN;
+            tdOncekiT = Number.NaN;
+          }
+          continue;
+        }
+
+        const px = sutunMerkezX(pingCol, aktifSagSutun, SELALE_GEN, sol, selaleGen);
+
+        if (olcekKipi === 'derinlik') {
+          if (aracGecerli) {
+            const bosluk = Number.isFinite(aracOncekiT) && t - aracOncekiT > KISA_BOSLUK_UST_SINIR_S;
+            const pyA = degerdenPiksele(aracD, 0, gorunenPencereM, plotUst, plotYuk);
+            if (aracN < SELALE_GEN) {
+              aracX[aracN] = px;
+              aracY[aracN] = pyA;
+              aracBasla[aracN] = !aracDevam || bosluk ? 1 : 0;
+              aracN++;
+            }
+            aracDevam = true;
+            aracOncekiT = t;
+            sonAracYOnbellek = pyA;
+          } else {
+            aracDevam = false;
+            aracOncekiT = Number.NaN;
+          }
+        }
+
+        if (!tabanOk) {
+          tyDevam = false;
+          tdDevam = false;
+          tyOncekiT = Number.NaN;
+          tdOncekiT = Number.NaN;
+          continue;
+        }
+
+        const yDeger = olcekKipi === 'derinlik' ? aracD + m : m;
+        const pyT = degerdenPiksele(yDeger, 0, gorunenPencereM, plotUst, plotYuk);
+        const dusuk = kaynak.guven[idx]! < GUVEN_DUSUK_ESIGI;
+        if (dusuk) {
+          tyDevam = false;
+          const bosluk = Number.isFinite(tdOncekiT) && t - tdOncekiT > KISA_BOSLUK_UST_SINIR_S;
+          if (tdN < SELALE_GEN) {
+            tdX[tdN] = px;
+            tdY[tdN] = pyT;
+            tdBasla[tdN] = !tdDevam || bosluk ? 1 : 0;
+            tdN++;
+          }
+          tdDevam = true;
+          tdOncekiT = t;
+        } else {
+          tdDevam = false;
+          const bosluk = Number.isFinite(tyOncekiT) && t - tyOncekiT > KISA_BOSLUK_UST_SINIR_S;
+          if (tyN < SELALE_GEN) {
+            tyX[tyN] = px;
+            tyY[tyN] = pyT;
+            tyBasla[tyN] = !tyDevam || bosluk ? 1 : 0;
+            tyN++;
+          }
+          tyDevam = true;
+          tyOncekiT = t;
+        }
+      }
+    }
+
+    function yolCiz(
+      ctx: CanvasRenderingContext2D,
+      xs: Float32Array,
+      ys: Float32Array,
+      basla: Uint8Array,
+      adet: number,
+    ): void {
+      if (adet <= 0) return;
+      ctx.beginPath();
+      for (let i = 0; i < adet; i++) {
+        const x = xs[i]!;
+        const y = ys[i]!;
+        const yeni = basla[i]! === 1;
+        const tekNokta = yeni && (i + 1 >= adet || basla[i + 1]! === 1);
+        if (tekNokta) {
+          ctx.moveTo(x - 2, y);
+          ctx.lineTo(x + 2, y);
+        } else if (yeni) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
     }
 
     // ---- Ping1D profesyonel eko şeridi çizimi ----
@@ -1281,9 +1798,12 @@ panelBaslat(
       sonDuzen.aSol = aSol;
       sonDuzen.aGen = aGen;
 
+      const aktifSagSutun = donduruldu ? donukSagSutunNo : sagSutunNo;
+      const kaynak = donduruldu ? donukGecmis : gecmis;
+
       // ---- 1. Şelale görüntüsü (halka sütun arabelleği, en yeni sağda) ----
-      if (sonSutunNo >= 0) {
-        const k = ((sonSutunNo % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
+      if (aktifSagSutun >= 0) {
+        const k = ((aktifSagSutun % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
         const solParca = SELALE_GEN - (k + 1);
         const px = selaleGen / SELALE_GEN;
         ctx.imageSmoothingEnabled = false;
@@ -1294,8 +1814,15 @@ panelBaslat(
       }
 
       // ---- 2. Yatay ve dikey kılavuz çizgileri + etiketli eksen çentikleri ----
-      const metreAdim = eksenCentikAdimi(gorunenPencereM, plotYuk < 150 ? 4 : 5);
-      const metreCentikleri = eksenCentikleri(0, gorunenPencereM, metreAdim);
+      const hedefCentik = plotYuk < 150 ? 4 : 5;
+      if (gorunenPencereM !== sonCentikPencere || hedefCentik !== sonCentikHedef) {
+        sonCentikPencere = gorunenPencereM;
+        sonCentikHedef = hedefCentik;
+        metreAdimOnbellek = eksenCentikAdimi(gorunenPencereM, hedefCentik);
+        metreCentiklerOnbellek = eksenCentikleri(0, gorunenPencereM, metreAdimOnbellek);
+      }
+      const metreAdim = metreAdimOnbellek;
+      const metreCentikleri = metreCentiklerOnbellek;
       const tAdim = zamanCentikAdimi(zamanPenceresiS);
 
       ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
@@ -1324,15 +1851,21 @@ panelBaslat(
         ctx.fillText(`${sayi(m, basamak)}`, sol - 7, py);
       }
 
-      // Dikey eksen başlığı
+      // Dikey eksen başlığı (A3 pencereyi taşımadığı için tahmini ölçek notu)
       ctx.save();
-      ctx.translate(12, plotUst + plotYuk / 2);
+      ctx.translate(11, plotUst + plotYuk / 2);
       ctx.rotate(-Math.PI / 2);
+      if (plotYuk < 165) ctx.font = '9px ui-monospace, Menlo, Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = C.metin3;
-      ctx.fillText(olcekKipi === 'derinlik' ? 'Derinlik (m)' : 'Menzil (m)', 0, 0);
+      ctx.fillText(
+        olcekKipi === 'derinlik' ? 'Derinlik (m) (tahmini ölçek)' : 'Menzil (m) (tahmini ölçek)',
+        0,
+        0,
+      );
       ctx.restore();
+      ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
 
       // Yatay eksen (zaman) kılavuzları ve etiketleri
       ctx.textBaseline = 'top';
@@ -1356,97 +1889,53 @@ panelBaslat(
         ctx.fillText(zamanEtiketi(geri), x, plotAlt + 6);
       }
 
-      // ---- 3. Derinlik kipinde araç derinliği çizgisi ----
-      const solTS = sagKenarTS - zamanPenceresiS;
-      const boslukEsigi = p1dBoslukEsigiS();
+      // ---- 3 & 4. Önbellekli araç derinliği ve taban izi yolları (döngüde ayırma ve tekrarlı tarama yok) ----
+      if (
+        izYolKirli ||
+        izYolSol !== sol ||
+        izYolGen !== selaleGen ||
+        izYolUst !== plotUst ||
+        izYolYuk !== plotYuk ||
+        izYolPencere !== gorunenPencereM ||
+        izYolKip !== olcekKipi
+      ) {
+        izYolleriniGuncelle(sol, selaleGen, plotUst, plotYuk);
+      }
 
       ctx.save();
       ctx.beginPath();
       ctx.rect(sol, plotUst, selaleGen, plotYuk);
       ctx.clip();
 
-      if (olcekKipi === 'derinlik' && gecmis.boyut > 0 && sonSutunNo >= 0) {
+      if (olcekKipi === 'derinlik' && aracN > 0) {
         ctx.strokeStyle = C.aracCizgi;
         ctx.lineWidth = 1.15;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        let basladi = false;
-        let oncekiT = Number.NaN;
-        let sonAracY = Number.NaN;
-        for (let sira = 0; sira < gecmis.boyut; sira++) {
-          const idx = gecmis.dizin(sira);
-          const t = gecmis.zamanS[idx]!;
-          if (t < solTS || t > sagKenarTS + 1e-6) continue;
-          const d = gecmis.aracDerinlikM[idx]!;
-          if (!Number.isFinite(d) || (Number.isFinite(oncekiT) && t - oncekiT > boslukEsigi)) {
-            basladi = false;
-          }
-          if (!Number.isFinite(d)) continue;
-          const px = sol + ((t - solTS) / zamanPenceresiS) * selaleGen;
-          const py = degerdenPiksele(d, 0, gorunenPencereM, plotUst, plotYuk);
-          if (!basladi) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-          basladi = true;
-          oncekiT = t;
-          sonAracY = py;
-        }
-        ctx.stroke();
-        ctx.setLineDash([]);
-        if (Number.isFinite(sonAracY) && sonAracY > plotUst + 8 && sonAracY < plotAlt - 6) {
+        ctx.setLineDash(KESIK_ARAC);
+        yolCiz(ctx, aracX, aracY, aracBasla, aracN);
+        ctx.setLineDash(KESIK_YOK);
+        if (Number.isFinite(sonAracYOnbellek) && sonAracYOnbellek > plotUst + 8 && sonAracYOnbellek < plotAlt - 6) {
           ctx.fillStyle = C.aracCizgi;
           ctx.textAlign = 'right';
           ctx.textBaseline = 'bottom';
-          ctx.fillText('araç', sol + selaleGen - 4, sonAracY - 2);
+          ctx.fillText('araç', sol + selaleGen - 4, sonAracYOnbellek - 2);
         }
       }
 
-      // ---- 4. Taban izi (şelalenin üstüne bindirilir; düşük güvende kesikli/soluk) ----
-      if (gecmis.boyut > 0 && sonSutunNo >= 0) {
-        const tabanCiz = (dusukGuvenPass: boolean): void => {
-          // Önce gölge (yüksek kontrast), sonra parlak taban çizgisi
-          const turlar = dusukGuvenPass
-            ? [{ stil: C.tabanDusuk, kalinlik: 1.4, kesik: [4, 4] as number[] }]
-            : [
-                { stil: C.tabanGolge, kalinlik: 3.0, kesik: [] as number[] },
-                { stil: C.tabanIzi, kalinlik: 1.6, kesik: [] as number[] },
-              ];
-          for (const tur of turlar) {
-            ctx.strokeStyle = tur.stil;
-            ctx.lineWidth = tur.kalinlik;
-            ctx.setLineDash(tur.kesik);
-            ctx.beginPath();
-            let basladi = false;
-            let oncekiT = Number.NaN;
-            for (let sira = 0; sira < gecmis.boyut; sira++) {
-              const idx = gecmis.dizin(sira);
-              const t = gecmis.zamanS[idx]!;
-              if (t < solTS || t > sagKenarTS + 1e-6) continue;
-              const gecerli = gecmis.gecerli[idx]! === 1;
-              const m = gecmis.mesafeM[idx]!;
-              const guv = gecmis.guven[idx]!;
-              const dusuk = guv < GUVEN_DUSUK_ESIGI;
-              const bosluk = Number.isFinite(oncekiT) && t - oncekiT > boslukEsigi;
-              if (!gecerli || !Number.isFinite(m) || dusuk !== dusukGuvenPass || bosluk) {
-                basladi = false;
-                if (gecerli && Number.isFinite(m)) oncekiT = t;
-                else oncekiT = Number.NaN;
-                if (!gecerli || !Number.isFinite(m) || dusuk !== dusukGuvenPass) continue;
-              }
-              const aracD = gecmis.aracDerinlikM[idx]!;
-              const yDeger = olcekKipi === 'derinlik' && Number.isFinite(aracD) ? aracD + m : m;
-              const px = sol + ((t - solTS) / zamanPenceresiS) * selaleGen;
-              const py = degerdenPiksele(yDeger, 0, gorunenPencereM, plotUst, plotYuk);
-              if (!basladi) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-              basladi = true;
-              oncekiT = t;
-            }
-            ctx.stroke();
-          }
-          ctx.setLineDash([]);
-        };
-        tabanCiz(false);
-        tabanCiz(true);
+      if (tyN > 0) {
+        ctx.setLineDash(KESIK_YOK);
+        ctx.strokeStyle = C.tabanGolge;
+        ctx.lineWidth = 3.0;
+        yolCiz(ctx, tyX, tyY, tyBasla, tyN);
+        ctx.strokeStyle = C.tabanIzi;
+        ctx.lineWidth = 1.6;
+        yolCiz(ctx, tyX, tyY, tyBasla, tyN);
+      }
+      if (tdN > 0) {
+        ctx.strokeStyle = C.tabanDusuk;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash(KESIK_TABAN);
+        yolCiz(ctx, tdX, tdY, tdBasla, tdN);
+        ctx.setLineDash(KESIK_YOK);
       }
       ctx.restore();
 
@@ -1480,23 +1969,26 @@ panelBaslat(
       if (esik > 0) {
         const ex = Math.round(aSol + (Math.min(255, esik * kazanc) / 255) * aGen) + 0.5;
         ctx.strokeStyle = C.esikCizgi;
-        ctx.setLineDash([3, 3]);
+        ctx.setLineDash(KESIK_KISA);
         ctx.beginPath();
         ctx.moveTo(ex, plotUst);
         ctx.lineTo(ex, plotAlt);
         ctx.stroke();
-        ctx.setLineDash([]);
+        ctx.setLineDash(KESIK_YOK);
       }
 
-      if (gecmis.boyut > 0 && !p1dVeriYok) {
-        const sonIdx = gecmis.sonDizin();
-        const n = gecmis.ornekSayisi[sonIdx]!;
-        const profilMenzil = gecmis.profilMenzilM[sonIdx]!;
-        const aracD = gecmis.aracDerinlikM[sonIdx]!;
-        const dOfset = olcekKipi === 'derinlik' && Number.isFinite(aracD) ? aracD : 0;
-        const tabanOfset = sonIdx * gecmis.azamiOrnek;
+      const akapsamGoster = donduruldu ? !donukVeriYok : p1dRozetDurum !== 'veri_yok';
+      const seciliSonIdx = donduruldu ? donukSonIdx : p1dSonIdx;
+      const sonIdx = seciliSonIdx >= 0 ? seciliSonIdx : kaynak.sonDizin();
+      if (kaynak.boyut > 0 && sonIdx >= 0 && akapsamGoster) {
+        const n = kaynak.ornekSayisi[sonIdx]!;
+        const profilMenzil = kaynak.profilMenzilM[sonIdx]!;
+        const aracD = kaynak.aracDerinlikM[sonIdx]!;
+        const derinlikPozOk = olcekKipi === 'menzil' || Number.isFinite(aracD);
+        const dOfset = olcekKipi === 'derinlik' ? aracD : 0;
+        const tabanOfset = sonIdx * kaynak.azamiOrnek;
 
-        if (n > 0) {
+        if (n > 0 && derinlikPozOk) {
           ctx.save();
           ctx.beginPath();
           ctx.rect(aSol, plotUst, aGen, plotYuk);
@@ -1509,7 +2001,7 @@ panelBaslat(
           for (let i = 0; i < n; i++) {
             const rM = ((i + 0.5) / n) * profilMenzil + dOfset;
             const py = degerdenPiksele(rM, 0, gorunenPencereM, plotUst, plotYuk);
-            const ham = gecmis.profiller[tabanOfset + i]!;
+            const ham = kaynak.profiller[tabanOfset + i]!;
             const siddet = ekoSiddetUygula(ham, esik, kazanc);
             const px = aSol + ((siddet < 0 ? 0 : siddet) / 255) * (aGen - 2);
             if (i === 0) {
@@ -1530,7 +2022,7 @@ panelBaslat(
           for (let i = 0; i < n; i++) {
             const rM = ((i + 0.5) / n) * profilMenzil + dOfset;
             const py = degerdenPiksele(rM, 0, gorunenPencereM, plotUst, plotYuk);
-            const ham = gecmis.profiller[tabanOfset + i]!;
+            const ham = kaynak.profiller[tabanOfset + i]!;
             const siddet = ekoSiddetUygula(ham, esik, kazanc);
             const px = aSol + ((siddet < 0 ? 0 : siddet) / 255) * (aGen - 2);
             if (i === 0) ctx.moveTo(px, py);
@@ -1545,27 +2037,30 @@ panelBaslat(
             const ay = degerdenPiksele(aracD, 0, gorunenPencereM, plotUst, plotYuk);
             ctx.strokeStyle = C.aracCizgi;
             ctx.lineWidth = 1;
-            ctx.setLineDash([3, 3]);
+            ctx.setLineDash(KESIK_KISA);
             ctx.beginPath();
             ctx.moveTo(aSol, ay);
             ctx.lineTo(aSol + aGen, ay);
             ctx.stroke();
-            ctx.setLineDash([]);
+            ctx.setLineDash(KESIK_YOK);
           }
 
-          // Taban tespiti yatay işareti
-          if (p1dSonGecerli && p1dSonMesafeM !== null) {
-            const tDeger = olcekKipi === 'derinlik' && Number.isFinite(aracD) ? aracD + p1dSonMesafeM : p1dSonMesafeM;
+          // Taban tespiti yatay işareti (yalnız taban geçerliyse)
+          const sonGecerli = donduruldu ? donukSonGecerli : p1dSonGecerli;
+          const sonMesafe = donduruldu ? donukSonMesafeM : p1dSonMesafeM;
+          const sonGuv = donduruldu ? donukSonGuven : p1dSonGuven;
+          if (sonGecerli && sonMesafe !== null) {
+            const tDeger = olcekKipi === 'derinlik' ? aracD + sonMesafe : sonMesafe;
             const ty = degerdenPiksele(tDeger, 0, gorunenPencereM, plotUst, plotYuk);
-            const dusuk = p1dSonGuven < GUVEN_DUSUK_ESIGI;
+            const dusuk = sonGuv < GUVEN_DUSUK_ESIGI;
             ctx.strokeStyle = dusuk ? C.tabanDusuk : C.tabanIzi;
             ctx.lineWidth = 1.5;
-            if (dusuk) ctx.setLineDash([3, 3]);
+            if (dusuk) ctx.setLineDash(KESIK_KISA);
             ctx.beginPath();
             ctx.moveTo(aSol, ty);
             ctx.lineTo(aSol + aGen, ty);
             ctx.stroke();
-            ctx.setLineDash([]);
+            ctx.setLineDash(KESIK_YOK);
             // Sol kenarda küçük üçgen imi
             ctx.fillStyle = dusuk ? C.tabanDusuk : C.tabanIzi;
             ctx.beginPath();
@@ -1593,15 +2088,21 @@ panelBaslat(
       ctx.textAlign = 'right';
       ctx.fillText('255', aSol + aGen, plotAlt + 6);
 
-      // ---- 6. Dikey renk çubuğu (0 altta → 255 üstte; ham şiddet) ----
-      const rgbTablo = paletRgbTablosu(aktifPalet);
-      const grad = ctx.createLinearGradient(0, plotAlt, 0, plotUst);
-      for (let i = 0; i <= 16; i++) {
-        const frac = i / 16;
-        const c = rgbTablo[Math.round(frac * 255)]!;
-        grad.addColorStop(frac, `rgb(${c.r},${c.g},${c.b})`);
+      // ---- 6. Dikey renk çubuğu (0 altta → 255 üstte; ham şiddet; gradyan önbellekli) ----
+      if (p1dBarGrad === null || p1dBarPalet !== aktifPalet || p1dBarUst !== plotUst || p1dBarAlt !== plotAlt) {
+        const rgbTablo = paletRgbTablosu(aktifPalet);
+        const grad = ctx.createLinearGradient(0, plotAlt, 0, plotUst);
+        for (let i = 0; i <= 16; i++) {
+          const frac = i / 16;
+          const c = rgbTablo[Math.round(frac * 255)]!;
+          grad.addColorStop(frac, `rgb(${c.r},${c.g},${c.b})`);
+        }
+        p1dBarGrad = grad;
+        p1dBarPalet = aktifPalet;
+        p1dBarUst = plotUst;
+        p1dBarAlt = plotAlt;
       }
-      ctx.fillStyle = grad;
+      ctx.fillStyle = p1dBarGrad;
       ctx.fillRect(barSol, plotUst, barGen, plotYuk);
       ctx.strokeStyle = C.izgaraGuclu;
       ctx.strokeRect(barSol + 0.5, plotUst + 0.5, barGen, plotYuk);
@@ -1616,7 +2117,7 @@ panelBaslat(
         ctx.stroke();
       }
 
-      const barEtiketler = plotYuk >= 150 ? [255, 192, 128, 64, 0] : [255, 128, 0];
+      const barEtiketler = plotYuk >= 150 ? BAR_ETIKET_UZUN : BAR_ETIKET_KISA;
       ctx.fillStyle = C.metin3;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -1633,95 +2134,113 @@ panelBaslat(
           const yK = Math.round(py) + 0.5;
           ctx.strokeStyle = C.imlec;
           ctx.lineWidth = 1;
-          ctx.setLineDash([3, 3]);
+          ctx.setLineDash(KESIK_KISA);
           ctx.beginPath();
           ctx.moveTo(xK, plotUst);
           ctx.lineTo(xK, plotAlt);
           ctx.moveTo(sol, yK);
           ctx.lineTo(aSol + aGen, yK);
           ctx.stroke();
-          ctx.setLineDash([]);
+          ctx.setLineDash(KESIK_YOK);
         }
       }
     }
 
-    // ---- Veri boşluğu ("VERİ YOK · n s") ve hız güncellemesi ----
+    // ---- Veri boşluğu ("VERİ YOK · n s" / "TABAN YOK") ve hız güncellemesi ----
     function veriBosluguGuncelle(simdiMs: number): void {
-      if (calismaDurum === DURUM_DURAKLATILDI) return;
+      const dtMs = sonBoslukTickMs === null ? 0 : Math.max(0, Math.min(2000, simdiMs - sonBoslukTickMs));
+      sonBoslukTickMs = simdiMs;
 
-      const etkinZaman = (sonMs: number | null, sonSim: bigint | null): number => {
-        if (sonMs === null) return simdiMs;
-        const duvarGecen = Math.max(0, simdiMs - sonMs);
-        let simGecen = 0;
-        if (calismaDurum === DURUM_KOSUYOR && simTAlindi && sonSim !== null && simTNs >= sonSim) {
-          simGecen = Number(simTNs - sonSim) / 1e6;
-        }
-        return sonMs + Math.max(duvarGecen, simGecen);
-      };
-
-      // Ping1D veri boşluğu
-      const p1dSimdi = etkinZaman(p1dSonVeriMs, p1dSonSimNs);
-      const p1dBosluk = veriBosluguOlcutu(p1dSonVeriMs, p1dSimdi, p1dHiz.medyanAralikMs());
-      if (p1dBosluk.yok !== p1dVeriYok) {
-        p1dVeriYok = p1dBosluk.yok;
-        seritKirli = true;
+      // (a) Akış bekleniyor mu: bağlı ve canlı koşuyor ya da kayıtta oynatılıyor.
+      // Bağlantı koptuğunda, çalıştırma bittiğinde, durdurulduğunda ya da duraklatıldığında sayaçlar ilerlemez.
+      const akisBekleniyor = akisBekleniyorMu(!bayat(), calismaDurum, izlemeOynuyor, DURUM_KOSUYOR, DURUM_IZLEME);
+      if (akisBekleniyor) {
+        p1dBeklemeGecenMs += dtMs;
+        p360BeklemeGecenMs += dtMs;
       }
-      if (p1dBosluk.yok) {
-        p1dVeriYokCip.hidden = false;
-        const sn = Math.floor(p1dBosluk.gecenS);
-        yaz(p1dVeriYokCip, p1dSonVeriMs !== null && sn >= 1 ? `VERİ YOK · ${sn} s` : 'VERİ YOK');
-        p1dOkumaBlok.classList.add('veri-yok-soluk');
-        oPingHizi.ayarla('—');
-      } else {
-        p1dVeriYokCip.hidden = true;
-        p1dOkumaBlok.classList.remove('veri-yok-soluk');
-        const hz = p1dHiz.hizHz(simdiMs);
-        oPingHizi.ayarla(hz > 0 ? sayi(hz, 1) : '—');
+
+      // Ping1D: (a) akış beklentisi, (b) profil alımı, (c) taban geçerliliği ayrı değerlendirilir.
+      const p1dDurum = ping1dAkisDurumu({
+        akisBekleniyor,
+        beklemeGecenMs: p1dBeklemeGecenMs,
+        gozlenenAralikMs: p1dHiz.medyanAralikMs(),
+        profilGeldi: p1dProfilGeldi,
+        tabanGecerli: p1dSonGecerli,
+      });
+      if (p1dDurum.rozet !== p1dRozetDurum) {
+        p1dRozetDurum = p1dDurum.rozet;
+        if (!donduruldu) seritKirli = true;
+      }
+
+      if (!donduruldu) {
+        if (p1dDurum.rozet === 'veri_yok') {
+          p1dVeriYokCip.hidden = false;
+          const sn = Math.floor(p1dDurum.gecenS);
+          yaz(p1dVeriYokCip, p1dProfilGeldi && sn >= 1 ? `VERİ YOK · ${sn} s` : 'VERİ YOK');
+          p1dOkumaBlok.classList.add('veri-yok-soluk');
+          oPingHizi.ayarla('—');
+        } else if (p1dDurum.rozet === 'taban_yok') {
+          p1dVeriYokCip.hidden = false;
+          yaz(p1dVeriYokCip, 'TABAN YOK');
+          p1dOkumaBlok.classList.remove('veri-yok-soluk');
+          const hz = p1dHiz.hizHz(simdiMs);
+          oPingHizi.ayarla(hz > 0 ? sayi(hz, 1) : '—');
+        } else {
+          p1dVeriYokCip.hidden = true;
+          p1dOkumaBlok.classList.remove('veri-yok-soluk');
+          if (akisBekleniyor) {
+            const hz = p1dHiz.hizHz(simdiMs);
+            oPingHizi.ayarla(hz > 0 ? sayi(hz, 1) : '—');
+          } else {
+            oPingHizi.ayarla('—');
+          }
+        }
       }
 
       // Ping360 veri boşluğu (AB-304 (c): veri yokken "Satır hızı" son değerde kalmaz, "—" olur)
-      const p360Simdi = etkinZaman(p360SonVeriMs, p360SonSimNs);
-      const p360Bosluk = veriBosluguOlcutu(p360SonVeriMs, p360Simdi, p360Hiz.medyanAralikMs());
+      const p360Bosluk = akisVeriYokDurumu(akisBekleniyor, p360BeklemeGecenMs, p360Hiz.medyanAralikMs());
       if (p360Bosluk.yok) {
         p360VeriYokCip.hidden = false;
         const sn = Math.floor(p360Bosluk.gecenS);
-        const etiket = p360SonVeriMs !== null && sn >= 1 ? `VERİ YOK · ${sn} s` : 'VERİ YOK';
-        yaz(p360VeriYokCip, etiket);
+        yaz(p360VeriYokCip, p360VeriGeldi && sn >= 1 ? `VERİ YOK · ${sn} s` : 'VERİ YOK');
         p360OkumaBlok.classList.add('veri-yok-soluk');
         oSatirHizi.ayarla('—');
       } else {
         p360VeriYokCip.hidden = true;
         p360OkumaBlok.classList.remove('veri-yok-soluk');
-        const hz = p360Hiz.hizHz(simdiMs);
-        oSatirHizi.ayarla(hz > 0 ? sayi(hz, 1) : '—');
-        oSatirHizi.kok.title = `toplam ${tamsayi(p360SatirSayisi)} satır`;
+        if (akisBekleniyor) {
+          const hz = p360Hiz.hizHz(simdiMs);
+          oSatirHizi.ayarla(hz > 0 ? sayi(hz, 1) : '—');
+          oSatirHizi.kok.title = `toplam ${tamsayi(p360SatirSayisi)} satır`;
+        } else {
+          oSatirHizi.ayarla('—');
+        }
       }
 
-      // Taban haritası rozeti: hem Ping360 hem Ping1D yoksa uyarı göster
-      if (p360Bosluk.yok && p1dBosluk.yok) {
+      // Taban haritası rozeti: akış beklenirken hem Ping360 hem Ping1D yoksa uyarı göster
+      if (akisBekleniyor && p360Bosluk.yok && p1dDurum.veriYok) {
         haritaVeriYokCip.hidden = false;
-        const sn = Math.floor(Math.min(p360Bosluk.gecenS, p1dBosluk.gecenS));
-        yaz(haritaVeriYokCip, (p360SonVeriMs !== null || p1dSonVeriMs !== null) && sn >= 1 ? `VERİ YOK · ${sn} s` : 'VERİ YOK');
+        const sn = Math.floor(Math.min(p360Bosluk.gecenS, p1dDurum.gecenS));
+        yaz(haritaVeriYokCip, (p360VeriGeldi || p1dProfilGeldi) && sn >= 1 ? `VERİ YOK · ${sn} s` : 'VERİ YOK');
       } else {
         haritaVeriYokCip.hidden = true;
       }
 
-      // Veri kesildiğinde sim zamanı ilerliyorsa şelale sağa boşluk kaydırsın
-      if (
-        !donduruldu &&
-        calismaDurum === DURUM_KOSUYOR &&
-        simTAlindi &&
-        sonSutunNo >= 0 &&
-        simTS > sagKenarTS + 0.05
-      ) {
-        const dtSutun = zamanPenceresiS / SELALE_GEN;
-        const hedefSutun = Math.floor(simTS / dtSutun);
-        if (hedefSutun > sonSutunNo) {
-          const temizleSayi = Math.min(SELALE_GEN, hedefSutun - sonSutunNo);
-          for (let i = 1; i <= temizleSayi; i++) sutunSil(sonSutunNo + i);
-          sonSutunNo = hedefSutun;
-          sagKenarTS = simTS;
-          seritKirli = true;
+      // Gerçek veri kesintisinde sim zamanı ilerliyorsa şelale sağa boşluk kaydırsın (sağ kenar tek yönde ilerler).
+      // Kısa ping aralığı içinde sağ kenarı pingten önce ilerletmemek için kısa boşluk eşiği beklenir.
+      if (!donduruldu && akisBekleniyor && simTAlindi && sagSutunNo >= 0 && simTS > sagKenarTS + 0.05) {
+        const kisaEsik = kisaBoslukEsigiS(p1dSimAralik.ortalamaS(), zamanPenceresiS / SELALE_GEN);
+        if (!Number.isFinite(sonPingTS) || simTS - sonPingTS > kisaEsik) {
+          const hedefSutun = zamanSutunu(simTS, zamanPenceresiS, SELALE_GEN);
+          const adim = sagKenarIlerlet(sagSutunNo, hedefSutun, SELALE_GEN);
+          if (!adim.gecGeldi && adim.yeniSagSutunNo > sagSutunNo) {
+            const temizleSayi = Math.min(SELALE_GEN, adim.yeniSagSutunNo - sagSutunNo);
+            for (let i = 1; i <= temizleSayi; i++) sutunSil(sagSutunNo + i);
+            sagSutunNo = adim.yeniSagSutunNo;
+            sagKenarTS = Math.max(sagKenarTS, simTS);
+            izYolKirli = true;
+            seritKirli = true;
+          }
         }
       }
     }

@@ -107,3 +107,89 @@ Değiştirilmeyen dosyalar:
 - **Canlı tarayıcı doğrulaması (1440×900 ve 1280×720):** Üst şeritlerin (`.ust` + `.serit` + `.denetim` + `.acil-serit`) 1280 px genişlikte ikinci satıra sarıp sarmaması çalıştırma kimliği / uyarı metnine bağlıdır; sarma olursa üst sıranın payı `minmax(220px, 42fr)` kuralı gereği biraz azalır, dikey kaydırma yine oluşmaz ama fiili piksel yüksekliği tarayıcıda **doğrulanmadı**.
 - **Harita yakınlaştırma sınırlarının yönü:** `EN_YAKIN_GORUNUR_GENISLIK_M = 5` ve `EN_UZAK_GORUNUR_GENISLIK_M = 150` kısa kenara göre hesaplandı; geniş kartta yatay görünür genişlik kart en/boy oranıyla (~1,8–2×) daha geniştir.
 - **Derleme, katı TypeScript denetimi ve 189 test:** Hiçbir komut çalıştırılmadığı için **doğrulanmadı**.
+
+## Düzeltme turu (Sol incelemesi 2, 2026-12-13)
+
+> **Doğrulama durumu:** Kullanıcı talimatı gereği bu turda **hiçbir komut çalıştırılmamış ve hiçbir şey derlenmemiştir** (`npm run denetle`, `node arac/derle.mjs`, `npm test` ve canlı `ida_sim` / tarayıcı denemesi yapılmadı; **doğrulanmadı**). Yalnız izin verilen altı dosya düzenlendi; yasaklı dosyalara (`atis.ts`, `emniyet.ts`, `elle-kumanda.ts`, `gorev-yukle.ts`, `ortak/emniyet.ts`, `a3/emniyet-istek.ts`, `core/src/atis/`) açılmadı.
+
+### Bulgu başına yapılan değişiklikler
+
+1. **Ping1D profil menzili (simülatör pencere izleme kuralı):**
+   - **Simülatörden okunan kural ve satırlar:**
+     - `sim/sonar/include/ida/sonar/ayarlar.hpp:36, 72–76`: varsayılan `Ping1dAyar::oto_menzil_carpani = 1.5`, `Ping1dYapilandirmasi::scan_start = 0.0`, `scan_length = 5.0` m, `otomatik = true`.
+     - `sim/sonar/src/sonar_kumesi.cpp:72–73`: `kP1dAsgariMenzil = 0.5` m, `kP1dAzamiMenzil = 100.0` m.
+     - `sim/sonar/src/sonar_kumesi.cpp:866–889` (`ping1d_at`) ve `354, 384` (`ping1d_hesapla`): her ping gönderim anındaki `w.scan_start` ve `w.scan_length` ile örneklenir (`r = scan_start + (i + 0.5) * dr`, `dr = scan_length / kutu_sayisi`).
+     - `sim/sonar/src/sonar_kumesi.cpp:762–769` (`ping1d_menzil_guncelle`, `bekleyeni_topla` satır `799`'da çağrılır): mevcut ping tamamlandığında **bir sonraki** pingin penceresi güncellenir — `sonuc.mesafe` varsa `l = oto_menzil_carpani * *sonuc.mesafe`, yoksa `l = 2.0 * s.p1d.scan_length`, ardından `std::clamp(l, std::min(kP1dAsgariMenzil, hi), hi)` (`hi = kP1dAzamiMenzil - scan_start`).
+   - **Uygulama:** `web/src/paneller/sonar-eko-hesap.ts` içine `PING1D_ASGARI_MENZIL_M`, `PING1D_AZAMI_MENZIL_M`, `PING1D_YOK_CARPANI` ve `ping1dPencereIlerle()` eklendi (mevcut testler için `tahminiProfilMenzili` korundu). `web/src/paneller/sonar.ts` içinde `sonar/ping1d` dinleyicisi her pingin penceresini önceki pingin sonucundan gelen `sonrakiProfilMenzilM` (ilk pingde ve temizlik sonrasında `5,0 m`) ile izleyip `gecmis.profilMenzilM`'e yazar; geç gelen ping `sonrakiProfilMenzilM`'i ezmez. `p1dCiz()` dikey eksen başlığı `Menzil (m) (tahmini ölçek)` / `Derinlik (m) (tahmini ölçek)` yapıldı; `p1dKart.bas.title` ipucuna A3 kanalının pencere taşımadığı ve önceki pingten simülatör kuralıyla kestirildiği tek cümleyle yazıldı. Şelale (`p1dSutunuHazirla`), A-kapsamı (`p1dCiz`), taban izi (`izYolleriniGuncelle`) ve imleç (`imlecMetniGuncelle`) aynı `profilMenzilM` eşlemesini kullanır.
+2. **Kayıtta konuma gitme sırası ve derinlik kaynaklarının sıfırlanması:**
+   - **Sunucudan okunan olay sırası:** `sim/sunucu/src/izleme_surucu.cpp:434–446` (`arama_bitir`) ve `sim/a3/src/cekirdek.cpp:4098–4116, 4240–4299`: `izleme_isareti(arandi)` → `a.ozet` kanalları (`izleme_kare`) → `durum_yaz` → `izleme_isareti(ozet)` (`ozet_gonder` tüm durum kanallarını `BAYRAK.OZET` ile artan `kanal_id` sırasında yollar: önce `calistirma/durum`, ardından `fizik/durum`, `kart/durum`, `sonar/ping1d`) → en son `konum_olayi("arandi")`.
+   - **Uygulama:** Hem `web/src/paneller/sonar.ts` (`calistirma/durum` ve `olaylar` dinleyicileri, `tumunuTemizle`, `derinlikleriSifirla`) hem `web/src/paneller/sonar-harita.ts` (`calistirma/durum` ve `olaylar` dinleyicileri) izlemedeyken `BAYRAK.OZET` taşıyan `calistirma/durum` geldiğinde temizliği özet çerçevelerinden **önce** bir kez uygular ve `aramaOzetTemizSayac`'ı artırır; ardından gelen `arandi` olayı sayacı düşürüp yeni özeti silmeden geçer (`BAYRAK.OZET` göndermeyen sahte sunucu yolunda `aramaOzetTemizSayac === 0` iken `arandi` yedek temizliği sürdürür). `sonar.ts` temizlikte `derinlikleriSifirla()` ile `kartDerinlikM` ve `fizikDerinlikM`'i `NaN` yapar. **Poz yokken Derinlik kipi seçimi:** Araç derinliği bilinmeyen (`!Number.isFinite(aracD)`) pingler `Derinlik` kipinde şelale, taban izi, A-kapsamı ve otomatik menzil hesabında **çizilmez** (imleç `"veri yok"` yazar); ping halkada tutulduğundan `Menzil` kipine geçince normal görünür.
+3. **`VERİ YOK` ve `TABAN YOK` ölçütü:**
+   - `web/src/paneller/sonar-eko-hesap.ts`: `veriBosluguEsigiMs()`, `akisBekleniyorMu()`, `akisVeriYokDurumu()`, `ping1dAkisDurumu()` eklendi.
+   - `web/src/paneller/sonar.ts`: üç durum ayrı izlenir — (a) `akisBekleniyorMu(!bayat(), calismaDurum, izlemeOynuyor, ...)` (`izlemeOynuyor` `izleme_durumu` olaylarından ve ara bağlantıda `calistirma/durum.gerceklesen_carpan` / `t_ns` ilerlemesinden izlenir), (b) akış beklenirken biriken süre `p1dBeklemeGecenMs` / `p360BeklemeGecenMs` (yalnız `akisBekleniyor === true` iken artar; Ping1D profili veya geçerli dolu Ping360 satırı gelince sıfırlanır), (c) `p1dSonGecerli`. Çalıştırma bittiğinde, durdurulduğunda, duraklatıldığında (canlı ya da kayıt) veya bağlantı koptuğunda (`bayat()`) sayaç durur ve sonar rozetleri gizlenir. Profil gelirken taban geçersizse Ping1D rozeti `"TABAN YOK"` (`uyari` rengi) olur; şelale ve A-kapsamı çizilmeyi sürdürür, yalnız taban izi ve A-kapsamı taban işareti çizilmez.
+4. **Tek yönlü sağ kenar, geç gelen ping, kayan azami ve ayırmasız çizim döngüsü:**
+   - `web/src/paneller/sonar-eko-hesap.ts`: `sagKenarIlerlet()` (sağ kenar asla gerilemez; geç ping penceredeyse `gorunur = true`), `KayanAzami` (sabit bellekli tek yönlü azalan kuyruk; sıralı eklemede O(1), geç gelen pingde ikili aramayla yerleşim, `kirp()` ile pencereden çıkan azami).
+   - `web/src/paneller/sonar.ts`: `selaleArtirimliEkle()` geç gelen pingi sağ kenarı geriletmeden ve `selaleTamKirli` tetiklemeden yalnız kendi sütununa yazar; otomatik menzil `menzilKayanAzami` ve `derinlikKayanAzami` üzerinden `pencereGuncelle()` ve `sonar/ping1d` içinde baştan tarama yapmadan çalışır (`kayanAzamileriYenidenKur()` yalnız süre penceresi değişiminde / çözmede koşar). Çizim döngüsünde ayırma kaldırıldı: kesik çizgi ve renk çubuğu etiket dizileri modül sabitlerine alındı (`KESIK_*`, `BAR_ETIKET_*`), `p360BarGrad`, `p1dBarGrad`, `sonP360Halkalar` ve `metreCentiklerOnbellek` önbelleğe alındı; araç ve taban izi yolları `izYolleriniGuncelle()` + `yolCiz()` ile önceden ayrılmış `Float32Array`/`Uint8Array` tamponlarında önbelleğe alındı ve yalnız veri/ölçek/pencere/boyut değişince tek ≤ 900 sütunluk geçişte yenilenir.
+5. **`Dondur` tam anlık görüntü sabitlemesi:**
+   - `web/src/paneller/sonar-eko-hesap.ts`: `EkoGecmisHalkasi.kopyala()` eklendi.
+   - `web/src/paneller/sonar.ts`: `dondurBtn` tıklandığında `donukGecmis.kopyala(gecmis)` ve dondurulan anın sağ sütunu/zamanı/boşluk eşiği/son ping okuması sabitlenir; yeni pingler arka planda `gecmis` ve `KayanAzami`'ye yazılmayı sürdürür ama dondurulmuş ekrana (şelale, A-kapsamı, taban izi, okumalar, imleç) yansımaz. Fare hareketi ve palet/kazanç/eşik/kip değişimi `donukGecmis` üzerinden yeniden çizer. Çözülünce güncel veriden `kayanAzamileriYenidenKur()`, `pencereGuncelle()`, `p1dOkumalariYaz()`, `veriBosluguGuncelle()` ve tam şelale yeniden çizimi uygulanır.
+6. **İmleç ve çizim zaman↔sütun eşlemesi:**
+   - `web/src/paneller/sonar-eko-hesap.ts`: `zamanSutunu()`, `sutunMerkezX()`, `pikseldenSutuna()`, `sutunGeriS()`.
+   - `web/src/paneller/sonar.ts`: `sutunPingIndisi`, `sutunPingNo`, `sutunPingZamanS` dizileri `sutunYaz()` / `sutunSil()` / `selaleTamYenidenCiz()` ile güncellenir. Hem `izYolleriniGuncelle()` hem `imlecMetniGuncelle()` aynı sütun eşlemesini kullanır; boş sütunda imleç komşu pingten okumaz ve `"şiddet veri yok"` yazar.
+7. **Harita ilk canlı görev planı tek seferlik `Sığdır`:**
+   - `web/src/paneller/sonar-harita.ts`: `senaryoyuOku()` içinde ilk canlı plan (`!izlemedeMi() && noktalar.length > 0 && !ilkCanliPlanSigdirildi`) geldiğinde tek seferlik `sigdirAyarla()` uygulanır (`takipEt = false`, tuval henüz boyutlanmadıysa `ilkPlanSigdirBekliyor` ilk geçerli `ciz()` karesinde tamamlar). Sonraki `senaryo_yuklendi` olaylarında `varsayilanGorunumuSifirla` çağrılmaz ve görünüme dokunulmaz. Plan yokken varsayılan `≈ 70 m` görünüm sürer.
+8. **Geliştirme başlangıcında emekli panel çıktılarının temizlenmesi:**
+   - `web/arac/gelistir.mjs`: `emekliPanelCiktilariniTemizle()` eklendi ve başlangıçta `sayfalariKopyala()` öncesinde çağrılır; `dist/panel/` altında `PANELLER` listesinde olmayan `.html`, `.js`, `.map` dosyalarını siler (`parca/` ve `varlik/` alt dizinlerine dokunmaz).
+9. **Birim testleri (`web/test/sonar-eko-hesap.test.ts`):**
+   - Var olan testler korundu; 4 yeni test eklendi: Ping1D pencere izleme kuralı (ilk ping, önceki ping, geçersiz önceki ping, 0,5/100 m sınırları), `VERİ YOK` / `TABAN YOK` ölçütü (koşuyor/duraklatıldı/bitti/kopuk × profil geliyor/gelmiyor × taban geçerli/geçersiz), `KayanAzami` (sıralı ekleme, geç gelen büyük/küçük/orta ping, pencereden çıkan azami) ve zaman↔sütun eşlemesi + sağ kenarın gerilememesi + `EkoGecmisHalkasi.kopyala()`.
+
+### Kabul edilmeyen / kısmen uygulanan bulgular
+
+- Kabul edilmeyen bulgu yok; sekiz bulgunun tamamı uygulandı.
+- **Kısmi sınırlama (Bulgu 1):** Panel bir çalıştırmanın ortasında açılırsa, simülatörde `otomatik = false` (sabit pencere) ya da farklı `oto_menzil_carpani` kullanılıyorsa veya önceki ping `kayip` arızasıyla düşmüşse, A3 `yuk_ping1d` şeması pencere bilgisini taşımadığı için panelin kestirdiği pencere simülatörün gerçek `scan_length` değerinden sapabilir (bir sonraki geçerli pingde yeniden yakınsar). Ayrıca sahte A3 sunucusu (`web/arac/sahte-a3/dunya.ts:1526`) hâlâ anlık `1,5 × irtifa` kullanır; bu dosyaya kapsam gereği dokunulmadı.
+
+### Emin olunmayan ve doğrulanmayan noktalar
+
+- **Derleme, katı TypeScript denetimi (`npm run denetle`, `node arac/derle.mjs`) ve birim testleri (`npm test` — var olan 189 test + yeni testler):** Hiçbir komut çalıştırılmadığı için **doğrulanmadı**.
+- **Kayıtta konuma gitme canlı doğrulaması (`izleme/ara` duraklatılmış ve oynarken):** `izleme_surucu.cpp` ve `cekirdek.cpp` okunarak `BAYRAK.OZET` sırası doğrulandı, ancak gerçek `ida_sim` kaydıyla canlı **doğrulanmadı**.
+- **`VERİ YOK` / `TABAN YOK` canlı senaryo ve arıza enjeksiyonu doğrulaması:** Yüzeyde, duraklatmada, koşu bitişinde, kopmada ve `kayip` arızasında tarayıcıda **doğrulanmadı**.
+- **4× hızda ve 5 dk geçmişte çizim başarımı / bellek profili:** Tarayıcı performans araçlarıyla **doğrulanmadı**.
+- **Dikey eksen başlığı (`Menzil (m) (tahmini ölçek)`) 1280×720 sığması:** `plotYuk < 165` iken 9 px yazı tipine geçildi, ancak tarayıcıda piksel ölçümüyle **doğrulanmadı**.
+
+## Şelale boş sütun düzeltmesi (2026-12-13)
+
+> **Doğrulama durumu:** Kullanıcı talimatı gereği bu düzeltmede **hiçbir komut çalıştırılmamış ve hiçbir şey derlenmemiştir** (`npm run denetle`, `node arac/derle.mjs`, `npm test` ve canlı `ida_sim` / tarayıcı denemesi yapılmadı; **doğrulanmadı**). Yalnız izin verilen dört dosya düzenlendi; yasaklı dosyalara (`atis.ts`, `emniyet.ts`, `elle-kumanda.ts`, `gorev-yukle.ts`, `ortak/emniyet.ts`, `a3/emniyet-istek.ts`) açılmadı.
+
+### Kök neden ve ölçüt gerekçesi
+
+Canlı koşuda (2× hız, 60 s pencere) tek sütunluk koyu dikey çizgilerin başlıca nedenleri:
+1. `veriBosluguGuncelle()` içindeki `simTS > sagKenarTS + 0.05` koşulu, `calistirma/durum` çerçeveleriyle şelale sağ kenarını (`sagSutunNo`) son pingten önce ilerletip ara sütunları `sutunSil()` ile temizliyordu; ardından gelen `selaleArtirimliEkle()` ise önceki pingin sütunu yerine `sagSutunNo` ile karşılaştırdığından (ve `yeniSutun < sagSutunNo` durumunda `sagKenarIlerlet` onu geç ping saydığından, `yeniSutun === sagSutunNo` durumunda ise yalnız son sütunu yazdığından) aradaki boş sütunlar kalıcı koyu çizgi olarak kalıyordu.
+2. Önceki boşluk eşiği (`p1dBoslukEsigiS`) duvar saati (`HizIzleyici`) tabanlıydı; 2×/4× sim hızında sim zamanı ping aralığından sapıyor ve tam yeniden çizimdeki `col - 12` sınırı da 30 s pencerede kısa aralıkları eksik bırakabiliyordu.
+
+**Yeni kısa boşluk ölçütü:**
+- $\text{esikS} = \min\big(1{,}0\text{ s},\; \max(3 \times \text{gözlenen ortalama ping aralığı},\; 2 \times \text{sütun süresi})\big)$.
+- Gerekçe: $3 \times$ sim zamanı ortalama ping aralığı normal ritimdeki yuvarlama / seyreltme / toplu gelme sıçramalarını (1×, 2×, 4× hızda aynı biçimde) kapsar; $2 \times$ sütun süresi yüksek ping hızında ya da ilk ping çiftinde tek sütun atlamasını kapatır; $1{,}0\text{ s}$ üst sınırı gerçek sensör kesintisinin (arıza, `kayip`, duraklatma) asla doldurulmamasını güvence altına alır. Doldurma yalnız kısa aralıkta, önceki yazılmış pingin sütunundan yeni pingin sütununa kadar yeni pingin profiliyle uygulanır; `VERİ YOK` / `TABAN YOK` ölçütü ve rozeti değiştirilmedi.
+
+### Ne değişti
+
+- **`web/src/paneller/sonar-eko-hesap.ts`:**
+  - Sabitler: `KISA_BOSLUK_PING_CARPAN = 3`, `KISA_BOSLUK_SUTUN_CARPAN = 2`, `KISA_BOSLUK_UST_SINIR_S = 1.0`.
+  - Saf işlevler ve türler: `kisaBoslukEsigiS()`, `ikiPingArasiKisaMi()`, `selaleDoldurmaAraligi()` (`SelaleDoldurmaAraligi`).
+  - `PingAralikOrtalamasi`: sim zamanı tabanlı, sabit bellekli (16 örnek, döngüde ayırmasız) kayan ortalama ping aralığı izleyicisi; `> 1,0 s` kesintileri dışlar.
+- **`web/src/paneller/sonar.ts`:**
+  - `sonYazilanSutunNo`, `p1dSimAralik`, `tamCizimAralik` eklendi; eski duvar saati tabanlı `p1dBoslukEsigiS()` ve `donukBoslukEsigiS` kaldırıldı.
+  - `selaleArtirimliEkle()`: sağ kenar (`sagSutunNo`) ile son yazılmış sıralı ping sütununu (`sonYazilanSutunNo`) ayırdı; doldurulacak aralığı `selaleDoldurmaAraligi()` ile hesaplar, sağ kenar gerilemeden (`sagKenarIlerlet`) kısa boşlukları yeni pingin profiliyle doldurur, uzun kesintilerde ara sütunları `sutunSil()` ile boş bırakır, geç gelen pingi yalnız kendi sütununa yazar. Uzun pencerede aynı sütuna düşen birden çok pingde son pingin yazılması korundu.
+  - `selaleTamYenidenCiz()`: `EkoGecmisHalkasi` (canlı `gecmis` ya da `donukGecmis`) üzerinden `tamCizimAralik` + `selaleDoldurmaAraligi()` ile artımlı çizimle aynı kuralı uygular ve `sonYazilanSutunNo`'yu eşler; pencere/ölçek/palet/kazanç/eşik değişimi ve `Dondur` görüntüsü kaydırmalı çizimle aynı sütunları üretir.
+  - `sonar/ping1d` dinleyicisi: sıralı pinglerde `p1dSimAralik.ekle()` ile sim zamanı ortalamasını günceller; `selaleTamKirli` zaten etkinse eski sütun ölçeğiyle artımlı yazım yapmaz.
+  - `veriBosluguGuncelle()` ve `dondurBtn` çözme yolu: `simTS` ile boş sütun kaydırması yalnız `simTS - sonPingTS > kisaBoslukEsigiS(...)` iken (gerçek veri kesintisinde) sağ kenarı ilerletir; `VERİ YOK` / `TABAN YOK` ölçütü ve rozeti değişmedi.
+  - `izYolleriniGuncelle()`: doldurulmuş sütunlarda (`col !== pingCol`) geçerli taban/araç izinin sürekliliğini korur, geçersiz ya da boş sütunda ve `> KISA_BOSLUK_UST_SINIR_S` boşlukta izi keser; imleç okuması (`imlecMetniGuncelle`) doldurulmuş sütunda o sütuna yazılan pingin şiddetini, boş sütunda `"veri yok"` göstermeyi sürdürür.
+  - `seritTemizle()`: `sonYazilanSutunNo` ve `p1dSimAralik` sıfırlandı.
+- **`web/test/sonar-eko-hesap.test.ts`:**
+  - Yeni birim testi (`şelale kısa boşluk ölçütü ve doldurulacak sütun aralığı`): `kisaBoslukEsigiS`, `ikiPingArasiKisaMi` (3× ortalama, 2× sütun, 1 s üst sınırı, 0/geçersiz), `selaleDoldurmaAraligi` (ilk ping, 0 ve 1 sütun aralığı, 2–3 sütun kısa süre, sol pencere kırpması, uzun süre, geç gelen ping) ve `PingAralikOrtalamasi`.
+
+### Emin olunmayan ve doğrulanmayan noktalar
+
+- **Derleme, katı TypeScript denetimi ve 193+ birim testi:** Hiçbir komut çalıştırılmadığı için **doğrulanmadı**.
+- **Canlı 2× ve 1× koşuda görsel doğrulama:** Gerçek `ida_sim` akışında (dalış, düz seyir, `kayip` arızası, duraklatma ve `Dondur` + pencere değişimi) tarayıcıda **doğrulanmadı**.
+- **İlk iki ping arasındaki ilk aralık (30 s pencere):** Çalıştırmanın en başındaki ilk iki pingde `PingAralikOrtalamasi` henüz boş (`0`) olduğundan eşik `2 × sütun süresi` (`≈ 0,067 s`, 30 s pencerede) olur; ilk iki ping bundan seyrek gelirse yalnız ilk aralıkta doldurma yapılmaz, 3. pingten itibaren gözlenen ortalama devreye girer.
+- **Sıcak hız değişimi (ör. 20 Hz → 4 Hz):** Kayan ortalama 16 örnekli olduğundan ping hızı aniden 4×–5× yavaşlarsa yeni aralığın ortalamaya oturması birkaç ping sürebilir ve geçiş anında kısa bir boşluk kalabilir.

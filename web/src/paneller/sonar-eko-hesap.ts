@@ -33,8 +33,13 @@ export const GUVEN_DUSUK_ESIGI = 0.5;
  */
 export const VARSAYILAN_OTO_MENZIL_CARPANI = 1.5;
 
-/** İlk geçerli dibe mesafe gelmeden önce kullanılan varsayılan Ping1D profil menzili (m). */
+/** İlk geçerli dibe mesafe gelmeden önce kullanılan varsayılan Ping1D profil menzili (m; `ayarlar.hpp:74`). */
 export const VARSAYILAN_PROFIL_MENZIL_M = 5.0;
+
+/** Ping1D otomatik tarama penceresi alt/üst sınırları ve yankısız genişletme çarpanı (`sonar_kumesi.cpp:72-73, 766`). */
+export const PING1D_ASGARI_MENZIL_M = 0.5;
+export const PING1D_AZAMI_MENZIL_M = 100.0;
+export const PING1D_YOK_CARPANI = 2.0;
 
 /** Ping1D profilindeki azami örnek sayısı (A3 katalogu `yuk_ping1d.profil`). */
 export const PING1D_AZAMI_ORNEK = 200;
@@ -43,6 +48,11 @@ export const PING1D_AZAMI_ORNEK = 200;
 export const VERI_BOSLUGU_CARPAN = 4;
 export const VERI_BOSLUGU_EN_AZ_MS = 1500;
 export const VERI_BOSLUGU_EN_COK_MS = 6000;
+
+/** Şelale kısa boşluk doldurma varsayılanları (s). */
+export const KISA_BOSLUK_PING_CARPAN = 3;
+export const KISA_BOSLUK_SUTUN_CARPAN = 2;
+export const KISA_BOSLUK_UST_SINIR_S = 1.0;
 
 export interface Rgb {
   readonly r: number;
@@ -54,6 +64,63 @@ export interface VeriBosluguSonucu {
   readonly yok: boolean;
   readonly gecenS: number;
   readonly esikMs: number;
+}
+
+export type Ping1dRozetTuru = 'gizli' | 'veri_yok' | 'taban_yok';
+
+export interface Ping1dAkisDurumGirdisi {
+  /** Akış bekleniyor mu (bağlı ve canlı koşuyor ya da kayıtta oynatılıyor). */
+  readonly akisBekleniyor: boolean;
+  /** Akış beklenirken son profil alımından beri biriken süre (ms). */
+  readonly beklemeGecenMs: number;
+  /** Gözlenen medyan profil aralığı (ms); bilinmiyorsa 0. */
+  readonly gozlenenAralikMs: number;
+  /** Bu çalıştırma/bölümde en az bir profil alındı mı. */
+  readonly profilGeldi: boolean;
+  /** Son alınan pingin taban tespiti geçerli mi. */
+  readonly tabanGecerli: boolean;
+  readonly carpan?: number;
+  readonly enAzMs?: number;
+  readonly enCokMs?: number;
+}
+
+export interface Ping1dAkisDurumSonucu {
+  readonly rozet: Ping1dRozetTuru;
+  readonly veriYok: boolean;
+  readonly tabanYok: boolean;
+  readonly gecenS: number;
+  readonly esikMs: number;
+}
+
+export interface Ping1dPencereAdimi {
+  /** Bu pingin profilinin örneklenmiş olduğu tarama penceresi uzunluğu (m). */
+  readonly buPingPencereM: number;
+  /** Bu pingin sonucuna göre bir sonraki ping için güncellenmiş pencere uzunluğu (m). */
+  readonly sonrakiPencereM: number;
+}
+
+export interface SagKenarAdimi {
+  /** Tek yönde ilerleyen yeni sağ kenar sütun numarası (asla gerilemez). */
+  readonly yeniSagSutunNo: number;
+  /** Gelen sütun sağ kenardan eski mi (geç gelen ping). */
+  readonly gecGeldi: boolean;
+  /** Gelen sütun görünür şelale penceresi içinde mi. */
+  readonly gorunur: boolean;
+  /** Tam temizlik gerektiren büyük ileri sıçrama mı (`yeni - eski >= selaleGen`). */
+  readonly pencereAsti: boolean;
+}
+
+export interface SelaleDoldurmaAraligi {
+  /** Yeni pingin profilinin yazılacağı ilk mutlak sütun numarası (dahil). */
+  readonly basSutunNo: number;
+  /** Yeni pingin profilinin yazılacağı son mutlak sütun numarası (dahil; yeni pingin kendi sütunu). */
+  readonly sonSutunNo: number;
+  /** Önceki pingle arada en az bir boş sütun dolduruldu mu (`basSutunNo < sonSutunNo`). */
+  readonly dolduruldu: boolean;
+  /** İki ping arası sürenin kısa boşluk ölçütüne uyup uymadığı. */
+  readonly kisaBosluk: boolean;
+  /** Uygulanan kısa boşluk eşiği (s). */
+  readonly esikS: number;
 }
 
 export const PALET_ADLARI: Readonly<Record<EkoPaletAdi, string>> = {
@@ -263,6 +330,17 @@ export function otomatikMenzilPenceresi(
   return mevcutPencereM;
 }
 
+/** Gözlenen aralığa göre veri boşluğu eşiğini (ms) hesaplar. */
+export function veriBosluguEsigiMs(
+  gozlenenAralikMs = 0,
+  carpan = VERI_BOSLUGU_CARPAN,
+  enAzMs = VERI_BOSLUGU_EN_AZ_MS,
+  enCokMs = VERI_BOSLUGU_EN_COK_MS,
+): number {
+  const hamEsik = Number.isFinite(gozlenenAralikMs) && gozlenenAralikMs > 0 ? gozlenenAralikMs * carpan : enAzMs;
+  return Math.max(enAzMs, Math.min(enCokMs, hamEsik));
+}
+
 /**
  * Veri boşluğu ölçütü: son geçerli pingten beri geçen süre, gözlenen ping aralığının
  * `carpan` katını (ve en az `enAzMs`, en çok `enCokMs`) aştıysa `yok = true` döner.
@@ -275,8 +353,7 @@ export function veriBosluguOlcutu(
   enAzMs = VERI_BOSLUGU_EN_AZ_MS,
   enCokMs = VERI_BOSLUGU_EN_COK_MS,
 ): VeriBosluguSonucu {
-  const hamEsik = Number.isFinite(gozlenenAralikMs) && gozlenenAralikMs > 0 ? gozlenenAralikMs * carpan : enAzMs;
-  const esikMs = Math.max(enAzMs, Math.min(enCokMs, hamEsik));
+  const esikMs = veriBosluguEsigiMs(gozlenenAralikMs, carpan, enAzMs, enCokMs);
   if (sonVeriMs === null || !Number.isFinite(sonVeriMs) || !Number.isFinite(simdiMs)) {
     return { yok: true, gecenS: 0, esikMs };
   }
@@ -286,6 +363,71 @@ export function veriBosluguOlcutu(
     gecenS: gecenMs / 1000,
     esikMs,
   };
+}
+
+/**
+ * Akış bekleniyor mu? Yalnız bağlantı kuruluyken ve ya canlı çalıştırma `kosuyor`
+ * durumundayken ya da kayıttan izleme oynatılıyorken `true` döner.
+ */
+export function akisBekleniyorMu(
+  bagli: boolean,
+  calismaDurum: number,
+  izlemeOynuyor: boolean,
+  durumKosuyor: number,
+  durumIzleme: number,
+): boolean {
+  if (!bagli) return false;
+  if (calismaDurum === durumKosuyor) return true;
+  return calismaDurum === durumIzleme && izlemeOynuyor;
+}
+
+/**
+ * Akış beklenirken biriken süreye göre veri yokluğu ölçütü (Ping360 ve ortak kontrol).
+ * Akış beklenmiyorsa (duraklatıldı, bitti, durduruldu, kopuk) `yok = false` döner.
+ */
+export function akisVeriYokDurumu(
+  akisBekleniyor: boolean,
+  beklemeGecenMs: number,
+  gozlenenAralikMs = 0,
+  carpan = VERI_BOSLUGU_CARPAN,
+  enAzMs = VERI_BOSLUGU_EN_AZ_MS,
+  enCokMs = VERI_BOSLUGU_EN_COK_MS,
+): VeriBosluguSonucu {
+  const esikMs = veriBosluguEsigiMs(gozlenenAralikMs, carpan, enAzMs, enCokMs);
+  const gecenMs = Number.isFinite(beklemeGecenMs) && beklemeGecenMs > 0 ? beklemeGecenMs : 0;
+  return {
+    yok: akisBekleniyor && gecenMs >= esikMs,
+    gecenS: gecenMs / 1000,
+    esikMs,
+  };
+}
+
+/**
+ * Ping1D rozet ölçütü: üç durumu ayrı izler — akış beklentisi, profil alımı ve taban geçerliliği.
+ * - Akış beklenmiyorsa rozet gizlenir.
+ * - Akış bekleniyor ve profil alımı eskidiyse: `'veri_yok'`.
+ * - Akış bekleniyor, profil taze ama taban tespiti geçersizse: `'taban_yok'`.
+ * - Aksi: `'gizli'`.
+ */
+export function ping1dAkisDurumu(girdi: Ping1dAkisDurumGirdisi): Ping1dAkisDurumSonucu {
+  const esikMs = veriBosluguEsigiMs(
+    girdi.gozlenenAralikMs,
+    girdi.carpan ?? VERI_BOSLUGU_CARPAN,
+    girdi.enAzMs ?? VERI_BOSLUGU_EN_AZ_MS,
+    girdi.enCokMs ?? VERI_BOSLUGU_EN_COK_MS,
+  );
+  const gecenMs = Number.isFinite(girdi.beklemeGecenMs) && girdi.beklemeGecenMs > 0 ? girdi.beklemeGecenMs : 0;
+  const gecenS = gecenMs / 1000;
+  if (!girdi.akisBekleniyor) {
+    return { rozet: 'gizli', veriYok: false, tabanYok: false, gecenS, esikMs };
+  }
+  if (gecenMs >= esikMs) {
+    return { rozet: 'veri_yok', veriYok: true, tabanYok: false, gecenS, esikMs };
+  }
+  if (girdi.profilGeldi && !girdi.tabanGecerli) {
+    return { rozet: 'taban_yok', veriYok: false, tabanYok: true, gecenS, esikMs };
+  }
+  return { rozet: 'gizli', veriYok: false, tabanYok: false, gecenS, esikMs };
 }
 
 /** Görüntü kazancı ve eşiği uygular (yalnız gösterim). Eşik altındaysa -1 (zemin), aksi [0, 255]. */
@@ -371,12 +513,224 @@ export function tahminiProfilMenzili(
   carpan = VARSAYILAN_OTO_MENZIL_CARPANI,
 ): number {
   if (mesafeM !== null && Number.isFinite(mesafeM) && mesafeM > 0 && Number.isFinite(carpan) && carpan > 0) {
-    return Math.max(0.5, Math.min(100, mesafeM * carpan));
+    return Math.max(PING1D_ASGARI_MENZIL_M, Math.min(PING1D_AZAMI_MENZIL_M, mesafeM * carpan));
   }
   if (Number.isFinite(oncekiMenzilM) && oncekiMenzilM > 0) {
-    return Math.max(0.5, Math.min(100, oncekiMenzilM));
+    return Math.max(PING1D_ASGARI_MENZIL_M, Math.min(PING1D_AZAMI_MENZIL_M, oncekiMenzilM));
   }
   return VARSAYILAN_PROFIL_MENZIL_M;
+}
+
+/**
+ * Simülatördeki Ping1D tarama penceresi kuralı (`sonar_kumesi.cpp:762-769`, `866-885`; `ayarlar.hpp:36, 73-75`):
+ * - Mevcut ping, gönderim anındaki pencere uzunluğuyla (`mevcutPencereM`; ilk pingde `5,0 m`) örneklenmiştir.
+ * - Sonraki pingin penceresi bu pingin sonucundan güncellenir:
+ *   - Taban tespiti geçerliyse: `clamp(carpan * mesafeM, 0,5, 100)`.
+ *   - Taban tespiti geçersizse (yankı/taban yok): `clamp(2,0 * buPingPencereM, 0,5, 100)`.
+ */
+export function ping1dPencereIlerle(
+  mevcutPencereM: number,
+  tabanGecerli: boolean,
+  mesafeM: number | null,
+  carpan = VARSAYILAN_OTO_MENZIL_CARPANI,
+): Ping1dPencereAdimi {
+  const buPingPencereM =
+    Number.isFinite(mevcutPencereM) && mevcutPencereM > 0
+      ? Math.max(PING1D_ASGARI_MENZIL_M, Math.min(PING1D_AZAMI_MENZIL_M, mevcutPencereM))
+      : VARSAYILAN_PROFIL_MENZIL_M;
+  const hamSonraki =
+    tabanGecerli && mesafeM !== null && Number.isFinite(mesafeM) && mesafeM >= 0 && Number.isFinite(carpan) && carpan > 0
+      ? carpan * mesafeM
+      : PING1D_YOK_CARPANI * buPingPencereM;
+  const sonrakiPencereM = Math.max(PING1D_ASGARI_MENZIL_M, Math.min(PING1D_AZAMI_MENZIL_M, hamSonraki));
+  return { buPingPencereM, sonrakiPencereM };
+}
+
+/** `tS` (s) zaman damgasının şelaledeki mutlak tam sayı sütun numarası. */
+export function zamanSutunu(tS: number, zamanPenceresiS: number, selaleGenSutun: number): number {
+  if (
+    !Number.isFinite(tS) ||
+    !Number.isFinite(zamanPenceresiS) ||
+    zamanPenceresiS <= 0 ||
+    !Number.isFinite(selaleGenSutun) ||
+    selaleGenSutun <= 0
+  ) {
+    return -1;
+  }
+  return Math.floor(tS / (zamanPenceresiS / selaleGenSutun));
+}
+
+/**
+ * Şelale sağ kenarını tek yönde ilerletir: `gelenSutunNo < mevcutSagSutunNo` ise
+ * sağ kenar GERİLEMEZ (`gecGeldi = true`), görünür penceredeyse yalnız kendi sütununa yazılır.
+ */
+export function sagKenarIlerlet(
+  mevcutSagSutunNo: number,
+  gelenSutunNo: number,
+  selaleGenSutun: number,
+): SagKenarAdimi {
+  if (gelenSutunNo < 0 || selaleGenSutun <= 0) {
+    return { yeniSagSutunNo: mevcutSagSutunNo, gecGeldi: false, gorunur: false, pencereAsti: false };
+  }
+  if (mevcutSagSutunNo < 0) {
+    return { yeniSagSutunNo: gelenSutunNo, gecGeldi: false, gorunur: true, pencereAsti: false };
+  }
+  if (gelenSutunNo < mevcutSagSutunNo) {
+    const solSutunNo = mevcutSagSutunNo - selaleGenSutun + 1;
+    return {
+      yeniSagSutunNo: mevcutSagSutunNo,
+      gecGeldi: true,
+      gorunur: gelenSutunNo >= solSutunNo,
+      pencereAsti: false,
+    };
+  }
+  return {
+    yeniSagSutunNo: gelenSutunNo,
+    gecGeldi: false,
+    gorunur: true,
+    pencereAsti: gelenSutunNo - mevcutSagSutunNo >= selaleGenSutun,
+  };
+}
+
+/**
+ * İki ardışık ping arasındaki kısa boşluk doldurma eşiğini (s) hesaplar:
+ * `min(ustSinirS, max(3 × ortalamaPingAraligiS, 2 × sutunSuresiS))`.
+ * Geçersiz ya da ≤ 0 girdiler 0 olarak ele alınır; üst sınır varsayılan 1,0 s'dir.
+ */
+export function kisaBoslukEsigiS(
+  ortalamaPingAraligiS: number,
+  sutunSuresiS: number,
+  ustSinirS = KISA_BOSLUK_UST_SINIR_S,
+  pingCarpan = KISA_BOSLUK_PING_CARPAN,
+  sutunCarpan = KISA_BOSLUK_SUTUN_CARPAN,
+): number {
+  const ust = Number.isFinite(ustSinirS) && ustSinirS > 0 ? ustSinirS : 0;
+  const pingTerim =
+    Number.isFinite(ortalamaPingAraligiS) && ortalamaPingAraligiS > 0 && Number.isFinite(pingCarpan) && pingCarpan > 0
+      ? ortalamaPingAraligiS * pingCarpan
+      : 0;
+  const sutunTerim =
+    Number.isFinite(sutunSuresiS) && sutunSuresiS > 0 && Number.isFinite(sutunCarpan) && sutunCarpan > 0
+      ? sutunSuresiS * sutunCarpan
+      : 0;
+  return Math.min(ust, Math.max(pingTerim, sutunTerim));
+}
+
+/**
+ * İki ping arasındaki sürenin (`aralikS`, s) kısa boşluk ölçütüne uyup uymadığını döndürür:
+ * `0 <= aralikS <= min(ustSinirS, max(3 × ortalamaPingAraligiS, 2 × sutunSuresiS))`.
+ */
+export function ikiPingArasiKisaMi(
+  aralikS: number,
+  ortalamaPingAraligiS: number,
+  sutunSuresiS: number,
+  ustSinirS = KISA_BOSLUK_UST_SINIR_S,
+): boolean {
+  if (!Number.isFinite(aralikS) || aralikS < 0) return false;
+  const esikS = kisaBoslukEsigiS(ortalamaPingAraligiS, sutunSuresiS, ustSinirS);
+  if (esikS <= 0) return false;
+  return aralikS <= esikS + 1e-12;
+}
+
+/**
+ * Şelaleye yazılacak yeni ping için doldurulacak mutlak sütun aralığını (`[basSutunNo, sonSutunNo]`) hesaplar.
+ *
+ * - İlk ping (`oncekiSutunNo < 0` veya önceki zaman yok): doldurma yok, yalnız kendi sütunu.
+ * - Geç gelen ping (`yeniPingTS < oncekiPingTS` veya `yeniSutunNo < oncekiSutunNo`): doldurma yok, yalnız kendi sütunu.
+ * - Aynı sütun veya bitişik sütun (`yeniSutunNo <= oncekiSutunNo + 1`): arada boş sütun yok, doldurma yok.
+ * - Arada boş sütun varsa (`yeniSutunNo >= oncekiSutunNo + 2`) ve süre kısa boşluk ölçütüne uyuyorsa:
+ *   `[max(oncekiSutunNo + 1, enSolSutunNo), yeniSutunNo]` aralığı yeni pingin profiliyle doldurulur.
+ * - Süre ölçütten uzunsa (gerçek veri kesintisi): aradaki sütunlar boş kalır, yalnız yeni pingin sütunu yazılır.
+ */
+export function selaleDoldurmaAraligi(
+  oncekiSutunNo: number,
+  oncekiPingTS: number,
+  yeniSutunNo: number,
+  yeniPingTS: number,
+  ortalamaPingAraligiS: number,
+  sutunSuresiS: number,
+  enSolSutunNo?: number,
+): SelaleDoldurmaAraligi {
+  const esikS = kisaBoslukEsigiS(ortalamaPingAraligiS, sutunSuresiS);
+  if (!Number.isFinite(yeniSutunNo) || yeniSutunNo < 0) {
+    return { basSutunNo: -1, sonSutunNo: -1, dolduruldu: false, kisaBosluk: false, esikS };
+  }
+  if (
+    !Number.isFinite(oncekiSutunNo) ||
+    oncekiSutunNo < 0 ||
+    !Number.isFinite(oncekiPingTS) ||
+    !Number.isFinite(yeniPingTS)
+  ) {
+    return { basSutunNo: yeniSutunNo, sonSutunNo: yeniSutunNo, dolduruldu: false, kisaBosluk: false, esikS };
+  }
+  if (yeniPingTS < oncekiPingTS || yeniSutunNo < oncekiSutunNo) {
+    return { basSutunNo: yeniSutunNo, sonSutunNo: yeniSutunNo, dolduruldu: false, kisaBosluk: false, esikS };
+  }
+  const aralikS = yeniPingTS - oncekiPingTS;
+  const kisa = ikiPingArasiKisaMi(aralikS, ortalamaPingAraligiS, sutunSuresiS);
+  if (yeniSutunNo <= oncekiSutunNo + 1 || !kisa) {
+    return { basSutunNo: yeniSutunNo, sonSutunNo: yeniSutunNo, dolduruldu: false, kisaBosluk: kisa, esikS };
+  }
+  let bas = oncekiSutunNo + 1;
+  if (enSolSutunNo !== undefined && Number.isFinite(enSolSutunNo)) {
+    const sol = Math.floor(enSolSutunNo);
+    if (sol > bas) bas = sol;
+  }
+  if (bas > yeniSutunNo) bas = yeniSutunNo;
+  return {
+    basSutunNo: bas,
+    sonSutunNo: yeniSutunNo,
+    dolduruldu: bas < yeniSutunNo,
+    kisaBosluk: true,
+    esikS,
+  };
+}
+
+/** Mutlak sütun numarasını şelale tuvalindeki yatay merkez pikseline çevirir (çizim ve imleç ortaktır). */
+export function sutunMerkezX(
+  sutunNo: number,
+  sagSutunNo: number,
+  selaleGenSutun: number,
+  plotSolPx: number,
+  plotGenPx: number,
+): number {
+  if (sagSutunNo < 0 || selaleGenSutun <= 0 || plotGenPx <= 0) return Number.NaN;
+  const solSutunNo = sagSutunNo - selaleGenSutun + 1;
+  return plotSolPx + ((sutunNo - solSutunNo + 0.5) / selaleGenSutun) * plotGenPx;
+}
+
+/** Şelale tuvalindeki yatay pikseli mutlak sütun numarasına çevirir (`sutunMerkezX`'in tersi); aralık dışıysa -1. */
+export function pikseldenSutuna(
+  px: number,
+  sagSutunNo: number,
+  selaleGenSutun: number,
+  plotSolPx: number,
+  plotGenPx: number,
+): number {
+  if (
+    !Number.isFinite(px) ||
+    sagSutunNo < 0 ||
+    selaleGenSutun <= 0 ||
+    plotGenPx <= 0 ||
+    px < plotSolPx ||
+    px > plotSolPx + plotGenPx
+  ) {
+    return -1;
+  }
+  const hamRel = Math.floor(((px - plotSolPx) / plotGenPx) * selaleGenSutun);
+  const rel = hamRel < 0 ? 0 : hamRel >= selaleGenSutun ? selaleGenSutun - 1 : hamRel;
+  return sagSutunNo - selaleGenSutun + 1 + rel;
+}
+
+/** Verilen mutlak sütunun sağ kenara göre geri zamanı (s, ≥ 0). */
+export function sutunGeriS(
+  sutunNo: number,
+  sagSutunNo: number,
+  zamanPenceresiS: number,
+  selaleGenSutun: number,
+): number {
+  if (sagSutunNo < 0 || selaleGenSutun <= 0 || zamanPenceresiS <= 0) return 0;
+  return Math.max(0, (sagSutunNo - sutunNo) * (zamanPenceresiS / selaleGenSutun));
 }
 
 /** Ping1D taban tespitinin çizime geçerli sayılıp sayılmayacağı (bit0 = geçerli, mesafe sonlu ve ≥ 0). */
@@ -431,6 +785,45 @@ export class EkoGecmisHalkasi {
   temizle(): void {
     this.yaz = 0;
     this.adet = 0;
+  }
+
+  /** Başka bir halkanın anlık görüntüsünü bu halkaya kopyalar (Dondur kipi; sıfır ayırma). */
+  kopyala(kaynak: EkoGecmisHalkasi): void {
+    if (kaynak.kapasite === this.kapasite && kaynak.azamiOrnek === this.azamiOrnek) {
+      this.zamanS.set(kaynak.zamanS);
+      this.mesafeM.set(kaynak.mesafeM);
+      this.guven.set(kaynak.guven);
+      this.aracDerinlikM.set(kaynak.aracDerinlikM);
+      this.profilMenzilM.set(kaynak.profilMenzilM);
+      this.gecerli.set(kaynak.gecerli);
+      this.ornekSayisi.set(kaynak.ornekSayisi);
+      this.profiller.set(kaynak.profiller);
+      this.yaz = kaynak.yaz;
+      this.adet = kaynak.adet;
+      return;
+    }
+    this.temizle();
+    const n = kaynak.boyut;
+    for (let sira = 0; sira < n; sira++) {
+      const idx = kaynak.dizin(sira);
+      const ofset = idx * kaynak.azamiOrnek;
+      const ornekAdet = kaynak.ornekSayisi[idx]!;
+      const k = this.yaz;
+      this.zamanS[k] = kaynak.zamanS[idx]!;
+      this.mesafeM[k] = kaynak.mesafeM[idx]!;
+      this.guven[k] = kaynak.guven[idx]!;
+      this.aracDerinlikM[k] = kaynak.aracDerinlikM[idx]!;
+      this.profilMenzilM[k] = kaynak.profilMenzilM[idx]!;
+      this.gecerli[k] = kaynak.gecerli[idx]!;
+      const kopyaN = ornekAdet < this.azamiOrnek ? ornekAdet : this.azamiOrnek;
+      this.ornekSayisi[k] = kopyaN;
+      const hedefOfset = k * this.azamiOrnek;
+      for (let i = 0; i < kopyaN; i++) {
+        this.profiller[hedefOfset + i] = kaynak.profiller[ofset + i]!;
+      }
+      this.yaz = k + 1 >= this.kapasite ? 0 : k + 1;
+      if (this.adet < this.kapasite) this.adet++;
+    }
   }
 
   /** En eskiden en yeniye `sira`. kaydın fiziksel dizini (`0 <= sira < boyut`). */
@@ -516,12 +909,231 @@ export class EkoGecmisHalkasi {
       if (!Number.isFinite(m) || m < 0) continue;
       if (kip === 'derinlik') {
         const d = this.aracDerinlikM[idx]!;
-        const td = Number.isFinite(d) ? d + m : m;
+        if (!Number.isFinite(d)) continue;
+        const td = d + m;
         if (td > azami) azami = td;
       } else if (m > azami) {
         azami = m;
       }
     }
     return azami;
+  }
+}
+
+/**
+ * Kayan zaman penceresinde sabit bellekli (döngüde ayırmasız) azami değer izleyici.
+ *
+ * Tek yönlü azalan kuyruk (`zaman` artan, `deger` kesin azalan) tutar:
+ * - Sıralı ekleme ve pencereden çıkarma ortalamada O(1)'dir.
+ * - Geç gelen (eski zaman damgalı) değerler pencere içindeyse ikili aramayla doğru
+ *   konuma yerleştirilir; daha yeni ve büyük bir değerin gölgesindeyse atlanır.
+ */
+export class KayanAzami {
+  readonly kapasite: number;
+  private readonly zamanlar: Float64Array;
+  private readonly degerler: Float64Array;
+  private bas = 0;
+  private adet = 0;
+
+  constructor(kapasite = 6400) {
+    this.kapasite = Math.max(1, Math.floor(kapasite));
+    this.zamanlar = new Float64Array(this.kapasite);
+    this.degerler = new Float64Array(this.kapasite);
+  }
+
+  get boyut(): number {
+    return this.adet;
+  }
+
+  temizle(): void {
+    this.bas = 0;
+    this.adet = 0;
+  }
+
+  private slot(sira: number): number {
+    const p = this.bas + sira;
+    return p >= this.kapasite ? p - this.kapasite : p;
+  }
+
+  /** `baslangicTS` öncesi kayıtları pencereden çıkarır. */
+  kirp(baslangicTS: number): void {
+    if (!Number.isFinite(baslangicTS)) return;
+    while (this.adet > 0 && this.zamanlar[this.bas]! < baslangicTS) {
+      this.bas = this.bas + 1 >= this.kapasite ? 0 : this.bas + 1;
+      this.adet--;
+    }
+  }
+
+  /** Penceredeki en büyük değer; boşsa 0. */
+  azami(): number {
+    return this.adet > 0 ? this.degerler[this.bas]! : 0;
+  }
+
+  /**
+   * `(tS, deger)` örneğini ekler; `baslangicTS` verilirse pencere dışı eski kayıtları kırpar.
+   * Geçersiz veya negatif değerler yok sayılır.
+   */
+  ekle(tS: number, deger: number, baslangicTS?: number): void {
+    if (baslangicTS !== undefined && Number.isFinite(baslangicTS)) {
+      this.kirp(baslangicTS);
+    }
+    if (!Number.isFinite(tS) || !Number.isFinite(deger) || deger < 0) return;
+    if (baslangicTS !== undefined && Number.isFinite(baslangicTS) && tS < baslangicTS) return;
+
+    if (this.adet === 0) {
+      this.bas = 0;
+      this.zamanlar[0] = tS;
+      this.degerler[0] = deger;
+      this.adet = 1;
+      return;
+    }
+
+    const sonIdx = this.slot(this.adet - 1);
+    const sonT = this.zamanlar[sonIdx]!;
+
+    // Sıralı ekleme (tS >= sonT) — ortalamada O(1)
+    if (tS >= sonT) {
+      while (this.adet > 0) {
+        const k = this.slot(this.adet - 1);
+        const v = this.degerler[k]!;
+        const tk = this.zamanlar[k]!;
+        if (v <= deger) {
+          this.adet--;
+        } else if (tk === tS) {
+          return;
+        } else {
+          break;
+        }
+      }
+      if (this.adet === this.kapasite) {
+        this.bas = this.bas + 1 >= this.kapasite ? 0 : this.bas + 1;
+        this.adet--;
+      }
+      const yaz = this.slot(this.adet);
+      this.zamanlar[yaz] = tS;
+      this.degerler[yaz] = deger;
+      this.adet++;
+      return;
+    }
+
+    // Geç gelen (sıra dışı) değer: `zaman >= tS` olan ilk konumu ikili aramayla bul.
+    let lo = 0;
+    let hi = this.adet;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.zamanlar[this.slot(mid)]! < tS) lo = mid + 1;
+      else hi = mid;
+    }
+    const p = lo;
+
+    // Sağdaki (aynı zaman veya daha yeni) ilk kayıt `>= deger` ise yeni değer gölgede kalır.
+    if (this.degerler[this.slot(p)]! >= deger) return;
+
+    const silSon = this.zamanlar[this.slot(p)]! === tS ? p + 1 : p;
+    let silBas = p;
+    while (silBas > 0 && this.degerler[this.slot(silBas - 1)]! <= deger) {
+      silBas--;
+    }
+
+    const silinen = silSon - silBas;
+    if (silinen === 1) {
+      const k = this.slot(silBas);
+      this.zamanlar[k] = tS;
+      this.degerler[k] = deger;
+      return;
+    }
+
+    if (silinen > 1) {
+      const hedef = this.slot(silBas);
+      this.zamanlar[hedef] = tS;
+      this.degerler[hedef] = deger;
+      const kaydir = silinen - 1;
+      for (let i = silSon; i < this.adet; i++) {
+        const dst = this.slot(i - kaydir);
+        const src = this.slot(i);
+        this.zamanlar[dst] = this.zamanlar[src]!;
+        this.degerler[dst] = this.degerler[src]!;
+      }
+      this.adet -= kaydir;
+      return;
+    }
+
+    // silinen === 0: ekleme için [silBas..adet-1] bir sağa kaydırılır.
+    if (this.adet === this.kapasite) {
+      if (silBas === 0) return; // Tam kapasitede en eskiden bile eski değer atılır.
+      this.bas = this.bas + 1 >= this.kapasite ? 0 : this.bas + 1;
+      this.adet--;
+      silBas--;
+    }
+    for (let i = this.adet; i > silBas; i--) {
+      const dst = this.slot(i);
+      const src = this.slot(i - 1);
+      this.zamanlar[dst] = this.zamanlar[src]!;
+      this.degerler[dst] = this.degerler[src]!;
+    }
+    const ekleSlot = this.slot(silBas);
+    this.zamanlar[ekleSlot] = tS;
+    this.degerler[ekleSlot] = deger;
+    this.adet++;
+  }
+}
+
+/**
+ * Sim zamanı tabanlı sabit boyutlu kayan ortalama ping aralığı izleyicisi (döngüde bellek ayırmaz).
+ * Yalnız `0 < dtS <= azamiGecerliS` (varsayılan `KISA_BOSLUK_UST_SINIR_S = 1,0 s`) ileri aralıkları
+ * ortalamaya katar; uzun veri kesintileri gözlenen ortalamayı bozmaz.
+ */
+export class PingAralikOrtalamasi {
+  readonly pencereBoyutu: number;
+  readonly azamiGecerliS: number;
+  private readonly araliklar: Float64Array;
+  private yaz = 0;
+  private adet = 0;
+
+  constructor(pencereBoyutu = 16, azamiGecerliS = KISA_BOSLUK_UST_SINIR_S) {
+    this.pencereBoyutu = Math.max(1, Math.floor(pencereBoyutu));
+    this.azamiGecerliS = Number.isFinite(azamiGecerliS) && azamiGecerliS > 0 ? azamiGecerliS : KISA_BOSLUK_UST_SINIR_S;
+    this.araliklar = new Float64Array(this.pencereBoyutu);
+  }
+
+  get boyut(): number {
+    return this.adet;
+  }
+
+  temizle(): void {
+    this.yaz = 0;
+    this.adet = 0;
+  }
+
+  kopyala(kaynak: PingAralikOrtalamasi): void {
+    if (kaynak.pencereBoyutu === this.pencereBoyutu) {
+      this.araliklar.set(kaynak.araliklar);
+      this.yaz = kaynak.yaz;
+      this.adet = kaynak.adet;
+      return;
+    }
+    this.temizle();
+    const n = kaynak.adet;
+    const bas = n < kaynak.pencereBoyutu ? 0 : kaynak.yaz;
+    for (let i = 0; i < n; i++) {
+      const k = (bas + i) % kaynak.pencereBoyutu;
+      this.ekle(kaynak.araliklar[k]!);
+    }
+  }
+
+  /** İleri ping aralığını (s) kaydeder; `<= 0`, sonlu olmayan veya `> azamiGecerliS` değerler yok sayılır. */
+  ekle(dtS: number): void {
+    if (!Number.isFinite(dtS) || dtS <= 0 || dtS > this.azamiGecerliS) return;
+    this.araliklar[this.yaz] = dtS;
+    this.yaz = this.yaz + 1 >= this.pencereBoyutu ? 0 : this.yaz + 1;
+    if (this.adet < this.pencereBoyutu) this.adet++;
+  }
+
+  /** Gözlenen ortalama ping aralığı (s); henüz geçerli aralık yoksa 0. */
+  ortalamaS(): number {
+    if (this.adet === 0) return 0;
+    let toplam = 0;
+    for (let i = 0; i < this.adet; i++) toplam += this.araliklar[i]!;
+    return toplam / this.adet;
   }
 }
