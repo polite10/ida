@@ -465,6 +465,7 @@ Gruplar: arayüz sözleşmeleri A1–A8, uygulama işleri, ölçüm işleri. Bir
 | AB-306 | 2026-12-10 mimar oturumu · W6 üç işin doğrulama kaydı (kaynak dosya belirtilmedi) | küçük | W6 doğrulanmayanlar: (a) HIL eşleri (`scenarios/*-kayalik-hil.toml`) koşulmadı (kart takılı değildi); (b) Windows'ta hiçbiri denenmedi; (c) 3B görünümde kayalık taban canlı pencerede görülmedi (yalnız başsız Godot yüklemesi, Sol raporu); (d) harita panelinde "PNG indir", kayıttan izleme ve "Yer gerçeği" kaynağı canlıda denenmedi; (e) bitki akustik değerleri ölçüme dayanmaz (tahmin); (f) kayalık sahnede SIL duvar süresi düz tabana göre 1,59 kat (140 s görev: 2,596 s → 4,130 s; tek ölçüm, macOS), düşük donanımlı Windows'ta ölçülmedi; (g) inceleme görevinde araç K1'e en yakın 1,9 m'den geçti (plan 4 m; AB-305 kaymasıyla). 2026-12-10 ek: harita panelinde 'Yer gerçeği' kaynağı canlıda denendi (çalışıyor); 'PNG indir' ve kayıttan izleme hâlâ denenmedi. Düzeltme turunda eklenen kayıttan izleme davranışları (konuma gitmede sıfırlama, yol noktalarının gizlenmesi) yalnız birim testi ve kod okumasıyla doğrulandı, canlı kayıtla denenmedi. Kart kestirimi kaynağında 2 764 satırın 16'sı eşlenemedi (tek koşu, 4× hız); nedeni büyük olasılıkla koşu başında kestirimin henüz geçerli olmaması, doğrulanmadı. 2026-12-13 ek: HIL eşleri kartta koştu ve geçerli bitti (`docs/olcumler/W6-kart-denemesi.md`); kullanıcı kartlı canlı gösterimi (panel + 3B pencere, kayalık taban) izledi, 3B görünüm için sorun bildirmedi (mimar ayrıca görüntü almadı); Panel 11 kaldırıldı, harita Sonar sayfasında. | AÇIK |
 | AB-307 | 2026-12-10 mimar oturumu · W6 kayalık taban (kaynak dosya belirtilmedi) | küçük | Fizik çarpışmayı modellemiyor; araç kayaların içinden geçebilir. W6 bunu değiştirmedi; görevler kayalardan payla planlandı. | AÇIK |
 | AB-308 | 2026-12-10 mimar oturumu · docs/kilavuz (kaynak dosya belirtilmedi) | küçük | Kullanım kılavuzu ve özeti (`docs/kilavuz/*.pdf`) Panel 11'i (Sonar haritası), kayalık tabanı ve yeni görev senaryolarını içermiyor. Kılavuzun Panel 04 bölümü de artık eski (yeni Sonar sayfası). | AÇIK |
+| AB-309 | 2026-12-13 mimar oturumu · docs/gorevler/inceleme/W6-sol-inceleme-2.md ve W6-sonar-birlesik-rapor.md | küçük | Birleşik Sonar sayfasında canlıda denenmeyenler: `Dondur`, "Derinlik" ölçek kipi, sabit menzil pencereleri, imleç okuması, kayıttan izleme ve konuma gitme (yalnız birim testi ve kod okuması), "PNG indir", 1280 × 720 görünümü. Eko şeridinin metre ölçeği A3'te pencere taşınmadığı için simülatör kuralından türetilen TAHMİNDİR (panelde "(tahmini ölçek)" yazar). Sol'un "4× hızda takılma" notu ölçülmedi. Windows tarayıcısında denenmedi. | AÇIK |
 
 2026-12-01: AB-269…AB-276 eklendi; yukarıdaki özet tabloları bu 8 satırı içermez.
 
@@ -479,6 +480,8 @@ Gruplar: arayüz sözleşmeleri A1–A8, uygulama işleri, ölçüm işleri. Bir
 2026-12-10: AB-304 eklendi. Yukarıdaki özet tabloları bu satırı içermez.
 
 2026-12-10 (akşam): AB-305…AB-308 eklendi (W6). Yukarıdaki özet tabloları bu satırları içermez.
+
+2026-12-13: AB-309 eklendi (W6 birleşik Sonar sayfası). Yukarıdaki özet tabloları bu satırı içermez.
 
 ### Uygulama: test ve derleme altyapısı (W2 depo iskeleti, CI; 09)
 
