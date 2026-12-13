@@ -96,6 +96,8 @@ Bir ham rapor ile 00 numaralı belge çelişirse 00 geçerlidir. Bir ham raporda
 
 **2026-12-01 gece kullanıcı kararı (K51):** "Sen bunları yine de main'e al. Main'de dursun. […] Olmazsa tekrar eski branch'e döneriz.": PR 62 `main`'e birleştirildi; çalışma dalı silinmedi. Mimar yorumu: K20/K35'in emniyet zinciri birleştirme kuralına yalnız bu birleştirme için istisnadır; bağımsız kabul testleri borç olarak durur. Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K51.
 
+**2026-12-10 ve 2026-12-13 kullanıcı kararları (K52, K53):** K52: yeni görevler, sonarın gördüğü kayalık taban ve sonar haritası (W6; `docs/gorevler/W6-*.md`). K53: "Sonar haritası kısmını sonradan eklemişsin. […] Gerek yoktu. Zaten sonar sayfamız var.": yeni işlev var olan panele yerleştirilir, ayrı sekme açılmadan önce kullanıcıya sorulur (mimar yorumu); kart denemesinden sonra W6 `main`'e birleştirilir. Ayrıntı: `docs/research/00-duzeltmeler-ve-kararlar.md` K52–K53.
+
 Agent tanımları `.claude/agents/` altındadır. `max` effort kullanılmaz; `xhigh` yalnız K31'in saydıklarında kullanılır.
 
 | Agent | Model | Effort | Rol |

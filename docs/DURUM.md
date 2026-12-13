@@ -1,10 +1,15 @@
 # Durum
 
-Son güncelleme: 2026-12-10
+Son güncelleme: 2026-12-13
 
 Bu belge projenin şu an nerede olduğunu söyler. Anlamlı bir iş parçası bittiğinde güncellenir. Kararlar ve düzeltmeler için [research/00-duzeltmeler-ve-kararlar.md](research/00-duzeltmeler-ve-kararlar.md) belgesine bakılır.
 
 ## Şu an
+
+- **2026-12-13 kaydı (günceldir; aşağıdaki 2026-12-10 kaydının "PR" ve "doğrulanmayanlar" satırlarını tamamlar):** olgular mimarın bildirdiğidir; kullanıcı sözleri K53'tedir. Testler koşmadı (K35); web birim testleri bu işte koşturuldu.
+  - **Kart denemesi (K53):** kullanıcı kartı taktı; W6 iki görevi HIL'de koştu ve ikisi de `gecerli = true` bitti (inceleme 420 s, tarama 900 s; `parti_kacirildi` 0, `sim_gecikmesi` 0, `oturum_kopma` 0; hepsi tek koşu; atış ve silahlandırma komutu gönderilmedi). Ayrıntı: `docs/olcumler/W6-kart-denemesi.md`. Kartın kendi ölçüm bloğu okunmadı; Windows'ta denenmedi.
+  - **Tek Sonar sayfası (K53):** kullanıcı ayrı "Sonar haritası" sekmesini istemedi; Panel 11 kaldırıldı, harita Sonar sayfasına taşındı (on panel) ve Ping1D şeridi iskandil ekranı gibi yeniden tasarlandı (`docs/gorevler/W6-sonar-birlesik.md`; yazan Gemini 4 Neon, iki tur). AB-304 (c) kapandı. `tsc` temiz, `npm test` 189/189; canlı SIL'de üç bölüm, palet değişimi ve sonar arızasında "VERİ YOK" rozeti görüldü (mimar). Not: bu makinede kabuğun varsayılan Node sürümü 20 olabiliyor; web testleri Node ≥ 22.4 ister (Node 20'de 39 test "WebSocket is not defined" ile düşer; kod hatası değil).
+  - **Sürüyor / sıradaki adım:** bu sayfanın Sol incelemesi sürüyor (ilk denemede Codex kullanım sınırına takıldı, 12:06'dan sonra yeniden başlatıldı); sonucuna göre düzeltme, ardından PR polite10/ida#63'ün `main`'e birleştirilmesi (kullanıcı talimatı, K53). Kılavuzun Panel 04 bölümü eski (AB-308).
 
 - **2026-12-10 kaydı (günceldir; aşağıdaki 2026-12-01 kayıtlarını tamamlar):** olgular mimarın bildirdiğidir; kullanıcı sözleri K52'dedir. Testler koşmadı (K35).
   - **Arıza paneli sorusu (AB-304):** kullanıcı Windows kurulumundan sonra arıza panelini sordu; kartsız denemede arıza enjeksiyonu doğru çalıştı (tek koşu), ama panelde açıklama eksikleri var (sensör adları, sonar hedeflerinin geçerli türleri, veri yokken eski "Satır hızı"; kılavuzda arıza → araç tepkisi tablosu yok, ölçülmedi). Kullanıcıya panele açıklama ve ölçülmüş arıza rehberi önerildi; kararı bekleniyor.
