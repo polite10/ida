@@ -120,7 +120,7 @@ export function eulerdenKuaterniyon(yatis: number, yunuslama: number, yon: numbe
 
 export const SU_DERINLIGI_M = 7.0;
 export const HAVUZ = { kuzeyMin: -12, kuzeyMax: 28, doguMin: -12, doguMax: 28 };
-export const HEDEF = { govde_id: 100, kimlik: 1, n: 6, e: 21, d: 3.2, yaricap: 0.45 };
+export const HEDEF = { govde_id: 100, kimlik: 100, n: 6, e: 21, d: 3.2, yaricap: 0.45 };
 export const YOL_NOKTALARI: readonly { n: number; e: number; d: number }[] = [
   { n: 15, e: 0, d: 3 },
   { n: 15, e: 15, d: 3 },
@@ -283,6 +283,33 @@ export class SahteDunya {
   private yetkili = { acil: 0, fis: [0, 0], pim: [1, 1], sonAdim: null as number | null, sonKaynak: 0 };
   private kartGoru = { acil: 0, fis: [0, 0], pim: [1, 1] };
   private kartGoruGecmisi: { t: number; acil: number; fis: number[]; pim: number[] }[] = [];
+  private fcDurumu = 0;
+  private fcSeciliTup: number | null = null;
+  private fcOlayKimligi = 0;
+  private tupler: { dolu: number; izinKalanNs: number; sonSonuc: number }[] = [
+    { dolu: 1, izinKalanNs: 0, sonSonuc: 0 },
+    { dolu: 1, izinKalanNs: 0, sonSonuc: 0 },
+  ];
+  private fcAtisSureci: { tup: number; faz: 'permit' | 'pending'; kalanNs: number } | null = null;
+  private hedefYasiyor = true;
+  private torpidoSayaci = 0;
+  private torpidolar: {
+    id: number;
+    tup: number;
+    n: number;
+    e: number;
+    d: number;
+    vn: number;
+    ve: number;
+    vd: number;
+    yon: number;
+    hiz: number;
+    kalanNs: number;
+    hedefeGidiyor: boolean;
+  }[] = [];
+  private elleKip = false;
+  private elleSilah = false;
+  private guidedHedef: { posNe?: [number, number]; depth?: number; yaw?: number } | null = null;
   private sayac = {
     adim_son_tarih_ihlali: 0,
     azami_adim_gecikmesi_ns: 0,
@@ -523,6 +550,20 @@ export class SahteDunya {
     this.yetkili = { acil: 0, fis: [0, 0], pim: [1, 1], sonAdim: null, sonKaynak: 0 };
     this.kartGoru = { acil: 0, fis: [0, 0], pim: [1, 1] };
     this.kartGoruGecmisi = [];
+    this.fcDurumu = 0;
+    this.fcSeciliTup = null;
+    this.fcOlayKimligi = 0;
+    this.tupler = [
+      { dolu: 1, izinKalanNs: 0, sonSonuc: 0 },
+      { dolu: 1, izinKalanNs: 0, sonSonuc: 0 },
+    ];
+    this.fcAtisSureci = null;
+    this.hedefYasiyor = true;
+    this.torpidoSayaci = 0;
+    this.torpidolar = [];
+    this.elleKip = false;
+    this.elleSilah = false;
+    this.guidedHedef = null;
     this.birikim = 0;
     this.gecis('hazirlaniyor', neden);
   }
@@ -642,21 +683,33 @@ export class SahteDunya {
     this.onceki = { ...a, an: [...a.an], iticiU: [...a.iticiU] };
 
     // Zaman çizelgesi
-    if (t >= 3 && !a.silahli && a.yolNoktasi === -1) {
+    if (t >= 3 && !this.elleSilah && !a.silahli && a.yolNoktasi === -1) {
       a.silahli = true;
-      a.kip = 4; // DEPTH_HOLD
-      a.derinlikHedef = 3;
+      if (!this.elleKip) a.kip = 4; // DEPTH_HOLD
+      if (this.guidedHedef === null) a.derinlikHedef = 3;
     }
     this.cizelge(t);
 
     // Güdüm
     const arizaEtkin = this.arizalar.some((f) => f.fault_id === 'itici_zayiflama');
-    if (a.yolNoktasi === -1 && a.silahli && t > 18 && Math.abs(a.d - 3) < 0.12) {
+    if (this.guidedHedef === null && a.yolNoktasi === -1 && a.silahli && t > 18 && Math.abs(a.d - 3) < 0.12) {
       a.yolNoktasi = 0;
-      a.kip = 7; // AUTO
+      if (!this.elleKip) a.kip = 7; // AUTO
     }
     let yonHedef = a.yon;
-    if (a.yolNoktasi >= 0 && a.yolNoktasi < YOL_NOKTALARI.length) {
+    if (this.guidedHedef !== null) {
+      if (this.guidedHedef.yaw !== undefined) yonHedef = this.guidedHedef.yaw;
+      if (this.guidedHedef.depth !== undefined) a.derinlikHedef = sinirla(this.guidedHedef.depth, 0.1, SU_DERINLIGI_M - 0.3);
+      if (this.guidedHedef.posNe !== undefined) {
+        const dn = this.guidedHedef.posNe[0] - a.n;
+        const de = this.guidedHedef.posNe[1] - a.e;
+        const mesafe = Math.hypot(dn, de);
+        if (this.guidedHedef.yaw === undefined && mesafe > 0.3) yonHedef = Math.atan2(de, dn);
+        a.hizHedef = this.guidedHedef.yaw === undefined && mesafe > 0.5 ? Math.min(0.55, 0.3 * mesafe) : 0;
+      } else {
+        a.hizHedef = 0;
+      }
+    } else if (a.yolNoktasi >= 0 && a.yolNoktasi < YOL_NOKTALARI.length) {
       const y = YOL_NOKTALARI[a.yolNoktasi]!;
       const dn = y.n - a.n;
       const de = y.e - a.e;
@@ -668,7 +721,7 @@ export class SahteDunya {
     } else if (a.yolNoktasi === YOL_NOKTALARI.length) {
       a.hizHedef = 0;
       a.derinlikHedef = 0.12;
-      a.kip = 4;
+      if (!this.elleKip) a.kip = 4;
       if (a.d < 0.25 && Math.abs(a.u) < 0.05) {
         a.yolNoktasi++;
         this.yuzeydeBitis = t;
@@ -777,6 +830,7 @@ export class SahteDunya {
       this.sayac.azami_adim_gecikmesi_ns = Math.max(this.sayac.azami_adim_gecikmesi_ns, Math.round(200_000 + this.rnd.duz() * 500_000));
     }
 
+    this.atisVeTorpidoAdim(DUNYA_ADIMI_NS);
     this.uret();
   }
   private yuzeydeBitis = 0;
@@ -904,8 +958,235 @@ export class SahteDunya {
       },
       this.adim_no,
     );
+    if (artiran) this.fcGuvenliyeAl();
     this.koy('emniyet/girdiler', this.emniyetGirdileri());
     return artiran;
+  }
+
+  private fcGuvenliyeAl(): void {
+    const degisti = this.fcDurumu !== 0 || this.fcAtisSureci !== null || this.tupler.some((t) => t.izinKalanNs > 0);
+    this.fcDurumu = 0;
+    this.fcSeciliTup = null;
+    this.fcAtisSureci = null;
+    for (const t of this.tupler) t.izinKalanNs = 0;
+    if (degisti) this.koy('atis/durum', this.atisDurumu());
+  }
+
+  private tupEngelVarMi(tup: number): boolean {
+    const m = this.engelMaskesi();
+    // Genel engeller: NOT_ARMED(0), MODE(1), EST(2), FAILSAFE(3), ESTOP(4), FAULT_LATCHED(16)
+    const genel = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 16);
+    const tupBit = (1 << (5 + tup)) | (1 << (7 + tup)) | (1 << (9 + tup));
+    return (m & (genel | tupBit)) !== 0;
+  }
+
+  /**
+   * Sahte yer istasyonu komutu uygulaması: `arm`, `disarm`, `set_mode_*`, `fc_arm`, `fc_fire`,
+   * `fc_abort`, `fc_disarm`, `fc_reset`. Gerçek kart davranışı değildir; geliştirme ve test içindir.
+   */
+  yerIstasyonuKomutUygula(komut: string, parametreler: Record<string, unknown>): { ack: 'ACCEPTED' | 'REJECTED'; reason: number } | null {
+    const KIP_KOD: Record<string, number> = {
+      MANUAL: 2,
+      STABILIZE: 3,
+      DEPTH_HOLD: 4,
+      STATION_KEEP: 5,
+      GUIDED: 6,
+      AUTO: 7,
+    };
+    switch (komut) {
+      case 'arm':
+        this.a.silahli = true;
+        this.elleSilah = true;
+        this.koy('atis/durum', this.atisDurumu());
+        return { ack: 'ACCEPTED', reason: 0 };
+      case 'disarm':
+        this.a.silahli = false;
+        this.elleSilah = true;
+        this.guidedHedef = null;
+        this.fcGuvenliyeAl();
+        this.koy('atis/durum', this.atisDurumu());
+        return { ack: 'ACCEPTED', reason: 0 };
+      case 'set_mode_genisletici':
+      case 'set_mode_daraltici': {
+        const mode = String(parametreler['mode'] ?? '');
+        const kod = KIP_KOD[mode];
+        if (kod === undefined) return { ack: 'REJECTED', reason: 5 };
+        this.a.kip = kod;
+        this.elleKip = true;
+        if (kod !== 6) {
+          this.fcGuvenliyeAl();
+          this.guidedHedef = null;
+        }
+        this.koy('atis/durum', this.atisDurumu());
+        return { ack: 'ACCEPTED', reason: 0 };
+      }
+      case 'guided_sp': {
+        const mask = Array.isArray(parametreler['mask']) ? (parametreler['mask'] as string[]) : [];
+        if (mask.length === 0) return { ack: 'REJECTED', reason: 5 };
+        const hedef: { posNe?: [number, number]; depth?: number; yaw?: number } = {};
+        if (mask.includes('POS_NE')) {
+          const p = parametreler['pos_ne'];
+          if (!Array.isArray(p) || p.length !== 2 || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1]))) {
+            return { ack: 'REJECTED', reason: 5 };
+          }
+          hedef.posNe = [Number(p[0]), Number(p[1])];
+        }
+        if (mask.includes('DEPTH')) {
+          const d = Number(parametreler['depth']);
+          if (!Number.isFinite(d) || d < 0) return { ack: 'REJECTED', reason: 5 };
+          hedef.depth = d;
+        }
+        if (mask.includes('YAW')) {
+          const y = Number(parametreler['yaw']);
+          if (!Number.isFinite(y) || y <= -Math.PI || y > Math.PI) return { ack: 'REJECTED', reason: 5 };
+          hedef.yaw = y;
+        }
+        this.guidedHedef = hedef;
+        return { ack: 'ACCEPTED', reason: 0 };
+      }
+      case 'fc_abort':
+      case 'fc_disarm':
+        this.fcGuvenliyeAl();
+        return { ack: 'ACCEPTED', reason: 0 };
+      case 'fc_reset':
+        if (this.fcDurumu === 5) {
+          this.fcDurumu = 0;
+          this.koy('atis/durum', this.atisDurumu());
+        }
+        return { ack: 'ACCEPTED', reason: 0 };
+      case 'fc_arm': {
+        const tup = Number(parametreler['tube']);
+        if (tup !== 0 && tup !== 1) return { ack: 'REJECTED', reason: 5 };
+        if (this.fcDurumu !== 0 || this.tupEngelVarMi(tup)) return { ack: 'REJECTED', reason: 6 };
+        this.fcDurumu = 1; // ARMED
+        this.fcSeciliTup = tup;
+        this.fcOlayKimligi++;
+        this.koy('atis/durum', this.atisDurumu());
+        return { ack: 'ACCEPTED', reason: 0 };
+      }
+      case 'fc_fire': {
+        const tup = Number(parametreler['tube']);
+        if (tup !== 0 && tup !== 1) return { ack: 'REJECTED', reason: 5 };
+        const t = this.tupler[tup]!;
+        if (this.fcDurumu !== 1 || this.fcSeciliTup !== tup || this.tupEngelVarMi(tup) || t.dolu !== 1) {
+          t.sonSonuc = 3; // ret_emniyet
+          this.koy('atis/durum', this.atisDurumu());
+          return { ack: 'REJECTED', reason: 6 };
+        }
+        this.fcDurumu = 2; // PERMIT_OPEN
+        this.fcSeciliTup = tup;
+        t.izinKalanNs = 3_000_000_000;
+        this.fcAtisSureci = { tup, faz: 'permit', kalanNs: 200_000_000 };
+        this.fcOlayKimligi++;
+        this.koy('atis/durum', this.atisDurumu());
+        return { ack: 'ACCEPTED', reason: 0 };
+      }
+      default:
+        return null;
+    }
+  }
+
+  private atisVeTorpidoAdim(dtNs: number): void {
+    const dt = dtNs / 1e9;
+    // Süreli izin sayacı
+    for (const t of this.tupler) {
+      if (t.izinKalanNs > 0) t.izinKalanNs = Math.max(0, t.izinKalanNs - dtNs);
+    }
+    // Aktif atış kontrolü varken engel doğarsa SAFE'e düş
+    if (this.fcDurumu >= 1 && this.fcDurumu <= 3 && this.fcSeciliTup !== null && this.tupEngelVarMi(this.fcSeciliTup)) {
+      this.fcGuvenliyeAl();
+    }
+    // PERMIT_OPEN → FIRE_PENDING → ATEŞLEME → SAFE geçişi
+    if (this.fcAtisSureci !== null) {
+      this.fcAtisSureci.kalanNs -= dtNs;
+      if (this.fcAtisSureci.kalanNs <= 0) {
+        const { tup, faz } = this.fcAtisSureci;
+        if (faz === 'permit') {
+          this.fcDurumu = 3; // FIRE_PENDING
+          this.fcAtisSureci = { tup, faz: 'pending', kalanNs: 200_000_000 };
+          this.koy('atis/durum', this.atisDurumu());
+        } else {
+          const t = this.tupler[tup]!;
+          t.dolu = 0;
+          t.izinKalanNs = 0;
+          t.sonSonuc = 1; // uygulandi
+          this.fcDurumu = 0; // SAFE
+          this.fcSeciliTup = null;
+          this.fcAtisSureci = null;
+          this.fcOlayKimligi++;
+          const tupAd = tup === 0 ? 'f1' : 'f2';
+          this.olay(8, 3, 0, { olay_kimligi: this.fcOlayKimligi, tup: tupAd, sonuc: 'uygulandi' }, this.adim_no);
+
+          // Sahte torpidoyu doğur: hedef yaşıyorsa ~2 saniyede hedefe ulaşır
+          const id = 10000 + ++this.torpidoSayaci;
+          const a = this.a;
+          let vn: number, ve: number, vd: number, yon: number, hiz: number, kalanNs: number, hedefeGidiyor: boolean;
+          if (this.hedefYasiyor) {
+            const dn = HEDEF.n - a.n;
+            const de = HEDEF.e - a.e;
+            const dd = HEDEF.d - a.d;
+            const sureS = 2.0;
+            vn = dn / sureS;
+            ve = de / sureS;
+            vd = dd / sureS;
+            yon = Math.atan2(de, dn);
+            hiz = Math.hypot(vn, ve, vd);
+            kalanNs = Math.round(sureS * 1e9);
+            hedefeGidiyor = true;
+          } else {
+            hiz = 8.0;
+            yon = a.yon;
+            vn = hiz * Math.cos(yon);
+            ve = hiz * Math.sin(yon);
+            vd = 0;
+            kalanNs = 3_000_000_000;
+            hedefeGidiyor = false;
+          }
+          this.torpidolar.push({ id, tup, n: a.n, e: a.e, d: a.d, vn, ve, vd, yon, hiz, kalanNs, hedefeGidiyor });
+          this.olay(
+            22,
+            0,
+            0,
+            { kod: 'torpido_firlatildi', ileti: `Tüp ${tupAd} ateşlendi; torpido #${id}` },
+            this.adim_no,
+          );
+          this.koy('atis/durum', this.atisDurumu());
+        }
+      }
+    }
+
+    // Uçuşta olan torpidoları ilerlet ve isabet denetle
+    for (let i = this.torpidolar.length - 1; i >= 0; i--) {
+      const tp = this.torpidolar[i]!;
+      tp.n += tp.vn * dt;
+      tp.e += tp.ve * dt;
+      tp.d = Math.max(0.1, tp.d + tp.vd * dt);
+      tp.kalanNs -= dtNs;
+      const hedefMesafe = Math.hypot(HEDEF.n - tp.n, HEDEF.e - tp.e, HEDEF.d - tp.d);
+      if (this.hedefYasiyor && (hedefMesafe <= 0.6 || (tp.hedefeGidiyor && tp.kalanNs <= 0))) {
+        this.hedefYasiyor = false;
+        this.torpidolar.splice(i, 1);
+        this.olay(
+          22,
+          1,
+          0,
+          {
+            kod: 'hedef_imha',
+            ileti: `Hedef h1 (kimlik=${HEDEF.kimlik}) torpido isabetiyle imha edildi [N=${HEDEF.n.toFixed(2)}, E=${HEDEF.e.toFixed(2)}, D=${HEDEF.d.toFixed(2)} m]`,
+          },
+          this.adim_no,
+        );
+      } else if (tp.kalanNs <= 0) {
+        this.torpidolar.splice(i, 1);
+        this.olay(
+          22,
+          0,
+          0,
+          { kod: 'torpido_sonlandi', ileti: `Torpido #${tp.id} isabet etmeden sonlandı (neden=sure_doldu)` },
+          this.adim_no,
+        );
+      }
+    }
   }
 
   /** Yalnız testler: başka bir kısıtlamanın kabulünü (revizyon artışı) öykünür. */
@@ -981,28 +1262,44 @@ export class SahteDunya {
     const q = eulerdenKuaterniyon(a.yatis, a.yunuslama, a.yon);
 
     // fizik/durum: her adım (yer gerçeği)
+    const doluSayisi = this.tupler[0]!.dolu + this.tupler[1]!.dolu;
+    const kutleDurumu = doluSayisi >= 2 ? 0 : doluSayisi === 1 ? 1 : 2;
+    const govdeler: YukFizikDurum['govdeler'] = [
+      {
+        govde_id: 1,
+        tur: 0,
+        kutle_durumu: kutleDurumu,
+        p_n: [a.n, a.e, a.d],
+        q_nb: q,
+        nu: [a.u, a.v, a.w, a.p, a.q, a.r],
+        a_n: a.an,
+      },
+    ];
+    if (this.hedefYasiyor) {
+      govdeler.push({
+        govde_id: HEDEF.govde_id,
+        tur: 2,
+        kutle_durumu: 255,
+        p_n: [HEDEF.n, HEDEF.e, HEDEF.d],
+        q_nb: [1, 0, 0, 0],
+        nu: [0, 0, 0, 0, 0, 0],
+        a_n: [0, 0, 0],
+      });
+    }
+    for (const tp of this.torpidolar) {
+      govdeler.push({
+        govde_id: tp.id,
+        tur: 1,
+        kutle_durumu: 255,
+        p_n: [tp.n, tp.e, tp.d],
+        q_nb: eulerdenKuaterniyon(0, 0, tp.yon),
+        nu: [tp.hiz, 0, 0, 0, 0, 0],
+        a_n: [0, 0, 0],
+      });
+    }
     const fizik: YukFizikDurum = {
       adim_no: this.adim_no,
-      govdeler: [
-        {
-          govde_id: 1,
-          tur: 0,
-          kutle_durumu: 0,
-          p_n: [a.n, a.e, a.d],
-          q_nb: q,
-          nu: [a.u, a.v, a.w, a.p, a.q, a.r],
-          a_n: a.an,
-        },
-        {
-          govde_id: HEDEF.govde_id,
-          tur: 2,
-          kutle_durumu: 255,
-          p_n: [HEDEF.n, HEDEF.e, HEDEF.d],
-          q_nb: [1, 0, 0, 0],
-          nu: [0, 0, 0, 0, 0, 0],
-          a_n: [0, 0, 0],
-        },
-      ],
+      govdeler,
       iticiler: a.iticiU.map((u, i) => {
         const carpan = i === ARIZA_ITICI && this.arizalar.some((f) => f.fault_id === 'itici_zayiflama') ? ARIZA_CARPAN : 1;
         const itki = Math.sign(u) * ITICI_AZAMI_N * Math.pow(Math.abs(u), 1.15);
@@ -1098,14 +1395,16 @@ export class SahteDunya {
     const a = this.a;
     let m = 0;
     if (!a.silahli) m |= 1 << 0; // NOT_ARMED
-    m |= 1 << 1; // MODE: sahte sunucu kipi izin kümesinde saymaz
+    if (a.kip !== 6) m |= 1 << 1; // MODE: GUIDED (6) gerekir
     if (this.t_ns < 1e9) m |= 1 << 2; // EST
-    if (this.kartGoru.acil === 1) m |= 1 << 4;
+    if (this.kartGoru.acil === 1) m |= 1 << 4; // ESTOP
     for (let i = 0; i < 2; i++) {
       if (this.kartGoru.fis[i] === 0) m |= 1 << (5 + i); // PLUG_Ti: çıkık
       if (this.kartGoru.pim[i] === 1) m |= 1 << (7 + i); // PIN_Ti: takılı
+      if (this.tupler[i]!.dolu === 0) m |= 1 << (9 + i); // EMPTY_Ti: boş
     }
-    m |= 1 << 17; // DET_STALE: kamera kapalı
+    if (this.fcAtisSureci?.faz === 'pending') m |= 1 << 15; // RESULT_PENDING
+    if (this.fcDurumu === 5) m |= 1 << 16; // FAULT_LATCHED
     return m >>> 0;
   }
 
@@ -1130,16 +1429,20 @@ export class SahteDunya {
       };
     }
     return {
-      fc_durumu: 0,
+      fc_durumu: this.fcDurumu,
       engel_maskesi: this.engelMaskesi(),
-      kart_son_olay_kimligi: null,
-      tupler: [0, 1].map((i) => ({
-        tup: i,
-        dolu: 1,
-        sureli_izin_gecerli: 0,
-        izin_kalan_ns: null,
-        son_olay_sonucu: 0,
-      })),
+      kart_son_olay_kimligi: this.fcOlayKimligi === 0 ? null : this.fcOlayKimligi,
+      tupler: [0, 1].map((i) => {
+        const t = this.tupler[i]!;
+        const izinAcik = t.izinKalanNs > 0;
+        return {
+          tup: i,
+          dolu: t.dolu,
+          sureli_izin_gecerli: izinAcik ? 1 : 0,
+          izin_kalan_ns: izinAcik ? t.izinKalanNs : null,
+          son_olay_sonucu: t.sonSonuc,
+        };
+      }),
     };
   }
 
@@ -1434,7 +1737,11 @@ export class SahteDunya {
   private firlatici(t: number): void {
     const kg = this.kartGoru;
     // tüp bitleri: bit0 LOADED, bit1 PLUG_IN, bit2 PIN_OUT, bit3 PERMIT_OPEN
-    const bit = (i: number): number => 1 | ((kg.fis[i] === 1 ? 1 : 0) << 1) | ((kg.pim[i] === 0 ? 1 : 0) << 2);
+    const bit = (i: number): number =>
+      (this.tupler[i]!.dolu === 1 ? 1 : 0) |
+      ((kg.fis[i] === 1 ? 1 : 0) << 1) |
+      ((kg.pim[i] === 0 ? 1 : 0) << 2) |
+      ((this.tupler[i]!.izinKalanNs > 0 ? 1 : 0) << 3);
     this.koy(
       'sensor/firlatici',
       { ...this.olcumBasligi('firlatici', t), acil_durdurma: kg.acil, tup_bitleri: [bit(0), bit(1)] },
@@ -1472,7 +1779,8 @@ export class SahteDunya {
     const he = HEDEF.e - a.e;
     const hedefR = Math.hypot(hn, he);
     const hedefAci = Math.abs(aciFarki(Math.atan2(he, hn), yon));
-    const hedefGorunur = hedefAci < (1.6 * Math.PI) / 180 + HEDEF.yaricap / Math.max(hedefR, 0.5) && Math.abs(HEDEF.d - a.d) < 2.5;
+    const hedefGorunur =
+      this.hedefYasiyor && hedefAci < (1.6 * Math.PI) / 180 + HEDEF.yaricap / Math.max(hedefR, 0.5) && Math.abs(HEDEF.d - a.d) < 2.5;
     const ornekler = new Uint8Array(P360_N);
     const dr = P360_MENZIL / P360_N;
     for (let i = 0; i < P360_N; i++) {

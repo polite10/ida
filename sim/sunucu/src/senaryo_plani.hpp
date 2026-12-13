@@ -72,6 +72,22 @@ bool kisitlayan(const PlanOlayi& o);
 // Emniyet alanının A5 anahtar yolu (ör. "emniyet_girdileri.pim.f1").
 std::string emniyet_alani(const PlanOlayi& o);
 
+// Senaryodaki hedef gövdesi (W7-atis-simulasyon: fizik çarpışma, A2 sahne ve A3 yayın).
+struct HedefPlani {
+    std::string ad;
+    std::uint16_t kimlik = 0;
+    std::string varlik;
+    fizik::Vek3 konum{};
+    fizik::Kuaterniyon yonelim{1.0, 0.0, 0.0, 0.0};
+    fizik::HedefHareketTuru hareket_turu = fizik::HedefHareketTuru::sabit;
+    fizik::Vek3 hiz_ned{};
+    fizik::Vek3 genlik_ned{};
+    double periyot_s = 0.0;
+    double faz = 0.0;
+    fizik::Vek3 kutu_min{-0.5, -0.25, -0.25};
+    fizik::Vek3 kutu_maks{0.5, 0.25, 0.25};
+};
+
 struct Plan {
     bool dosyadan = false;
     Kip kip = Kip::sil;
@@ -97,6 +113,8 @@ struct Plan {
     std::vector<kopru::GorevOgesi> gorev;
     // Zaman çizelgesi; dizideki sıra dosyadaki sıradır (A5-K62).
     std::vector<PlanOlayi> olaylar;
+    // Hedefler (A5 §3.10; W7-atis-simulasyon).
+    std::vector<HedefPlani> hedefler;
     std::string davranis_ozeti;
     std::map<std::string, std::string> kaynak_ozetleri;
     std::vector<std::string> uyarilar;      // yürütme uyarıları (ör. SIL hız çarpanı uygulanmaz)
@@ -107,7 +125,8 @@ struct Plan {
 // (0 dahil; `komut_sil_hizi > 0` da verilmiş sayılır). Verilmişse senaryonun SIL hız alanlarının
 // uygulanmama uyarısı gerçek durumu söyler (W5-K38).
 bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRaporu& rapor, Plan& p,
-              std::string& hata, double komut_sil_hizi = 0.0, bool komut_sil_hizi_verildi = false);
+              std::string& hata, double komut_sil_hizi = 0.0, bool komut_sil_hizi_verildi = false,
+              const senaryo::DosyaKaynagi* kaynak = nullptr);
 
 // Yerleşik senaryo (z1, bos) ve komut satırı atamaları (--acil, --acil-kalk).
 Plan yerlesik_plan(const Ayar& a);

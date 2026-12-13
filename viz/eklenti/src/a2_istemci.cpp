@@ -12,6 +12,7 @@
 #include <godot_cpp/variant/packed_vector4_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <array>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -40,6 +41,11 @@ Transform3D godot_donusum(const V3& p_n, const Q& q_nb) {
   const Quaternion gq(static_cast<real_t>(q.x), static_cast<real_t>(q.y), static_cast<real_t>(q.z),
                       static_cast<real_t>(q.w));
   return Transform3D(Basis(gq), Vector3(static_cast<real_t>(p.x), static_cast<real_t>(p.y), static_cast<real_t>(p.z)));
+}
+
+Vector3 ned_godot_vec3(const std::array<double, 3>& v_n) {
+  const V3 g = ned_godot_konum({v_n[0], v_n[1], v_n[2]});
+  return Vector3(static_cast<real_t>(g.x), static_cast<real_t>(g.y), static_cast<real_t>(g.z));
 }
 
 bool tamsayi(const String& s, long long alt, long long ust, long long& out) {
@@ -120,6 +126,9 @@ void IdaA2Istemci::_bind_methods() {
   ADD_SIGNAL(MethodInfo("govde_olustur", PropertyInfo(Variant::INT, "kimlik"), PropertyInfo(Variant::INT, "varlik"),
                         PropertyInfo(Variant::INT, "tur")));
   ADD_SIGNAL(MethodInfo("govde_kaldir", PropertyInfo(Variant::INT, "kimlik")));
+  ADD_SIGNAL(MethodInfo("isabet", PropertyInfo(Variant::INT, "torpido"), PropertyInfo(Variant::INT, "hedef"),
+                        PropertyInfo(Variant::VECTOR3, "konum"), PropertyInfo(Variant::VECTOR3, "normal"),
+                        PropertyInfo(Variant::VECTOR3, "bagil_hiz")));
   ADD_SIGNAL(MethodInfo("ortam_degisti", PropertyInfo(Variant::DICTIONARY, "ortam")));
   ADD_SIGNAL(MethodInfo("sifirlandi", PropertyInfo(Variant::STRING, "neden")));
   ADD_SIGNAL(MethodInfo("malzeme_degisti", PropertyInfo(Variant::ARRAY, "girdiler")));
@@ -212,6 +221,10 @@ void IdaA2Istemci::_process(double) {
     t_op_gecerli_ = baglanti_->oturum().saat().ilerle(simdi, t);
     if (t_op_gecerli_) {
       t_op_ = t;
+      baglanti_->oturum().sahne().isabetleri_al(t_op_, [this](const ida::viz::IsabetKaydi& k) {
+        emit_signal("isabet", static_cast<int64_t>(k.torpido), static_cast<int64_t>(k.hedef),
+                    ned_godot_vec3(k.nokta_n), ned_godot_vec3(k.normal_n), ned_godot_vec3(k.bagil_hiz_n));
+      });
       baglanti_->oturum().sahne().buda(t_op_, [this](uint32_t kimlik) {
         if (kayitlar_.erase(kimlik) > 0 || istenen_.erase(kimlik) > 0)
           emit_signal("govde_kaldir", static_cast<int64_t>(kimlik));

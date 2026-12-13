@@ -4,6 +4,8 @@
 #include "ida/port.h"
 #include "ida/senaryo/sensor_yukleyici.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <cstdio>
 #include <algorithm>
 #include <cmath>
@@ -32,6 +34,56 @@ std::int64_t tam(const Deger* d, std::int64_t v0 = 0)
 double sayi(const Deger* d, double v0 = 0.0) { return d != nullptr && d->sayisal_mi() ? d->cift() : v0; }
 
 bool mantik(const Deger* d, bool v0 = false) { return d != nullptr && d->mantiksal_mi() ? d->mantik : v0; }
+
+template <std::size_t N>
+void vek_oku(const Deger* d, std::array<double, N>& cikti)
+{
+    if (d == nullptr || !d->dizi_mi() || d->dizi.size() != N) {
+        return;
+    }
+    for (std::size_t i = 0; i < N; ++i) {
+        if (d->dizi[i].sayisal_mi() && std::isfinite(d->dizi[i].cift())) {
+            cikti[i] = d->dizi[i].cift();
+        }
+    }
+}
+
+bool manifest_sinir_kutusu(const nlohmann::json& manifest, const std::string& varlik_adi,
+                           fizik::Vek3& kutu_min, fizik::Vek3& kutu_maks)
+{
+    const auto vit = manifest.find("varliklar");
+    if (vit == manifest.end() || !vit->is_array()) {
+        return false;
+    }
+    for (const nlohmann::json& o : *vit) {
+        if (!o.is_object()) {
+            continue;
+        }
+        const auto kid = o.find("kimlik");
+        if (kid == o.end() || !kid->is_string() || kid->get_ref<const std::string&>() != varlik_adi) {
+            continue;
+        }
+        const auto sk = o.find("sinir_kutusu_govde_m");
+        if (sk == o.end() || !sk->is_object()) {
+            return false;
+        }
+        const auto mn = sk->find("en_kucuk");
+        const auto mx = sk->find("en_buyuk");
+        if (mn == sk->end() || mx == sk->end() || !mn->is_array() || !mx->is_array() ||
+            mn->size() != 3u || mx->size() != 3u) {
+            return false;
+        }
+        for (std::size_t i = 0; i < 3u; ++i) {
+            if (!(*mn)[i].is_number() || !(*mx)[i].is_number()) {
+                return false;
+            }
+            kutu_min[i] = (*mn)[i].get<double>();
+            kutu_maks[i] = (*mx)[i].get<double>();
+        }
+        return true;
+    }
+    return false;
+}
 
 int tup_no(const std::string& s) { return s == "f1" ? 0 : (s == "f2" ? 1 : -1); }
 
@@ -324,7 +376,8 @@ std::string emniyet_alani(const PlanOlayi& o)
 }
 
 bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRaporu& rapor, Plan& p,
-              std::string& hata, double komut_sil_hizi, bool komut_sil_hizi_verildi)
+              std::string& hata, double komut_sil_hizi, bool komut_sil_hizi_verildi,
+              const senaryo::DosyaKaynagi* kaynak)
 {
     const Deger& k = dz.agac();
     p = Plan{};
@@ -377,8 +430,61 @@ bool plan_kur(const senaryo::DogrulanmisSenaryo& dz, const senaryo::DogrulamaRap
         hata = "kalite.kamera_gerekli = true: kamera bu dilimde yok";
         return false;
     }
-    if (const Deger* h = k.bul("hedefler"); h != nullptr && h->tablo_mu() && !h->tablo.empty()) {
-        p.uyarilar.push_back("hedefler yürütülmez (hedef hareketi, sonar, kamera ve torpido bu dilimde yok)");
+    if (const Deger* hl = k.bul("hedefler"); hl != nullptr && hl->tablo_mu() && !hl->tablo.empty()) {
+        nlohmann::json manifest;
+        bool manifest_var = false;
+        if (kaynak != nullptr) {
+            const std::string kume_adi = dizgi(k.yol_bul("varliklar.kume"));
+            if (!kume_adi.empty()) {
+                if (const auto bayt = kaynak->oku("assets/" + kume_adi + "/manifest.json")) {
+                    manifest = nlohmann::json::parse(*bayt, nullptr, false);
+                    manifest_var = !manifest.is_discarded() && manifest.is_object();
+                }
+            }
+        }
+        bool rastgele_uyari = false;
+        for (const auto& [ad, hd] : hl->tablo) {
+            if (senaryo::deneysel_mi(ad) || !hd.tablo_mu()) {
+                continue;
+            }
+            HedefPlani hp;
+            hp.ad = ad;
+            const std::int64_t kim = tam(hd.bul("kimlik"), 0);
+            hp.kimlik = static_cast<std::uint16_t>(std::clamp<std::int64_t>(kim, 0, 65535));
+            hp.varlik = dizgi(hd.bul("varlik"));
+            vek_oku(hd.bul("konum"), hp.konum);
+            vek_oku(hd.bul("yonelim"), hp.yonelim);
+            if (const Deger* hr = hd.bul("hareket"); hr != nullptr && hr->tablo_mu()) {
+                const std::string htur = dizgi(hr->bul("tur"));
+                if (htur.empty() || htur == "sabit") {
+                    hp.hareket_turu = fizik::HedefHareketTuru::sabit;
+                } else if (htur == "sabit_hiz") {
+                    hp.hareket_turu = fizik::HedefHareketTuru::sabit_hiz;
+                    vek_oku(hr->bul("hiz_ned"), hp.hiz_ned);
+                } else if (htur == "sinus") {
+                    hp.hareket_turu = fizik::HedefHareketTuru::sinus;
+                    vek_oku(hr->bul("genlik_ned"), hp.genlik_ned);
+                    hp.periyot_s = static_cast<double>(tam(hr->bul("periyot_ns"), 0)) * 1e-9;
+                    hp.faz = sayi(hr->bul("faz"), 0.0);
+                } else if (htur == "rastgele_yuruyus") {
+                    hp.hareket_turu = fizik::HedefHareketTuru::sabit;
+                    rastgele_uyari = true;
+                }
+            }
+            if (manifest_var && !hp.varlik.empty()) {
+                (void)manifest_sinir_kutusu(manifest, hp.varlik, hp.kutu_min, hp.kutu_maks);
+            }
+            // hedef_samandira manifest sınır kutusu 5,75 m halatı kapsar (z_maks = 6,25);
+            // çarpışma kutusu gerçek şamandıra gövdesine (COL_hedef) daraltılır.
+            if (hp.varlik == "hedef_samandira" && hp.kutu_maks[2] > 1.5) {
+                hp.kutu_min = {-0.5, -0.25, -0.25};
+                hp.kutu_maks = {0.5, 0.25, 0.25};
+            }
+            p.hedefler.push_back(std::move(hp));
+        }
+        if (rastgele_uyari) {
+            p.uyarilar.push_back("hedefler: rastgele_yuruyus hareketi yürütülmez (sabit kabul edilir)");
+        }
     }
 
     // Fizik ve sensörler (yalnız DogrulanmisSenaryo kabul eden yükleyiciler).

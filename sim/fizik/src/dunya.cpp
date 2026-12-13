@@ -14,6 +14,7 @@
 #include "hidrostatik.hpp"
 #include "itici.hpp"
 #include "matematik.hpp"
+#include "torpido_ic.hpp"
 #include "vek.hpp"
 
 #include <Eigen/Cholesky>
@@ -24,6 +25,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <span>
 #include <utility>
 #include <vector>
@@ -307,8 +309,18 @@ struct Dunya::Ic {
     bool hatali = false;
     std::uint64_t q_sapma = 0;
 
+    // Hedefler, torpidolar ve çarpışma/ölüm olayları (W7-atis-simulasyon).
+    std::vector<HedefTanimi> hedef_tanimlari;
+    std::vector<HedefDurumu> hedefler;
+    std::vector<V> hedef_onceki_konum;
+    std::vector<TorpidoDurumu> torpidolar;
+    std::vector<IsabetOlayi> isabetler;
+    std::vector<TorpidoOlumOlayi> torpido_olumleri;
+
     std::string kur(const AracParametreleri& a, const OrtamParametreleri& o,
                     const BaslangicDurumu& b, const SayisalAyarlar& s);
+    void kutle_ve_ag_guncelle(const std::array<bool, kFirlaticiSayisi>& yuklu);
+    void hedefler_ve_torpidolar_adim(std::int64_t t_once_ns, std::int64_t t_sonra_ns);
     void turev(double t_s, const X& xs, const Y& y, X& d, Cikti* c) const;
     Y filtre_cikislari(const XF& f) const;
     void guc_coz(const Y& y_basi);
@@ -343,6 +355,11 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     if (!(s.yuzey_sonumu_gecis_derinligi > 0.0) || !sonlu(s.yuzey_sonumu_gecis_derinligi)) {
         return hata("SayisalAyarlar", "yuzey_sonumu_gecis_derinligi pozitif ve sonlu olmalı");
     }
+    if (!(s.torpido_itki_n >= 0.0) || !sonlu(s.torpido_itki_n) ||
+        !(s.torpido_yanma_s >= 0.0) || !sonlu(s.torpido_yanma_s) ||
+        !(s.torpido_omur_s > 0.0) || !sonlu(s.torpido_omur_s)) {
+        return hata("SayisalAyarlar", "torpido tahrik ve ömür parametreleri sonlu ve geçerli olmalı");
+    }
 
     // --- sonluluk: fiziğin kullandığı bütün sayısal parametreler (itici modelininkiler
     // IticiModeliIc::kur'da). Sonlu girdilerden taşma kurulum sonundaki denetimlerle yakalanır.
@@ -360,11 +377,15 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
                                       hepsi_sonlu(hdr.sapma.dogrusal_sonum) &&
                                       hepsi_sonlu(hdr.sapma.karesel_sonum)},
             {"arac.batarya.v_sabit", sonlu(a.batarya.v_sabit)},
-            {"arac.torpido", sonlu(a.torpido.boy) && sonlu(a.torpido.cap) && sonlu(a.torpido.kutle)},
+            {"arac.torpido", sonlu(a.torpido.boy) && sonlu(a.torpido.cap) && sonlu(a.torpido.kutle) &&
+                                 sonlu(a.torpido.ayrilma_hizi) && sonlu(a.torpido.surukleme_katsayisi) &&
+                                 sonlu(a.torpido.kanat_alani_duzlem)},
             {"arac.firlaticilar", hepsi_sonlu(a.firlaticilar[0].tup_konumu) &&
                                       hepsi_sonlu(a.firlaticilar[0].tup_ekseni) &&
+                                      sonlu(a.firlaticilar[0].tup_su_kutlesi) &&
                                       hepsi_sonlu(a.firlaticilar[1].tup_konumu) &&
-                                      hepsi_sonlu(a.firlaticilar[1].tup_ekseni)},
+                                      hepsi_sonlu(a.firlaticilar[1].tup_ekseni) &&
+                                      sonlu(a.firlaticilar[1].tup_su_kutlesi)},
             {"ortam", sonlu(o.yercekimi) && sonlu(o.su.yogunluk) && hepsi_sonlu(o.akinti.hiz_ned)},
             {"baslangic", hepsi_sonlu(b.konum) && hepsi_sonlu(b.yonelim) && hepsi_sonlu(b.hiz)},
         };
@@ -477,14 +498,21 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     }
     v_bara = a.batarya.v_sabit;
 
-    // --- torpido ve fırlatıcılar (kütle durumu için)
+    // --- torpido ve fırlatıcılar (kütle durumu ve fırlatma için)
     if (!(a.torpido.boy > 0.0) || !(a.torpido.cap > 0.0) || !(a.torpido.kutle > 0.0) ||
         a.torpido.cap > a.torpido.boy) {
         return hata("A5 §3.5", "torpido boy, çap ve kütle pozitif olmalı (prolate: çap ≤ boy)");
     }
+    if (!(a.torpido.ayrilma_hizi >= 0.0) || !(a.torpido.surukleme_katsayisi >= 0.0) ||
+        !(a.torpido.kanat_alani_duzlem >= 0.0)) {
+        return hata("A5 §3.5", "torpido ayrilma_hizi, surukleme_katsayisi ve kanat_alani_duzlem ≥ 0 olmalı");
+    }
     for (const auto& f : a.firlaticilar) {
         if (!birim_mi(f.tup_ekseni) || !hepsi_sonlu(f.tup_konumu)) {
             return hata("A5-K32", "tup_ekseni birim vektör değil");
+        }
+        if (!(f.tup_su_kutlesi >= 0.0)) {
+            return hata("A5 §3.5", "tup_su_kutlesi ≥ 0 olmalı");
         }
     }
 
@@ -654,6 +682,15 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
     bekleyen_direnc.reserve(4);
     bekleyen_bara.clear();
     bekleyen_bara.reserve(4);
+    hedef_tanimlari.clear();
+    hedefler.clear();
+    hedef_onceki_konum.clear();
+    torpidolar.clear();
+    torpidolar.reserve(8);
+    isabetler.clear();
+    isabetler.reserve(8);
+    torpido_olumleri.clear();
+    torpido_olumleri.reserve(8);
     elektrik_yedek = 0;
     q_sapma = 0;
     hatali = false;
@@ -689,6 +726,165 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
 }
 
 // Düz suda, düz yönelimde yüzer denge ve Otter yüzey sönümü katsayıları (04 §2.4).
+void Dunya::Ic::kutle_ve_ag_guncelle(const std::array<bool, kFirlaticiSayisi>& yuklu)
+{
+    using ic::m3;
+    using ic::M3;
+    using ic::M6;
+    using ic::S;
+    using ic::v3;
+
+    const auto& k = arac.kutle;
+    const auto& hd = arac.hidrodinamik;
+
+    kd = kutle_durumu_turet(arac, yuklu);
+    m = kd.kutle;
+    rg = vv(kd.r_g);
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            Io.m[i][j] = kd.atalet[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)];
+        }
+    }
+
+    M6 Mk = M6::Zero();
+    Mk.topLeftCorner<3, 3>() = kd.kutle * M3::Identity();
+    Mk.topRightCorner<3, 3>() = -kd.kutle * S(v3(kd.r_g));
+    Mk.bottomLeftCorner<3, 3>() = kd.kutle * S(v3(kd.r_g));
+    Mk.bottomRightCorner<3, 3>() = m3(kd.atalet);
+    for (int i = 0; i < 6; ++i) {
+        const auto u = static_cast<std::size_t>(i);
+        Mk(i, i) += hd.eklenmis_kutle[u] * hd.sapma.eklenmis_kutle[u];
+    }
+    const M6 Mi = Eigen::LLT<M6>(Mk).solve(M6::Identity());
+    for (int i = 0; i < 6; ++i) {
+        for (int j = 0; j < 6; ++j) {
+            Mm[i][j] = Mk(i, j);
+            Minv[i][j] = Mi(i, j);
+            tur.kutle_matrisi[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] = Mm[i][j];
+        }
+    }
+
+    aglar.clear();
+    aglar.push_back(ic::kutu_agi(vv(k.r_b), V{kKutuBoy, kKutuGenislik, k.hacim / (kKutuBoy * kKutuGenislik)}));
+    for (std::size_t i = 0; i < static_cast<std::size_t>(kFirlaticiSayisi); ++i) {
+        if (yuklu[i]) {
+            aglar.push_back(ic::sferoid_agi(vv(arac.firlaticilar[i].tup_konumu),
+                                            vv(arac.firlaticilar[i].tup_ekseni),
+                                            arac.torpido.boy / 2.0, arac.torpido.cap / 2.0,
+                                            kSferoidBoylam, kSferoidEnlem));
+        }
+    }
+    tam_hacim = 0.0;
+    V mom{};
+    std::size_t en_cok_kose = 0;
+    l_maks = 0.0;
+    for (const auto& ag : aglar) {
+        tam_hacim += ag.hacim;
+        mom += ag.hacim * ag.merkez;
+        en_cok_kose = std::max(en_cok_kose, ag.koseler.size());
+        l_maks = std::max(l_maks, 2.0 * ag.sinir_yaricapi);
+    }
+    tam_merkez_b = mom / tam_hacim;
+    if (tampon.capacity() < en_cok_kose) {
+        tampon.reserve(en_cok_kose);
+    }
+    if (tampon_zrel.capacity() < en_cok_kose) {
+        tampon_zrel.reserve(en_cok_kose);
+    }
+
+    tur.kutle = kd;
+    tur.tam_hacim_ag = tam_hacim;
+    tur.tam_yuzerlik_merkezi_ag = dz(tam_merkez_b);
+    geri_getirici_gecersiz_kil();
+    yuzey_hesapla();
+}
+
+void Dunya::Ic::hedefler_ve_torpidolar_adim(std::int64_t t_once_ns, std::int64_t t_sonra_ns)
+{
+    const std::size_t nh = hedefler.size();
+    hedef_onceki_konum.resize(nh);
+    for (std::size_t i = 0; i < nh; ++i) {
+        hedef_onceki_konum[i] = vv(hedefler[i].p_n);
+        if (!hedefler[i].imha) {
+            ic::hedef_durumu_hesapla(hedef_tanimlari[i], t_sonra_ns, hedefler[i]);
+        }
+    }
+
+    if (torpidolar.empty()) {
+        return;
+    }
+
+    const double t_once_s = static_cast<double>(t_once_ns) * 1e-9;
+    const bool dalga_var = dalga.etkin();
+    constexpr double kAlanSiniriM = 500.0;
+    constexpr double kYuzeySiniriM = -0.05;
+    constexpr double kCarpismaTolM = 0.08;
+
+    for (TorpidoDurumu& torp : torpidolar) {
+        if (!torp.etkin) {
+            continue;
+        }
+        const V p_once = vv(torp.p_n);
+        V v_su = akinti_n;
+        if (dalga_var) {
+            v_su += dalga.yorunge_hizi(p_once, t_once_s);
+        }
+        if (!ic::torpido_adim_ilerlet(torp, arac.torpido, sayisal, rho, g, v_su, h)) {
+            torp.etkin = false;
+            torpido_olumleri.push_back(TorpidoOlumOlayi{t_sonra_ns, adim, torp.a2_kimlik, 2u});
+            continue;
+        }
+        const V p_sonra = vv(torp.p_n);
+
+        // Sürekli (swept) çarpışma tespiti: tüm yaşayan hedeflere karşı en erken kesişim.
+        std::size_t vuran_indis = nh;
+        ic::KutuKesisimSonucu en_erken{};
+        en_erken.tau = 2.0;
+        for (std::size_t j = 0; j < nh; ++j) {
+            if (hedefler[j].imha) {
+                continue;
+            }
+            const ic::KutuKesisimSonucu r = ic::supurmeli_kutu_kesisim(
+                p_once, p_sonra, hedef_onceki_konum[j], vv(hedefler[j].p_n),
+                hedefler[j].q_nb, hedef_tanimlari[j].kutu_min, hedef_tanimlari[j].kutu_maks,
+                kCarpismaTolM);
+            if (r.carpti && r.tau < en_erken.tau) {
+                en_erken = r;
+                vuran_indis = j;
+            }
+        }
+        if (vuran_indis < nh) {
+            HedefDurumu& hd = hedefler[vuran_indis];
+            torp.etkin = false;
+            hd.imha = true;
+            IsabetOlayi olay;
+            olay.t_ns = t_sonra_ns;
+            olay.adim_no = adim;
+            olay.torpido_a2_kimlik = torp.a2_kimlik;
+            olay.hedef_a2_kimlik = hd.a2_kimlik;
+            olay.hedef_senaryo_kimlik = hd.senaryo_kimlik;
+            olay.hedef_ad = hd.ad;
+            olay.nokta_n = dz(en_erken.nokta_n);
+            olay.normal_n = dz(en_erken.normal_n);
+            olay.bagil_hiz_n = {torp.v_n[0] - hd.v_n[0], torp.v_n[1] - hd.v_n[1], torp.v_n[2] - hd.v_n[2]};
+            isabetler.push_back(std::move(olay));
+            continue;
+        }
+
+        // Alan dışı (yüzey / taban / yatay sınır) ya da ömür sonu.
+        const bool taban_disi = ortam.derinlik > 0.0 && p_sonra.z > ortam.derinlik;
+        const bool alan_disi = p_sonra.z < kYuzeySiniriM || taban_disi ||
+                               std::abs(p_sonra.x) > kAlanSiniriM || std::abs(p_sonra.y) > kAlanSiniriM;
+        if (alan_disi) {
+            torp.etkin = false;
+            torpido_olumleri.push_back(TorpidoOlumOlayi{t_sonra_ns, adim, torp.a2_kimlik, 2u});
+        } else if (torp.yas_s >= sayisal.torpido_omur_s) {
+            torp.etkin = false;
+            torpido_olumleri.push_back(TorpidoOlumOlayi{t_sonra_ns, adim, torp.a2_kimlik, 3u});
+        }
+    }
+}
+
 void Dunya::Ic::yuzey_hesapla()
 {
     const ic::M I3 = ic::donus(1.0, 0.0, 0.0, 0.0);
@@ -1359,6 +1555,11 @@ AdimDurumu Dunya::adim()
         d.hatali = true;
         return AdimDurumu::sayisal_hata;
     }
+    if (!d.hedefler.empty() || !d.torpidolar.empty()) {
+        const std::int64_t t_once_ns = static_cast<std::int64_t>(d.adim - 1u) * d.sayisal.adim_ns;
+        const std::int64_t t_sonra_ns = static_cast<std::int64_t>(d.adim) * d.sayisal.adim_ns;
+        d.hedefler_ve_torpidolar_adim(t_once_ns, t_sonra_ns);
+    }
     return AdimDurumu::tamam;
 }
 
@@ -1512,6 +1713,139 @@ double Dunya::mekanik_enerji() const
     const ic::BatikSonuc b = ic::batik_hesapla(d.aglar, p, R, HUGE_VAL, d.tampon);
     const double zG = p.z + R.m[2][0] * d.rg.x + R.m[2][1] * d.rg.y + R.m[2][2] * d.rg.z;
     return kinetik - d.m * d.g * zG + d.rho * d.g * b.moment.z;
+}
+
+void Dunya::hedefleri_ver(std::vector<HedefTanimi> hedefler)
+{
+    Ic& d = *ic_;
+    d.hedef_tanimlari = std::move(hedefler);
+    d.hedefler.clear();
+    d.hedefler.reserve(d.hedef_tanimlari.size());
+    d.hedef_onceki_konum.reserve(d.hedef_tanimlari.size());
+    const std::int64_t t_ns = static_cast<std::int64_t>(d.adim) * d.sayisal.adim_ns;
+    for (HedefTanimi& tanim : d.hedef_tanimlari) {
+        tanim.yonelim = ic::kuaterniyon_normalle(tanim.yonelim);
+        HedefDurumu hd;
+        hd.senaryo_kimlik = tanim.senaryo_kimlik;
+        hd.a2_kimlik = tanim.a2_kimlik;
+        hd.ad = tanim.ad;
+        hd.q_nb = tanim.yonelim;
+        hd.imha = false;
+        ic::hedef_durumu_hesapla(tanim, t_ns, hd);
+        d.hedefler.push_back(std::move(hd));
+    }
+}
+
+bool Dunya::torpido_firlat(int tup, std::uint32_t a2_kimlik, std::uint32_t a3_kimlik)
+{
+    Ic& d = *ic_;
+    if (!d.kuruldu || d.hatali || tup < 0 || tup >= kFirlaticiSayisi) {
+        return false;
+    }
+    const auto ut = static_cast<std::size_t>(tup);
+    if (!d.kd.yuklu[ut]) {
+        return false;
+    }
+
+    // 1. Kütle durumu geçişi: ilgili tüp boşalır, araç kütlesi/ataleti/M⁻¹/yüzerlik ağı güncellenir.
+    const auto eski_yuklu = d.kd.yuklu;
+    auto yeni_yuklu = eski_yuklu;
+    yeni_yuklu[ut] = false;
+    d.kutle_ve_ag_guncelle(yeni_yuklu);
+
+    // 2. Darbe modeli (04 §2.8): w = [ε ; r_t × ε], 1/M_e = wᵀ M_v⁻¹ w, 1/m_e = 1/(m_t + A₁₁ + m_su).
+    const auto& fir = d.arac.firlaticilar[ut];
+    const V r_t = vv(fir.tup_konumu);
+    const V eps = birim(fir.tup_ekseni);
+    const V rxe = ic::capraz(r_t, eps);
+    const double w_darbe[6] = {eps.x, eps.y, eps.z, rxe.x, rxe.y, rxe.z};
+
+    double minv_w[6] = {};
+    double inv_Me = 0.0;
+    for (int i = 0; i < 6; ++i) {
+        double s = 0.0;
+        for (int j = 0; j < 6; ++j) {
+            s += d.Minv[i][j] * w_darbe[j];
+        }
+        minv_w[i] = s;
+        inv_Me += w_darbe[i] * s;
+    }
+
+    const double a = d.arac.torpido.boy * 0.5;
+    const double b = d.arac.torpido.cap * 0.5;
+    const double vol = (4.0 / 3.0) * std::numbers::pi * a * b * b;
+    const double k1 = ic::prolate_lamb_k(a, b).k1;
+    const double a11 = k1 * d.rho * vol;
+    const double m_su = std::max(0.0, fir.tup_su_kutlesi);
+    const double m_e = d.arac.torpido.kutle + a11 + m_su;
+    const double inv_me = (m_e > 0.0) ? (1.0 / m_e) : std::numeric_limits<double>::quiet_NaN();
+    const double v0 = d.arac.torpido.ayrilma_hizi;
+    const double payda = inv_Me + inv_me;
+    const double J = (payda > 0.0) ? (v0 / payda) : std::numeric_limits<double>::quiet_NaN();
+
+    // Ayrılma öncesi araç konumu ve hızı (torpidonun başlangıç durumu için).
+    const V p_arac = parca(d.x, kP);
+    const ic::M R_nb = donus(d.x);
+    const V v_arac_b = parca(d.x, kNu);
+    const V w_arac_b = parca(d.x, kNu + 3);
+    const V v_arac_n = R_nb * v_arac_b;
+
+    const Vek3 torp_p = dz(p_arac + R_nb * r_t);
+    const Vek3 torp_v = dz(v_arac_n + R_nb * (ic::capraz(w_arac_b, r_t) + (J / m_e) * eps));
+    std::array<double, 6> yeni_nu{};
+    for (int i = 0; i < 6; ++i) {
+        yeni_nu[static_cast<std::size_t>(i)] = d.x[static_cast<std::size_t>(kNu + i)] - minv_w[i] * J;
+    }
+    if (!sonlu(J) || !sonlu(m_e) || !(m_e > 0.0) || !hepsi_sonlu(yeni_nu) ||
+        !hepsi_sonlu(torp_p) || !hepsi_sonlu(torp_v)) {
+        d.kutle_ve_ag_guncelle(eski_yuklu);
+        return false;
+    }
+
+    // Geri tepme: Δν_araç = −M_v⁻¹ w J; anlık görüntü de bu sınırdaki sıçramayı yansıtır.
+    for (int i = 0; i < 6; ++i) {
+        d.x[static_cast<std::size_t>(kNu + i)] = yeni_nu[static_cast<std::size_t>(i)];
+    }
+    d.anlik.dogrusal_hiz_b = dz(parca(d.x, kNu));
+    d.anlik.acisal_hiz_b = dz(parca(d.x, kNu + 3));
+
+    // 3. Torpido başlangıç durumu: p_t = p_arac + R_nb r_t, v_t = v_arac_n + R_nb (ω × r_t + (J / m_e) ε).
+    TorpidoDurumu torp;
+    torp.a2_kimlik = a2_kimlik;
+    torp.a3_kimlik = a3_kimlik;
+    torp.kaynak_tup = static_cast<std::uint8_t>(tup + 1);
+    torp.etkin = true;
+    torp.yas_s = 0.0;
+    torp.p_n = torp_p;
+    torp.q_nb = {d.x[kQ], d.x[kQ + 1], d.x[kQ + 2], d.x[kQ + 3]};
+    torp.v_n = torp_v;
+    torp.w_b = {0.0, 0.0, 0.0};
+    d.torpidolar.push_back(torp);
+    return true;
+}
+
+const std::vector<HedefDurumu>& Dunya::hedefler() const { return ic_->hedefler; }
+const std::vector<TorpidoDurumu>& Dunya::torpidolar() const { return ic_->torpidolar; }
+
+void Dunya::isabetleri_al(std::vector<IsabetOlayi>& cikti)
+{
+    Ic& d = *ic_;
+    if (d.isabetler.empty()) {
+        return;
+    }
+    cikti.insert(cikti.end(), std::make_move_iterator(d.isabetler.begin()),
+                 std::make_move_iterator(d.isabetler.end()));
+    d.isabetler.clear();
+}
+
+void Dunya::torpido_olumlerini_al(std::vector<TorpidoOlumOlayi>& cikti)
+{
+    Ic& d = *ic_;
+    if (d.torpido_olumleri.empty()) {
+        return;
+    }
+    cikti.insert(cikti.end(), d.torpido_olumleri.begin(), d.torpido_olumleri.end());
+    d.torpido_olumleri.clear();
 }
 
 }  // namespace ida::fizik

@@ -1458,12 +1458,227 @@
   display: grid;
   gap: var(--bosluk);
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   grid-template-areas:
+    'atis atis'
     'girdi onay'
-    'girdi islem'
+    'hedef islem'
     'yer olay';
   align-content: start;
+}
+
+.atis-bolum-baslik {
+  margin: 12px 0 6px;
+  font: 600 10px/1 var(--yazi);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--metin-3);
+}
+
+.atis-engeller {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.atis-rehber {
+  margin-top: 6px;
+}
+
+.atis-tupler {
+  margin-top: 2px;
+}
+
+.atis-tup {
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.atis-tup:hover {
+  border-color: var(--cizgi-guclu);
+}
+
+.atis-tup.secili {
+  border-color: var(--vurgu);
+  background: var(--vurgu-zayif);
+}
+
+.atis-tup-sec {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.atis-izin-acik {
+  color: var(--uyari) !important;
+  font-weight: 700;
+}
+
+.atis-eylem-satir {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cizgi-ince);
+}
+
+.atis-eylem-satir .dugme:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.dugme.atis-atesle {
+  border-color: var(--kotu);
+  background: var(--kotu-zemin);
+  color: #ffb4ae;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.dugme.atis-atesle:hover:not(:disabled) {
+  background: var(--kotu);
+  color: #fff;
+}
+
+.atis-onay {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--cizgi);
+  border-radius: var(--r);
+  background: var(--yuzey-2);
+}
+
+.onay-baslik.atis-uyari {
+  color: var(--kotu);
+}
+
+.torpido-serit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--cizgi-ince);
+  border-radius: var(--r);
+  background: var(--yuzey-2);
+  font-size: 12px;
+  color: var(--metin-3);
+}
+
+.kilit-serit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--cizgi-ince);
+  border-radius: var(--r);
+  background: var(--yuzey-2);
+  font-size: 12px;
+  color: var(--metin-2);
+}
+
+.hedef-kilit-serit {
+  margin-bottom: 8px;
+}
+
+.atis-kilit-serit {
+  margin-top: 2px;
+}
+
+.kilit-serit.hazir {
+  border-color: rgba(63, 185, 80, 0.7);
+  background: var(--iyi-zemin);
+  color: var(--metin);
+}
+
+.kilit-serit.hizalaniyor {
+  border-color: rgba(210, 153, 34, 0.6);
+  background: var(--uyari-zemin);
+  color: var(--metin);
+}
+
+.kilit-serit.imha {
+  border-color: rgba(63, 185, 80, 0.55);
+  background: var(--iyi-zemin);
+  color: var(--metin);
+}
+
+.kilit-serit .kilit-metin {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.cip.kilit-hazir-cip {
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgba(63, 185, 80, 0.55);
+}
+
+.torpido-serit.etkin {
+  border-color: rgba(210, 153, 34, 0.55);
+  background: var(--uyari-zemin);
+  color: var(--metin);
+}
+
+.torpido-oge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.torpido-hiz {
+  margin-left: auto;
+  color: var(--uyari);
+  font-weight: 600;
+}
+
+.hedef-tablo .hedef-kimlik {
+  color: var(--metin-3);
+  font-weight: 400;
+}
+
+.hedef-tablo .hedef-nisan {
+  color: var(--iyi);
+  font-weight: 600;
+}
+
+.hedef-tablo .hedef-eylem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hedef-tablo tr.hedef-kilitli td {
+  background: var(--vurgu-zayif);
+}
+
+.dugme.kilit-dugme,
+.dugme.kilit-birak-dugme {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.dugme.kilit-dugme.etkin {
+  border-color: var(--iyi);
+  background: var(--iyi-zemin);
+  color: var(--metin);
+}
+
+.dugme.kilit-dugme:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.hedef-tablo tr.hedef-imha td {
+  opacity: 0.68;
+}
+
+.hedef-tablo tr.hedef-imha td:first-child {
+  text-decoration: line-through;
 }
 
 .girdi-tablo .eylem {
@@ -1572,7 +1787,7 @@
   .emniyet-izgara {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
-    grid-template-areas: 'girdi' 'onay' 'islem' 'yer' 'olay';
+    grid-template-areas: 'atis' 'hedef' 'girdi' 'onay' 'islem' 'yer' 'olay';
   }
 }
 

@@ -32,7 +32,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,6 +63,8 @@ struct Tanim {
     std::string manifest_yolu;                       // mutlak yol, UTF-8 (A2 §3.3)
     std::array<std::uint8_t, 32> manifest_sha256{};  // manifestin ham baytlarının özeti (A7-K05)
     std::uint16_t arac_varlik = 0;                   // A7 varliklar[] içinde arac.varlik'in indeksi
+    std::optional<std::uint16_t> torpido_varlik;     // A7 varliklar[] içinde arac.torpido.varlik indeksi
+    std::map<std::string, std::uint16_t> varlik_indeksleri;  // varlık kimliği → A7 varliklar[] indeksi (hedefler vb.)
     // ortam_turu, statik varlık ve pozu, ışık ve su optiği (A5 §3.9 → A2 §3.4). `ortam_surumu`
     // ve dolgu alanlarını kitaplık yönetir.
     a2::Ortam ortam{};
@@ -106,18 +111,31 @@ public:
     const char* durum_adi() const noexcept;      // başlangıçtaki durum (dinliyor | kilit_baskasinda | …)
     std::string aciklama() const;
     a2::Kademe kademe() const noexcept { return tanim_.kademe; }
+    std::uint32_t arac_kimligi() const noexcept { return arac_kimligi_; }
+    std::optional<std::uint16_t> torpido_varlik() const noexcept { return tanim_.torpido_varlik; }
+    std::optional<std::uint16_t> varlik_indeksi(const std::string& kimlik) const noexcept;
 
     // ---- Dünya iş parçacığı ----
     // Yeni çalıştırma (A2-K80 (1), K96): dünya kurulduktan sonra, ilk fizik adımından önce. `d`
-    // başlangıç sınırının durumu; araç tek yaşayan gövdedir (fizik dünyası tek araçlıdır).
+    // başlangıç sınırının durumu; `ek_kayitlar`/`ek_anlar` varsa başlangıç hedeflerini taşır.
     // `dolu` fiziğin kurulumdaki kütle durumudur (baslangic.yuklu_tupler).
     bool calistirma_basladi(Kip kip, const fizik::OrtamParametreleri& ortam, const fizik::DurumAnlik& d,
                             const std::array<bool, 2>& dolu,
                             const std::vector<fizik::DalgaBileseni>* dalga = nullptr,
-                            std::uint64_t dalga_tohum = 0, bool bariyer = false) noexcept;
+                            std::uint64_t dalga_tohum = 0, bool bariyer = false,
+                            std::span<const a2::GovdeKaydi> ek_kayitlar = {},
+                            std::span<const a2::GovdeAni> ek_anlar = {}) noexcept;
     // Fizik sınırı `d.adim_no`: yalnız ilerleyen turda, sınır başına bir kez. Aynı ya da eski sınır
-    // yeniden verilirse çağrı yapılmaz (tanımdaki başlangıç sınırı dahil).
-    void adim_siniri(const fizik::DurumAnlik& d) noexcept;
+    // yeniden verilirse çağrı yapılmaz (tanımdaki başlangıç sınırı dahil). `ek_govdeler` yaşayan
+    // hedefler ve etkin torpidoların durumlarını taşır.
+    void adim_siniri(const fizik::DurumAnlik& d, std::span<const a2::GovdeAni> ek_govdeler = {}) noexcept;
+    bool govde_dogdu(std::uint64_t adim_no, const a2::GovdeKaydi& kayit, std::uint8_t kaynak_tup = 0) noexcept;
+    void govde_oldu(std::uint64_t adim_no, std::uint32_t kimlik, a2::OlumNedeni neden) noexcept;
+    void kutle_durumu(std::uint64_t adim_no, std::uint8_t yeni_tupler) noexcept;
+    void sureklilik_kir(std::uint64_t adim_no) noexcept;
+    void isabet(std::uint64_t adim_no, std::uint32_t torpido, std::uint32_t hedef,
+                const std::array<double, 3>& nokta_n, const std::array<double, 3>& normal_n,
+                const std::array<double, 3>& bagil_hiz_n) noexcept;
     void duraklat() noexcept;   // duraklatma, son verilen sınırda başlar (A2-K24)
     void surdur() noexcept;
 

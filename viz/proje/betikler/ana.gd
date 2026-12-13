@@ -34,6 +34,8 @@ const PUS_YOGUNLUGU := 0.0022     # 1/m; su yüzeyi ve Godot sisi aynı değeri 
 const Yukleyici := preload("res://betikler/varlik_yukleyici.gd")
 const Ortak := preload("res://betikler/gorsel_ortak.gd")
 const Kopuk := preload("res://betikler/kopuk.gd")
+const Patlama := preload("res://betikler/patlama.gd")
+const Torpido := preload("res://betikler/torpido_gorsel.gd")
 # Görsel varsayılanlar (yalnız çizim; A5-K101: senaryo su optiğini/ortam ışığını vermemişse): kıyı suyu.
 const ARAC_ISIK_CARPANI := 0.35   # aracın ön ışıkları (A7 KHR_lights_punctual) su altında beyaza taşmasın
 const GORSEL_BETA_D := [0.42, 0.085, 0.07]
@@ -74,8 +76,15 @@ var parcaciklar: GPUParticles3D
 var parcacik_malzemesi: ShaderMaterial
 var _baslangic_ms := 0
 var kopuk: Node3D                # araç–su teması: köpük gücü, iz şeridi, dalış halkası (kopuk.gd)
+var patlama: Node3D              # su altı patlama efekti yöneticisi (patlama.gd)
 var bant_malzemesi: ShaderMaterial   # sade kademe: su çizgisi geçişi (su_cizgisi_sade.gdshader)
+var _torpido_gorseller: Array = []   # etkin TorpidoGorsel düğümleri
+var _firlatma_bekleyen := {}         # kimlik → ilk geçerli poz bekleniyor (kare sayacı)
+var _hedef_siralari := {}            # kimlik → sabit TGT-01, TGT-02 sıra numarası
+var _hedef_sayaci := 0
 var _govde_kutulari := {}        # kimlik → A7 sınır kutusu
+var _govde_turleri := {}         # kimlik → A2 tür (1 = araç, 2 = torpido, 3 = hedef)
+var _taktik_oto_kuruldu := false
 var _kopuk_araci := -1
 var _dalga_denetim := false
 var _denetim_t := -1.0
@@ -112,6 +121,10 @@ func _ready() -> void:
 	kopuk = Kopuk.new()
 	kopuk.name = "Köpük"
 	add_child(kopuk)
+	patlama = Patlama.new()
+	patlama.name = "Patlama"
+	dunya.add_child(patlama)
+	patlama.kur(kademe, {}, a2)
 	kamera.konum_guncellendi.connect(_su_alti_guncelle)
 	hud.sahte(sahte)
 	su.kur(a2, kademe)
@@ -119,10 +132,18 @@ func _ready() -> void:
 	a2.sahne_kurulmali.connect(_sahne_kur)
 	a2.govde_olustur.connect(_govde_olustur)
 	a2.govde_kaldir.connect(_govde_kaldir)
+	a2.isabet.connect(_isabet_oldu)
 	a2.ortam_degisti.connect(_ortam_uygula)
 	a2.sifirlandi.connect(func(_n):
 		gostergeler.izi_temizle()
-		kopuk.sifirla())
+		kopuk.sifirla()
+		patlama.sifirla()
+		kamera.sarsinti_sifirla()
+		_firlatma_bekleyen.clear()
+		_hedef_siralari.clear()
+		_hedef_sayaci = 0
+		_taktik_oto_kuruldu = false
+		hud.bildirim_temizle())
 	a2.malzeme_degisti.connect(_malzeme_degisti)
 	a2.baglanti_degisti.connect(func(d, ayr): print("ida-viz: bağlantı: ", d, " ", ayr))
 	_kademe_uygula()
@@ -137,6 +158,7 @@ func _exit_tree() -> void:
 	# Ağaç dışında tutulan varlık şablonları (sızıntı uyarısı olmasın).
 	yukleyici.temizle()
 	Yukleyici.karo_onbellegini_birak()   # statik karo dokusu (yükleyici örnekleri arasında paylaşılır)
+	Torpido.birak()                      # paylaşımlı torpido malzeme ve parçacık kaynakları
 	Ortak.birak()                        # ortak gürültü dokuları ve malzeme kayıtları
 
 
@@ -285,6 +307,11 @@ func _kademe_uygula() -> void:
 	_su_tonu_uygula()
 	gorus.msaa_3d = Viewport.MSAA_4X if tam else Viewport.MSAA_DISABLED
 	gorus.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	if patlama != null:
+		patlama.kademe_ayarla(kademe)
+	_torpido_gorseller = _torpido_gorseller.filter(func(t): return is_instance_valid(t))
+	for t in _torpido_gorseller:
+		t.kademe_ayarla(kademe)
 	for l in _isiklar(dunya):
 		l.shadow_enabled = false
 
@@ -386,6 +413,11 @@ func _ortam_uygula(o: Dictionary) -> void:
 		son_islem_malzeme.set_shader_parameter("beta_b", bb)
 		son_islem_malzeme.set_shader_parameter("b_sonsuz", bs)
 		son_islem_malzeme.set_shader_parameter("isik_olcegi", isik_olcegi)
+	if patlama != null:
+		patlama.ortam_guncelle(etkin)
+		if taban_d > 0.2:
+			patlama.taban_derinligi_ayarla(taban_d)
+	Torpido.ortam_guncelle(etkin)
 	_statik_kur()
 
 
@@ -429,6 +461,10 @@ func _su_alti_guncelle() -> void:
 	parcaciklar.visible = alt
 	parcaciklar.emitting = alt
 	parcacik_malzemesi.set_shader_parameter("yuzey_y", yuzey)
+	if patlama != null:
+		patlama.yuzey_yuksekligi_ayarla(yuzey)
+	Torpido.yuzey_yuksekligi_ayarla(yuzey)
+	_bekleyen_firlatmalari_tetikle()
 	gostergeler.iz_soluklugu(0.4 if alt else 1.0)
 	var d := maxf(0.0, yuzey - k.y)
 	su.kamerayi_izle(k, not alt or bantta, alt or bantta)
@@ -464,6 +500,7 @@ func _su_alti_guncelle() -> void:
 			gunes.light_color = _gunes_rengi()
 		_su_tonu_uygula(smoothstep(-BANT, BANT, r) if alanda else 1.0)
 	Ortak.ayarla(&"su_tonu_derinligi", sade_derinlik)
+	_nisan_ve_hud_guncelle(arac_dugumu, yuzey)
 
 
 func _kopugu_guncelle(arac: int, dugum: Node3D, kamera_altta: bool) -> void:
@@ -513,6 +550,13 @@ func _sahne_kur(bilgi: Dictionary) -> void:
 		Time.get_ticks_msec() - t0, yukleyici.manifest_ozeti])
 	gostergeler.izi_temizle()
 	kopuk.sifirla()
+	patlama.sifirla()
+	kamera.sarsinti_sifirla()
+	_firlatma_bekleyen.clear()
+	_hedef_siralari.clear()
+	_hedef_sayaci = 0
+	_taktik_oto_kuruldu = false
+	hud.bildirim_temizle()
 	_kopuk_araci = -1
 	if durum == 0:
 		var oo: Dictionary = bilgi.get("ortam", {})
@@ -530,7 +574,7 @@ func _malzeme_degisti(girdiler: Array) -> void:
 		a2.protokol_hatasi_bildir(mh)
 
 
-func _govde_olustur(kimlik: int, varlik: int, _tur: int) -> void:
+func _govde_olustur(kimlik: int, varlik: int, tur: int) -> void:
 	if varlik < 0 or varlik >= yukleyici.varliklar.size():
 		a2.protokol_hatasi_bildir("varlık indeksi %d manifest dışında" % varlik)  # §3.3
 		return
@@ -538,6 +582,17 @@ func _govde_olustur(kimlik: int, varlik: int, _tur: int) -> void:
 	kok.name = "Gövde[%d]" % kimlik
 	var o: Dictionary = yukleyici.ornek(varlik)
 	kok.add_child(o["model"])
+	if tur == 2:
+		o["model"].visible = false
+		var tg := Torpido.new()
+		tg.name = "TorpidoGörsel"
+		tg.kur(kademe, su.duzlem_y if kademe != 2 else 0.0)
+		kok.add_child(tg)
+		_torpido_gorseller.append(tg)
+		_firlatma_bekleyen[kimlik] = 0
+	elif tur == 3 and not _hedef_siralari.has(kimlik):
+		_hedef_sayaci += 1
+		_hedef_siralari[kimlik] = _hedef_sayaci
 	dunya.add_child(kok)
 	gostergeler.eksen_ekle(kok)
 	for l in _isiklar(kok):
@@ -545,16 +600,171 @@ func _govde_olustur(kimlik: int, varlik: int, _tur: int) -> void:
 		l.light_energy *= ARAC_ISIK_CARPANI
 	govdeler[kimlik] = kok
 	_govde_kutulari[kimlik] = yukleyici.varliklar[varlik].get("sinir_kutusu", {})
+	_govde_turleri[kimlik] = tur
+	if tur == 3 and not _taktik_oto_kuruldu:
+		_taktik_oto_kuruldu = true
+		if not kamera.kullanici_cevirdi:
+			kamera.taktik_kadraj_kur(true)
 	a2.govde_kaydet(kimlik, kok, o["kosullu"])
 
 
+func _bekleyen_firlatmalari_tetikle() -> void:
+	if _firlatma_bekleyen.is_empty() or patlama == null:
+		return
+	for kimlik in _firlatma_bekleyen.keys():
+		if not govdeler.has(kimlik):
+			_firlatma_bekleyen.erase(kimlik)
+			continue
+		var torp: Node3D = govdeler[kimlik]
+		if torp == null or not is_instance_valid(torp):
+			_firlatma_bekleyen.erase(kimlik)
+			continue
+		var kare := int(_firlatma_bekleyen[kimlik]) + 1
+		_firlatma_bekleyen[kimlik] = kare
+		var ned := a2.govde_ned(kimlik)
+		var poz_hazir := torp.global_position.length_squared() > 1e-6 or ned.size() == 3 or kare >= 2
+		if poz_hazir:
+			var ileri := (-torp.global_transform.basis.z).normalized()
+			patlama.firlatma_efekti(torp.global_position, ileri)
+			_firlatma_bekleyen.erase(kimlik)
+
+
+func _nisan_ve_hud_guncelle(arac_dugumu: Node3D, yuzey_y: float) -> void:
+	var ogeler: Array = []
+	var gorus_boy := Vector2(gorus.size)
+	var ekran_boy := get_viewport().get_visible_rect().size
+	var olcek := Vector2.ONE
+	if gorus_boy.x > 0.0 and gorus_boy.y > 0.0 and ekran_boy.x > 0.0 and ekran_boy.y > 0.0:
+		olcek = Vector2(ekran_boy.x / gorus_boy.x, ekran_boy.y / gorus_boy.y)
+
+	var arac_konum := Vector3.ZERO
+	var arac_ileri := Vector3.FORWARD
+	var arac_sag := Vector3.RIGHT
+	var arac_var := arac_dugumu != null and is_instance_valid(arac_dugumu)
+	if arac_var:
+		arac_konum = arac_dugumu.global_position
+		arac_ileri = (-arac_dugumu.global_transform.basis.z).normalized()
+		arac_sag = arac_dugumu.global_transform.basis.x.normalized()
+	var ileri_xz := Vector3(arac_ileri.x, 0.0, arac_ileri.z)
+	var ileri_xz_ok := ileri_xz.length_squared() > 1e-6
+	if ileri_xz_ok:
+		ileri_xz = ileri_xz.normalized()
+	var sag_xz := Vector3(arac_sag.x, 0.0, arac_sag.z)
+	if sag_xz.length_squared() > 1e-6:
+		sag_xz = sag_xz.normalized()
+	else:
+		sag_xz = Vector3(-ileri_xz.z, 0.0, ileri_xz.x)
+
+	var hedef_ogeleri: Array = []
+	var en_iyi_indeks := -1
+	var en_iyi_oncelik := -1
+	var en_iyi_skor := INF
+	var taktik_nesne_var := false
+
+	for kimlik in govdeler.keys():
+		var tur := int(_govde_turleri.get(kimlik, 0))
+		if tur != 2 and tur != 3:
+			continue
+		var dugum: Node3D = govdeler[kimlik]
+		if dugum == null or not is_instance_valid(dugum):
+			continue
+		taktik_nesne_var = true
+		var p := dugum.global_position
+		if tur == 3:
+			var mesafe := 0.0
+			var kerteriz_deg := 0.0
+			var sapma_deg := 180.0
+			var dikey_fark := 0.0
+			var durum := "TRK"
+			var derinlik := maxf(0.0, yuzey_y - p.y)
+			var ned := a2.govde_ned(kimlik)
+			if ned.size() == 3:
+				derinlik = maxf(0.0, float(ned[2]))
+			if arac_var:
+				var fark := p - arac_konum
+				mesafe = fark.length()
+				dikey_fark = absf(fark.y)
+				var fark_xz := Vector3(fark.x, 0.0, fark.z)
+				if ileri_xz_ok and fark_xz.length_squared() > 1e-6:
+					var f_norm := fark_xz.normalized()
+					kerteriz_deg = rad_to_deg(atan2(sag_xz.dot(f_norm), ileri_xz.dot(f_norm)))
+					sapma_deg = absf(kerteriz_deg)
+				else:
+					kerteriz_deg = 0.0
+					sapma_deg = 0.0
+				if sapma_deg <= 6.0 and dikey_fark <= 0.7:
+					durum = "LOCK"
+				elif sapma_deg <= 10.0:
+					durum = "ACQ"
+				else:
+					durum = "TRK"
+			if not kamera.is_position_behind(p):
+				var sira := int(_hedef_siralari.get(kimlik, int(kimlik)))
+				var oncelik := 2 if durum == "LOCK" else (1 if durum == "ACQ" else 0)
+				var skor := mesafe + sapma_deg * 0.15
+				var idx := hedef_ogeleri.size()
+				hedef_ogeleri.append({
+					"tur": "hedef",
+					"id": int(kimlik),
+					"sira": sira,
+					"konum": kamera.unproject_position(p) * olcek,
+					"mesafe": mesafe,
+					"sapma_deg": sapma_deg,
+					"kerteriz_deg": kerteriz_deg,
+					"dikey_fark": dikey_fark,
+					"derinlik": derinlik,
+					"durum": durum,
+					"kilitli": durum == "LOCK",
+					"birincil": false,
+				})
+				if oncelik > en_iyi_oncelik or (oncelik == en_iyi_oncelik and skor < en_iyi_skor):
+					en_iyi_oncelik = oncelik
+					en_iyi_skor = skor
+					en_iyi_indeks = idx
+		elif tur == 2:
+			if not kamera.is_position_behind(p):
+				ogeler.append({
+					"tur": "torpido",
+					"id": int(kimlik),
+					"konum": kamera.unproject_position(p) * olcek,
+				})
+
+	if en_iyi_indeks >= 0 and en_iyi_indeks < hedef_ogeleri.size():
+		hedef_ogeleri[en_iyi_indeks]["birincil"] = true
+
+	if arac_var and taktik_nesne_var:
+		var pruva_nokta := arac_konum + arac_ileri * 5.0
+		if not kamera.is_position_behind(pruva_nokta):
+			ogeler.append({
+				"tur": "pruva",
+				"konum": kamera.unproject_position(pruva_nokta) * olcek,
+			})
+
+	ogeler.append_array(hedef_ogeleri)
+
+	if hud.has_method("nisan_guncelle"):
+		hud.nisan_guncelle(ogeler)
+
+
+func _isabet_oldu(torpido: int, hedef: int, konum: Vector3, normal: Vector3, bagil_hiz: Vector3) -> void:
+	if patlama != null:
+		patlama.baslat(konum, normal, bagil_hiz)
+	if kamera.has_method("sarsinti_tetikle"):
+		kamera.sarsinti_tetikle(0.09, 0.32)
+	if hud.has_method("bildirim_goster"):
+		hud.bildirim_goster("HEDEF İMHA EDİLDİ · İSABET DOĞRULANDI")
+	print("ida-viz: isabet: torpido #%d -> hedef #%d, konum %s" % [torpido, hedef, konum])
+
+
 func _govde_kaldir(kimlik: int) -> void:
+	_firlatma_bekleyen.erase(kimlik)
 	if govdeler.has(kimlik):
 		var n: Node = govdeler[kimlik]
 		if is_instance_valid(n):
 			n.queue_free()
 		govdeler.erase(kimlik)
 		_govde_kutulari.erase(kimlik)
+		_govde_turleri.erase(kimlik)
 
 
 func _statik_kur() -> void:
@@ -572,6 +782,12 @@ func _statik_kur() -> void:
 	statik.add_child(ornek["model"])
 	dunya.add_child(statik)
 	su.havuzu_ayarla(ornek["havuz_tabani"])
+	if patlama != null and ornek["havuz_tabani"] != null:
+		var tb: MeshInstance3D = ornek["havuz_tabani"]
+		var kutu := tb.get_aabb()
+		var taban_y := minf(tb.to_global(kutu.position).y, tb.to_global(kutu.end).y)
+		if taban_y < -0.2:
+			patlama.taban_derinligi_ayarla(-taban_y)
 
 
 # ------------------------------------------------------------------------------------
@@ -584,6 +800,12 @@ func _process(delta: float) -> void:
 	var gz := float(Time.get_ticks_msec() - _baslangic_ms) * 0.001
 	Ortak.ayarla(&"zaman", gz)
 	Ortak.ayarla(&"kostik_zamani", gz)
+	var duraklatildi := a2.calisma_durumu() == 2
+	kamera.duraklatildi = duraklatildi
+	if not _torpido_gorseller.is_empty():
+		_torpido_gorseller = _torpido_gorseller.filter(func(t): return is_instance_valid(t))
+		for t in _torpido_gorseller:
+			t.duraklatma_ayarla(duraklatildi)
 	var arac := a2.arac_kimligi()
 	var bilgi := {"t": a2.t_op_s()}
 	if arac >= 0 and govdeler.has(arac):
@@ -618,6 +840,8 @@ func _unhandled_input(olay: InputEvent) -> void:
 		match (olay as InputEventKey).keycode:
 			KEY_C:
 				kamera.kip_degistir()
+			KEY_T:
+				kamera.taktik_kadraj_kur(true)
 			KEY_G:
 				gostergeler.eksenleri_ac(not gostergeler.eksenler_acik)
 			KEY_I:

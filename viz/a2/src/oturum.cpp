@@ -443,8 +443,17 @@ void IstemciOturumu::olay_isle(const a2::SahneOlayi& o) {
       k->dolu_tupler = o.yeni_tupler;
       return;
     }
-    case a2::SahneOlayiTuru::isabet:
-      return;  // yalnız görselleştirme işareti; bu dilimde çizilmez
+    case a2::SahneOlayiTuru::isabet: {
+      IsabetKaydi k;
+      k.t_ns = o.t_ns;
+      k.torpido = o.govde_kimligi;
+      k.hedef = o.diger_govde_kimligi;
+      k.nokta_n = {o.nokta_n[0], o.nokta_n[1], o.nokta_n[2]};
+      k.normal_n = {o.normal_n[0], o.normal_n[1], o.normal_n[2]};
+      k.bagil_hiz_n = {o.bagil_hiz_n[0], o.bagil_hiz_n[1], o.bagil_hiz_n[2]};
+      sahne_.isabet_ekle(k);
+      return;
+    }
     case a2::SahneOlayiTuru::sifirlama: {
       // A2-K29: bütün gövdeler ölmüş sayılır, geçmiş silinir, nesil artar.
       nesil_ = o.calisma_nesli;
@@ -467,6 +476,7 @@ void IstemciOturumu::olay_isle(const a2::SahneOlayi& o) {
       atlama_t_ = o.t_ns;
       atlama_nesli_ = o.calisma_nesli;
       for (auto& [kim, k] : sahne_.govdeler()) k.gecmis.clear();
+      sahne_.isabetleri_temizle();
       saat_.sifirla();
       durum_var_ = false;
       olaylar_.push_back({OlayTuru::sifirlandi, "atlama"});

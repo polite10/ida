@@ -68,6 +68,9 @@ const DEGER_ADI: Record<string, string> = {
   durduruldu: 'durduruldu',
   izleme: 'izleme',
   bos: 'boş',
+  hedef_imha: 'hedef imha',
+  torpido_firlatildi: 'torpido fırlatıldı',
+  torpido_sonlandi: 'torpido sonlandı',
 };
 
 export function olayTurEkranAdi(tur: string): string {
@@ -94,7 +97,10 @@ export function olayOzeti(o: OlayKaydi): string {
       return `${s('olay_kimligi')} (${s('tur')}): ${s('sonuc')}`;
     case 'on_denetim_sonucu':
       return `${s('sonuc')} · rapor ${s('rapor_kimligi')}`;
+    case 'uyari':
+      return a['ileti'] ? `${s('kod')}: ${String(a['ileti'])}` : `${s('kod')}`;
     case 'atis_olayi_sonucu':
+      return `${a['tup'] ? `tüp ${s('tup')} · ` : ''}${s('sonuc')}${a['olay_kimligi'] !== undefined ? ` (#${String(a['olay_kimligi'])})` : ''}`;
     case 'gevsetme_reddedildi':
     case 'emniyet_rev_doydu':
     default: {

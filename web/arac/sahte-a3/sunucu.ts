@@ -1461,6 +1461,18 @@ export async function sahteSunucuBaslat(ayar: SahteSunucuAyari): Promise<SahteSu
     olayiIsle({ tur: 5, onem: 0, kaynak: 1, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti });
     if (!emn && ayrinti.sonuc === 'uygulandi') {
       olayiIsle({ tur: 11, onem: 0, kaynak: 6, adim_no: dunya.adim_no, komut_no: k.no, istemci_id: k.istemci, ayrinti: { komut_no: k.no, komut: b.komut, durum: 'karta_iletildi' } });
+      const kartYaniti = dunya.yerIstasyonuKomutUygula(String(b.komut), (b.parametreler ?? {}) as Record<string, unknown>);
+      if (kartYaniti !== null) {
+        olayiIsle({
+          tur: 12,
+          onem: 0,
+          kaynak: 6,
+          adim_no: dunya.adim_no,
+          komut_no: k.no,
+          istemci_id: k.istemci,
+          ayrinti: { komut_no: k.no, komut: b.komut, sonuc: kartYaniti.ack === 'ACCEPTED' ? 'kabul' : 'ret', veri: kartYaniti },
+        });
+      }
       if (b.komut === 'param_get') {
         const { param_id } = b.parametreler as { param_id: number };
         const p = paramDegerleri.get(param_id);

@@ -774,6 +774,7 @@ private:
     // ---- A2 (W5-bagla-a2) ----
     bool a2_baslat();
     void a2_kapat(Sonuc& r, bool son) noexcept;
+    void a2_adim_siniri_yayinla();
     void sil_hiz_bekle(std::uint64_t b);
 
     // ---- A6 kayıt (W5-bagla-kayit) ----
@@ -860,6 +861,25 @@ private:
     std::vector<GucBaraAriza> guc_bara_;
     std::vector<std::int64_t> hb_;   // yer istasyonu canlılığı (A1-K70) anları
     std::size_t hb_i_ = 0;
+    std::int64_t son_hb_ns_ = -1'000'000'000LL;   // sürekli 1 Hz yer istasyonu nabzı (--a3-surekli)
+    std::array<bool, 2> onceki_dolu_{true, true}; // fırlatma geçişi algısı (onceki_dolu_ && !tup_dolu)
+    std::uint32_t torpido_sayaci_ = 0;            // A3 torpido gövde kimliği sayacı (10001…)
+    std::vector<std::uint8_t> hedef_a2_ekli_;     // A2 sahnesine eklenen hedefler (dn_.hedefler() indisi)
+    std::vector<std::uint32_t> torpido_a2_ekli_;  // A2 govde_dogdu kabul edilen torpido kimlikleri
+    std::vector<fizik::IsabetOlayi> isabetler_;
+    std::vector<fizik::TorpidoOlumOlayi> torpido_olumleri_;
+    bool torpido_a2_var(std::uint32_t a2_id) const noexcept
+    {
+        return std::find(torpido_a2_ekli_.begin(), torpido_a2_ekli_.end(), a2_id) != torpido_a2_ekli_.end();
+    }
+    void torpido_a2_cikar(std::uint32_t a2_id) noexcept
+    {
+        const auto it = std::find(torpido_a2_ekli_.begin(), torpido_a2_ekli_.end(), a2_id);
+        if (it != torpido_a2_ekli_.end()) {
+            *it = torpido_a2_ekli_.back();
+            torpido_a2_ekli_.pop_back();
+        }
+    }
     std::vector<std::size_t> sinir_emniyet_;   // bu sınırın emniyet atamaları (plan indisi)
     int gorev_gonderilen_ = 0;
     std::uint32_t gorev_son_id_ = 0;
@@ -1626,7 +1646,7 @@ bool Calistirici::dosya_plani()
         }
     }
     std::string hata;
-    if (!plan_kur(*cs.cozumlenmis, cs.rapor, plan_, hata, a_.sil_hiz, a_.sil_hiz_verildi)) {
+    if (!plan_kur(*cs.cozumlenmis, cs.rapor, plan_, hata, a_.sil_hiz, a_.sil_hiz_verildi, kaynak)) {
         s_.hata = "senaryo bu dilimde yürütülemez: " + hata;
         s_.hata_turu = HataTuru::senaryo_yurutulemez;
         return false;
@@ -1750,6 +1770,7 @@ bool Calistirici::plan_hazirla(const sensor::SensorKumesiAyari& sa)
     guc_bara_.reserve(plan_.olaylar.size());
     hb_.clear();
     hb_i_ = 0;
+    son_hb_ns_ = -1'000'000'000LL;
     // A1-K70: yer istasyonu canlılığı 1 Hz. Yerleşikte yalnız z1; dosyada her zaman (sim'in yer
     // istasyonu ağ geçidi; A5 olayı değildir).
     if (plan_.dosyadan || a_.senaryo == "z1") {
@@ -1887,7 +1908,12 @@ void Calistirici::plan_sinir(std::uint64_t b)
     const std::int64_t t = static_cast<std::int64_t>(b) * kH;
     while (hb_i_ < hb_.size() && hb_[hb_i_] <= t) {
         (void)k_->komut_basit(kCmdHeartbeat, 0, hb_[hb_i_]);
+        son_hb_ns_ = hb_[hb_i_];
         ++hb_i_;
+    }
+    if (a_.a3_surekli && hb_i_ >= hb_.size() && t >= son_hb_ns_ + 1'000'000'000LL) {
+        (void)k_->komut_basit(kCmdHeartbeat, 0, t);
+        son_hb_ns_ = t;
     }
     gorev_hizmet(t);
     // Bitişler (A5-K62: önce bitişler, sonra başlangıçlar; sensör arızalarının bitişini küme yürütür).
@@ -2128,6 +2154,48 @@ bool Calistirici::sinir_on(std::uint64_t b, bool duran)
     const std::int64_t e0 = gercek();
     const kopru::SinirSonucu ss = k_->sinir_isle(b, duvar());
     const std::int64_t e1 = gercek();
+    if (!duran) {
+        for (int ti = 0; ti < 2; ++ti) {
+            const auto ui = static_cast<std::size_t>(ti);
+            const bool simdi_dolu = k_->tup_dolu(ti);
+            if (onceki_dolu_[ui] && !simdi_dolu) {
+                const std::uint32_t torp_a2_id = a2b::yeni_govde_kimligi();
+                const std::uint32_t torp_a3_id = 10000u + (++torpido_sayaci_);
+                if (dn_.torpido_firlat(ti, torp_a2_id, torp_a3_id)) {
+                    const std::array<bool, 2> yeni_dolu = dn_.turetilmis().kutle.yuklu;
+                    if (a2_) {
+                        const std::uint64_t a2_b = std::max<std::uint64_t>(b, 1u);
+                        a2_->kutle_durumu(a2_b, a2b::dolu_tup_maskesi(yeni_dolu));
+                        a2_->sureklilik_kir(a2_b);
+                        if (const auto tv = a2_->torpido_varlik()) {
+                            a2::GovdeKaydi gk;
+                            gk.kimlik = torp_a2_id;
+                            gk.varlik_indeksi = *tv;
+                            gk.tur = a2::GovdeTuru::torpido;
+                            gk.dolu_tupler = 0;
+                            if (a2_->govde_dogdu(a2_b, gk, static_cast<std::uint8_t>(ti + 1))) {
+                                torpido_a2_ekli_.push_back(torp_a2_id);
+                            }
+                        }
+                    }
+                    if (yay_ != nullptr) {
+                        char ileti[160];
+                        const int n = std::snprintf(
+                            ileti, sizeof ileti, "Tüp f%d ateşlendi; torpido #%u fırlatıldı",
+                            ti + 1, static_cast<unsigned>(torp_a3_id));
+                        if (n > 0) {
+                            const std::size_t boy = static_cast<std::size_t>(
+                                std::min<int>(n, static_cast<int>(sizeof(ileti) - 1)));
+                            a3b::JsonYaz j;
+                            j.metin("kod", "torpido_firlatildi").metin("ileti", std::string_view(ileti, boy));
+                            a3_olay(22, 1, 0, 0, 0, j.bitir(), b);
+                        }
+                    }
+                }
+            }
+            onceki_dolu_[ui] = simdi_dolu;
+        }
+    }
     if (!duran) {
         plan_sinir_sonrasi(b, ss);
         if (emu_ && yay_ == nullptr) {
@@ -2548,6 +2616,81 @@ void Calistirici::sonar_csv_ekle(const sonar::SonarOlcumu& o)
 
 void Calistirici::adim_sonrasi(std::uint64_t b)
 {
+    isabetler_.clear();
+    dn_.isabetleri_al(isabetler_);
+    for (const fizik::IsabetOlayi& is : isabetler_) {
+        if (a2_) {
+            const bool t_ekli = torpido_a2_var(is.torpido_a2_kimlik);
+            std::size_t h_indis = hedef_a2_ekli_.size();
+            const auto& hedefler = dn_.hedefler();
+            for (std::size_t hi = 0; hi < hedefler.size(); ++hi) {
+                if (hedefler[hi].a2_kimlik == is.hedef_a2_kimlik) {
+                    if (hi < hedef_a2_ekli_.size() && hedef_a2_ekli_[hi] != 0u) {
+                        h_indis = hi;
+                    }
+                    break;
+                }
+            }
+            const bool h_ekli = h_indis < hedef_a2_ekli_.size();
+            if (t_ekli && h_ekli) {
+                a2_->isabet(is.adim_no, is.torpido_a2_kimlik, is.hedef_a2_kimlik,
+                            is.nokta_n, is.normal_n, is.bagil_hiz_n);
+            }
+            if (t_ekli) {
+                a2_->govde_oldu(is.adim_no, is.torpido_a2_kimlik, a2::OlumNedeni::isabet);
+                torpido_a2_cikar(is.torpido_a2_kimlik);
+            }
+            if (h_ekli) {
+                a2_->govde_oldu(is.adim_no, is.hedef_a2_kimlik, a2::OlumNedeni::isabet);
+                hedef_a2_ekli_[h_indis] = 0u;
+            }
+        }
+        if (yay_ != nullptr) {
+            char ileti[256];
+            const int n = std::snprintf(
+                ileti, sizeof ileti,
+                "Hedef %s (kimlik=%u) torpido isabetiyle imha edildi [N=%.2f, E=%.2f, D=%.2f m]",
+                is.hedef_ad.c_str(), static_cast<unsigned>(is.hedef_senaryo_kimlik),
+                is.nokta_n[0], is.nokta_n[1], is.nokta_n[2]);
+            if (n > 0) {
+                const std::size_t boy = static_cast<std::size_t>(
+                    std::min<int>(n, static_cast<int>(sizeof(ileti) - 1)));
+                a3b::JsonYaz j;
+                j.metin("kod", "hedef_imha").metin("ileti", std::string_view(ileti, boy));
+                a3_olay(22, 2, 0, 0, 0, j.bitir(), is.adim_no);
+            }
+        }
+    }
+    torpido_olumleri_.clear();
+    dn_.torpido_olumlerini_al(torpido_olumleri_);
+    for (const fizik::TorpidoOlumOlayi& ol : torpido_olumleri_) {
+        if (a2_ && torpido_a2_var(ol.torpido_a2_kimlik)) {
+            a2_->govde_oldu(ol.adim_no, ol.torpido_a2_kimlik, static_cast<a2::OlumNedeni>(ol.neden));
+            torpido_a2_cikar(ol.torpido_a2_kimlik);
+        }
+        if (yay_ != nullptr) {
+            const char* neden_ad = ol.neden == 2u ? "alan_disi" : (ol.neden == 3u ? "sure" : "diger");
+            std::uint32_t gosterim_id = ol.torpido_a2_kimlik;
+            for (const fizik::TorpidoDurumu& td : dn_.torpidolar()) {
+                if (td.a2_kimlik == ol.torpido_a2_kimlik) {
+                    gosterim_id = td.a3_kimlik;
+                    break;
+                }
+            }
+            char ileti[160];
+            const int n = std::snprintf(
+                ileti, sizeof ileti, "Torpido #%u isabet etmeden sonlandı (neden=%s)",
+                static_cast<unsigned>(gosterim_id), neden_ad);
+            if (n > 0) {
+                const std::size_t boy = static_cast<std::size_t>(
+                    std::min<int>(n, static_cast<int>(sizeof(ileti) - 1)));
+                a3b::JsonYaz j;
+                j.metin("kod", "torpido_sonlandi").metin("ileti", std::string_view(ileti, boy));
+                a3_olay(22, 1, 0, 0, 0, j.bitir(), ol.adim_no);
+            }
+        }
+    }
+
     const fizik::DurumAnlik& d = dn_.durum();
     const std::optional<std::uint16_t> etkin_gorev =
         (gorev_izle_ && k_ && k_->durum() == kopru::OturumDurumu::kosuyor)
@@ -3189,6 +3332,41 @@ void Calistirici::a2_kapat(Sonuc& r, bool son) noexcept
     if (a2_) {
         a2_->kapat(r.a2, son);
     }
+}
+
+void Calistirici::a2_adim_siniri_yayinla()
+{
+    if (!a2_) {
+        return;
+    }
+    std::array<a2::GovdeAni, a2::kAzamiGovde> ek{};
+    std::size_t n = 0;
+    const auto& hedefler = dn_.hedefler();
+    for (std::size_t i = 0; i < hedefler.size() && n + 1u < a2::kAzamiGovde; ++i) {
+        if (hedefler[i].imha || i >= hedef_a2_ekli_.size() || hedef_a2_ekli_[i] == 0u) {
+            continue;
+        }
+        a2::GovdeAni& g = ek[n++];
+        g.kimlik = hedefler[i].a2_kimlik;
+        g.gecerli = true;
+        g.p_n = hedefler[i].p_n;
+        g.q_nb = hedefler[i].q_nb;
+        g.v_n = hedefler[i].v_n;
+        g.w_b = {0.0, 0.0, 0.0};
+    }
+    for (const fizik::TorpidoDurumu& td : dn_.torpidolar()) {
+        if (!td.etkin || !torpido_a2_var(td.a2_kimlik) || n + 1u >= a2::kAzamiGovde) {
+            continue;
+        }
+        a2::GovdeAni& g = ek[n++];
+        g.kimlik = td.a2_kimlik;
+        g.gecerli = true;
+        g.p_n = td.p_n;
+        g.q_nb = td.q_nb;
+        g.v_n = td.v_n;
+        g.w_b = td.w_b;
+    }
+    a2_->adim_siniri(dn_.durum(), std::span<const a2::GovdeAni>(ek.data(), n));
 }
 
 bool Calistirici::a3_baslat(const sensor::SensorKumesiAyari& sa)
@@ -5261,9 +5439,52 @@ void Calistirici::fizik_yayinla(std::uint64_t b)
         }
     }
     if (a3_sira) {
-        // A6 kendi yükünü kullanır. Sabit gerilim hesabı yalnız canlı A3 yüküne uygulanır.
+        // A6 kendi yükünü kullanır. Sabit gerilim hesabı ve çoklu gövde (araç + torpidolar + hedefler)
+        // canlı A3 yüküne uygulanır.
         auto a3_f = f;
         auto a3_itici = yuk.iticiler;
+        std::array<a3::yuk_fizik_durum_govdeler, 16> a3_govdeler{};
+        a3_govdeler[0] = f.govdeler[0];
+        a3_govdeler[0].govde_id = 0u;   // araç = 0 (hedef senaryo kimlikleriyle çakışmaz)
+        std::size_t gn = 1u;
+        const auto nedden_govdeye = [](const fizik::Kuaterniyon& q, const fizik::Vek3& vn) -> std::array<double, 3> {
+            const double qw = q[0], qx = q[1], qy = q[2], qz = q[3];
+            return {(1.0 - 2.0 * (qy * qy + qz * qz)) * vn[0] + 2.0 * (qx * qy + qw * qz) * vn[1] +
+                        2.0 * (qx * qz - qw * qy) * vn[2],
+                    2.0 * (qx * qy - qw * qz) * vn[0] + (1.0 - 2.0 * (qx * qx + qz * qz)) * vn[1] +
+                        2.0 * (qy * qz + qw * qx) * vn[2],
+                    2.0 * (qx * qz + qw * qy) * vn[0] + 2.0 * (qy * qz - qw * qx) * vn[1] +
+                        (1.0 - 2.0 * (qx * qx + qy * qy)) * vn[2]};
+        };
+        for (const fizik::TorpidoDurumu& td : dn_.torpidolar()) {
+            if (!td.etkin || gn >= a3_govdeler.size()) {
+                continue;
+            }
+            a3::yuk_fizik_durum_govdeler& g = a3_govdeler[gn++];
+            g.govde_id = static_cast<std::uint16_t>(td.a3_kimlik);
+            g.tur = 1u;
+            g.kutle_durumu = 255u;
+            g.p_n = td.p_n;
+            g.q_nb = td.q_nb;
+            const auto vb = nedden_govdeye(td.q_nb, td.v_n);
+            g.nu = {vb[0], vb[1], vb[2], td.w_b[0], td.w_b[1], td.w_b[2]};
+            g.a_n = {0.0, 0.0, 0.0};
+        }
+        for (const fizik::HedefDurumu& hd : dn_.hedefler()) {
+            if (hd.imha || gn >= a3_govdeler.size()) {
+                continue;
+            }
+            a3::yuk_fizik_durum_govdeler& g = a3_govdeler[gn++];
+            g.govde_id = hd.senaryo_kimlik;
+            g.tur = 2u;
+            g.kutle_durumu = 255u;
+            g.p_n = hd.p_n;
+            g.q_nb = hd.q_nb;
+            const auto vb = nedden_govdeye(hd.q_nb, hd.v_n);
+            g.nu = {vb[0], vb[1], vb[2], 0.0, 0.0, 0.0};
+            g.a_n = {0.0, 0.0, 0.0};
+        }
+        a3_f.govdeler = std::span<const a3::yuk_fizik_durum_govdeler>(a3_govdeler.data(), gn);
         if (!d.guc_modeli_etkin) {
             const auto akim_f32 = [](double akim) {
                 constexpr double azami = static_cast<double>(std::numeric_limits<float>::max());
@@ -5909,7 +6130,7 @@ bool Calistirici::sinir_turu(std::uint64_t b, bool duran)
         // ilerleyen turda ve sınır başına bir kez (duran turlarda durum gitmez: A2-K24). Durum sınır
         // b'nindir (dn_.durum().adim_no = b; CSV satırı ve A3 fizik/durum ile aynı an), fizik adımı
         // b'den önce. Çağrı engellemez, kilit almaz, bellek ayırmaz, G/Ç yapmaz (A2-K47).
-        a2_->adim_siniri(dn_.durum());
+        a2_adim_siniri_yayinla();
     }
     return true;
 }
@@ -6503,19 +6724,61 @@ Sonuc Calistirici::kos_ic()
                 break;
             }
         }
+        if (!plan_.hedefler.empty() || a_.a3_acik) {
+            sayisal.torpido_itki_n = 2.8;
+            sayisal.torpido_yanma_s = 10.0;
+            sayisal.torpido_notr_yuzerlik = true;
+        }
         kr = dn_.kur(arac_, ortam, bas, sayisal);
     } else {
         arac_ = fizik::ida0_arac();
         ortam = fizik::havuz_ortami();
-        kr = dn_.kur(arac_, ortam, bas);
+        fizik::SayisalAyarlar sayisal;
+        if (a_.a3_acik) {
+            sayisal.torpido_itki_n = 2.8;
+            sayisal.torpido_yanma_s = 10.0;
+            sayisal.torpido_notr_yuzerlik = true;
+        }
+        kr = dn_.kur(arac_, ortam, bas, sayisal);
         if (kr.tamam) {
             bas.konum[2] = dn_.turetilmis().denge_konumu_z;
-            kr = dn_.kur(arac_, ortam, bas);
+            kr = dn_.kur(arac_, ortam, bas, sayisal);
         }
     }
     if (!kr.tamam) {
         s_.hata = "fizik kurulumu: " + kr.hata;
         return s_;
+    }
+    onceki_dolu_ = dn_.turetilmis().kutle.yuklu;
+    torpido_sayaci_ = 0;
+    hedef_a2_ekli_.clear();
+    torpido_a2_ekli_.clear();
+    torpido_a2_ekli_.reserve(16);
+    isabetler_.clear();
+    isabetler_.reserve(8);
+    torpido_olumleri_.clear();
+    torpido_olumleri_.reserve(8);
+    if (!plan_.hedefler.empty()) {
+        std::vector<fizik::HedefTanimi> hedefler;
+        hedefler.reserve(plan_.hedefler.size());
+        for (const HedefPlani& hp : plan_.hedefler) {
+            fizik::HedefTanimi ht;
+            ht.senaryo_kimlik = hp.kimlik;
+            ht.a2_kimlik = a2b::yeni_govde_kimligi();
+            ht.ad = hp.ad;
+            ht.varlik = hp.varlik;
+            ht.konum_bas = hp.konum;
+            ht.yonelim = hp.yonelim;
+            ht.hareket_turu = hp.hareket_turu;
+            ht.hiz_ned = hp.hiz_ned;
+            ht.genlik_ned = hp.genlik_ned;
+            ht.periyot_s = hp.periyot_s;
+            ht.faz = hp.faz;
+            ht.kutu_min = hp.kutu_min;
+            ht.kutu_maks = hp.kutu_maks;
+            hedefler.push_back(std::move(ht));
+        }
+        dn_.hedefleri_ver(std::move(hedefler));
     }
     s_.denge_derinligi_m = bas.konum[2];
     pwm_yur_.fill(static_cast<double>(arac_.esc.pwm_notr_us));
@@ -6906,8 +7169,36 @@ Sonuc Calistirici::kos_ic()
         // W5-bagla-a2 (A2-K80 (1), K96): yeni çalıştırma; dünya kuruldu, A1 oturumu hazır, ilk fizik
         // adımından önce. Tanım sınır 0'ın durumunu taşır; ilk `adim_siniri` sınır 1'dedir. Dünya
         // A2 bağlantısını beklemez (A2-K47): çağrı engellemez.
-        (void)a2_->calistirma_basladi(a_.kip, ortam, dn_.durum(), plan_.dolu, &dn_.dalga_bilesenleri(),
-                                      dn_.dalga_tohumu(), a_.bariyer);
+        std::array<a2::GovdeKaydi, a2::kAzamiGovde> ek_kayitlar{};
+        std::array<a2::GovdeAni, a2::kAzamiGovde> ek_anlar{};
+        std::size_t ek_n = 0;
+        const auto& hedefler = dn_.hedefler();
+        hedef_a2_ekli_.assign(hedefler.size(), 0u);
+        for (std::size_t i = 0; i < hedefler.size() && ek_n + 1u < a2::kAzamiGovde; ++i) {
+            if (i >= plan_.hedefler.size()) {
+                break;
+            }
+            const auto vi = a2_->varlik_indeksi(plan_.hedefler[i].varlik);
+            if (!vi) {
+                continue;
+            }
+            hedef_a2_ekli_[i] = 1u;
+            ek_kayitlar[ek_n] = a2::GovdeKaydi{hedefler[i].a2_kimlik, *vi, a2::GovdeTuru::hedef, 0u};
+            a2::GovdeAni& ga = ek_anlar[ek_n];
+            ga.kimlik = hedefler[i].a2_kimlik;
+            ga.gecerli = true;
+            ga.p_n = hedefler[i].p_n;
+            ga.q_nb = hedefler[i].q_nb;
+            ga.v_n = hedefler[i].v_n;
+            ga.w_b = {0.0, 0.0, 0.0};
+            ++ek_n;
+        }
+        if (!a2_->calistirma_basladi(a_.kip, ortam, dn_.durum(), plan_.dolu, &dn_.dalga_bilesenleri(),
+                                     dn_.dalga_tohumu(), a_.bariyer,
+                                     std::span<const a2::GovdeKaydi>(ek_kayitlar.data(), ek_n),
+                                     std::span<const a2::GovdeAni>(ek_anlar.data(), ek_n))) {
+            hedef_a2_ekli_.clear();
+        }
     }
     // W4-bagla-sonar: sınır 0'ın sonar adımı (sonrakiler bir önceki fizik adımından hemen sonra).
     const bool sonar_bas = !sonar_ || sonar_onceden(0);

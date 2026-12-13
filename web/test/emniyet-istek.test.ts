@@ -13,12 +13,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
-import { EmniyetIstekleri, JETON_PAYI_MS, atisKomutuMu, secimHatasi, sonucMetni, yonu, type Secim } from '../src/a3/emniyet-istek';
+import { EmniyetIstekleri, JETON_PAYI_MS, atisKomutuMu, normalleYaw, secimHatasi, sonucMetni, yonu, type Secim } from '../src/a3/emniyet-istek';
 import { sahteSunucuBaslat } from '../arac/sahte-a3/sunucu';
 import { A3Baglanti } from '../src/a3/baglanti';
 import { A3Http, GONDERILEMEDI, KISITLAYAN_DENEME } from '../src/a3/http';
 import { KomutYoneticisi, type KomutKaydi } from '../src/a3/komut';
-import { girdiGosterimi } from '../src/ortak/emniyet';
+import { euler } from '../src/ortak/bicim';
+import {
+  HedefImhaIzleyici,
+  girdiGosterimi,
+  hedefBagilKonum,
+  hedefImhaCoz,
+  hedefKilitHizalama,
+  hedefKilitParametreleri,
+} from '../src/ortak/emniyet';
 import { JETON, KATALOG_YOLU, kosul, kur, semayaUy, type Kurulum } from './yardimci-komut';
 
 const acik: Kurulum[] = [];
@@ -89,11 +97,42 @@ test('seçim ve yön tablosu (A3-K89)', () => {
   assert.notEqual(secimHatasi({ girdi: 'emniyet_pimi', tup: 'f1', hedef: 'basili' }), null, 'pim hedefi takili/cikarilmis');
 });
 
-test('atış isteği komutu ad ya da A1 eşlemesinden ayırt edilir (W5-K54)', () => {
+test('atış isteği komutu ad ya da A1 eşlemesinden ayırt edilir ve her koşulda iki adımlıdır', () => {
   assert.equal(atisKomutuMu({ ad: 'fc_fire' }), true);
   assert.equal(atisKomutuMu({ ad: 'baska_bir_ad', a1: { mesaj: 'IDA_CMD_FC', tur: 'IDAW_FC_OP_FIRE' } }), true, 'ad değişse de A1 eşlemesi yakalar');
   assert.equal(atisKomutuMu({ ad: 'fc_arm', a1: { mesaj: 'IDA_CMD_FC', tur: 'IDAW_FC_OP_ARM' } }), false);
   assert.equal(atisKomutuMu({ ad: 'disarm', a1: { mesaj: 'IDA_CMD_SIMPLE', tur: 'IDAW_CMD_TYPE_DISARM' } }), false);
+  // Savunma derinliği: katalogda daraltıcı/onaysız gelse bile atış komutu iki adımlıdır ve kopukken kapalıdır.
+  const sahteAtis = { ad: 'fc_fire', sinif: 'daraltici' as const, onay: false, parametreler: {}, sonuc: null, bilesik: false };
+  assert.equal(EmniyetIstekleri.ikiAdimli(sahteAtis), true);
+  assert.equal(EmniyetIstekleri.kopukkenGonderilebilir(sahteAtis), false);
+});
+
+test('hedef bağıl kerteriz ve imha olayı ayrıştırıcısı', () => {
+  // Araç orijinde, kuzeye (0 rad) bakıyor; hedef kuzey-doğuda (+10, +10) → +45° (sağ)
+  const b1 = hedefBagilKonum({ n: 0, e: 0, d: 3, yon: 0 }, { n: 10, e: 10, d: 3 });
+  assert.ok(Math.abs(b1.kerterizDerece - 45) < 1e-6);
+  assert.ok(Math.abs(b1.yatayM - Math.SQRT2 * 10) < 1e-6);
+  // Araç doğuya (+π/2) bakıyor; hedef kuzeyde (+10, 0) → -90° (sol)
+  const b2 = hedefBagilKonum({ n: 0, e: 0, d: 3, yon: Math.PI / 2 }, { n: 10, e: 0, d: 3 });
+  assert.ok(Math.abs(b2.kerterizDerece + 90) < 1e-6);
+  // İmha olayı ayrıştırma
+  assert.deepEqual(
+    hedefImhaCoz({ kod: 'hedef_imha', ileti: 'Hedef h1 (kimlik=100) torpido isabetiyle imha edildi [N=6.00, E=21.00, D=3.20 m]' }),
+    { ad: 'h1', kimlik: 100 },
+  );
+  // Ö-3: geçmiş olaylarda önceki çalıştırmanın `hedef_imha` olayı, ardından gelen `senaryo_yuklendi`
+  // ya da `hazirlaniyor` geçişiyle sıfırlanır; kayıttan izleme olayları canlı durumu kirletmez.
+  const iz = new HedefImhaIzleyici();
+  assert.equal(iz.olayIsle({ tur: 'uyari', ayrinti: { kod: 'hedef_imha', ileti: 'Hedef h1 (kimlik=100) imha edildi' } }), 'imha');
+  assert.equal(iz.imhaMi('h1', 100), true);
+  assert.equal(iz.olayIsle({ tur: 'senaryo_yuklendi', ayrinti: { ad: 'yeni' } }), 'sifirlandi');
+  assert.equal(iz.imhaMi('h1', 100), false, 'senaryo_yuklendi sonrası eski imha temizlenir');
+  iz.olayIsle({ tur: 'uyari', ayrinti: { kod: 'hedef_imha', ileti: 'Hedef h1 (kimlik=100) imha edildi' } });
+  assert.equal(iz.olayIsle({ tur: 'calistirma_durumu_degisti', ayrinti: { onceki: 'yuklendi', sonraki: 'hazirlaniyor' } }), 'sifirlandi');
+  assert.equal(iz.imhaMi('h1', 100), false, 'yeni çalıştırma başlarken eski imha temizlenir');
+  assert.equal(iz.olayIsle({ tur: 'uyari', kaynak_kayit: true, ayrinti: { kod: 'hedef_imha', ileti: 'Hedef h1 (kimlik=100) imha edildi' } }), null);
+  assert.equal(iz.imhaMi('h1', 100), false, 'kayıttan izleme olayı canlı imha durumunu değiştirmez');
 });
 
 test('sonuç metni: beş aşama ayrı ve açık yazılır (W5-K51)', () => {
@@ -414,19 +453,27 @@ test('fiş ve pim: tüp zorunlu; artıran tek adım, azaltan iki adım', async (
   semayaUy('istek_emniyet_degistir', g, 'pim gevşetme isteği');
 });
 
-test('yer istasyonu: liste sunucudan gelir, atış isteği gizlenir; genişletici iki adımlı, daraltıcı tek adımlı', async () => {
+test('yer istasyonu: liste sunucudan gelir, fc_fire iki adımlı onayla korunur; daraltıcı tek adımlı', async () => {
   const o = await yeni();
   const l = await o.em.yerKomutlari();
   assert.ok('komutlar' in l, JSON.stringify(l));
   if (!('komutlar' in l)) return;
   semayaUy('a1_komut_listesi', { surum: '1.0', komutlar: l.komutlar }, 'komut listesi');
   assert.ok(l.komutlar.some((k) => k.ad === 'arm'));
-  assert.ok(!l.komutlar.some((k) => /fire/.test(k.ad)), 'atış isteği komutu gösterilmez');
-  assert.ok(l.gizlenen.includes('fc_fire'));
-  // listede olmayan (ya da gizlenen) komut gönderilmez
-  const f = await o.em.yerGonder('fc_fire', { tube: 0 }, true);
-  assert.equal(f.hata_kodu, 'komut_listede_yok');
+  assert.ok(l.komutlar.some((k) => k.ad === 'fc_fire'), 'fc_fire sunucu kataloğundan alınır');
+  assert.deepEqual(l.gizlenen, []);
+  // fc_fire jetonsuz asla gönderilemez
+  const f = await o.em.atisGonder('fc_fire', 0, true);
+  assert.equal(f.hata_kodu, 'jeton_yok');
   assert.equal(f.gonderildi_mi, false);
+  // fc_fire jetonlu ama onay kutusu işaretsizse gönderilemez, jeton tüp uyuşmazsa düşer
+  const jf = await o.em.atisJetonIste('fc_fire', 0);
+  assert.ok('jeton' in jf, JSON.stringify(jf));
+  assert.equal((await o.em.atisGonder('fc_fire', 0, false)).hata_kodu, 'onay_yok');
+  assert.equal((await o.em.atisGonder('fc_fire', 1, true)).hata_kodu, 'jeton_uyusmuyor');
+  assert.equal(o.em.jeton(), null);
+  assert.equal(o.post('/yer_istasyonu/komut'), 0);
+  // listede olmayan komut gönderilmez
   const y = await o.em.yerGonder('olmayan_komut', {});
   assert.equal(y.hata_kodu, 'komut_listede_yok');
   // genişletici: jetonsuz gönderilmez
@@ -455,13 +502,86 @@ test('yer istasyonu: liste sunucudan gelir, atış isteği gizlenir; genişletic
   await kosul(() => olaylar.includes('karta_iletildi'), 3000, 'yer_istasyonu_komutu olayı');
   // daraltıcı: tek adım, onay ve revizyon bağı yok; sunucu revizyonu artırır
   const rev0 = o.rev();
-  const d = await o.em.yerGonder('fc_disarm', {});
+  const d = await o.em.atisDaralt('fc_disarm');
   assert.equal(d.asama, 'uygulandi', d.ileti);
   const gd = o.istekler.filter((i) => i.yol === '/yer_istasyonu/komut').at(-1)!.govde as Record<string, unknown>;
   assert.equal(gd.onay, undefined);
   assert.equal(gd.onay_jetonu, undefined);
   assert.equal(gd.beklenen_emniyet_rev, undefined);
   await kosul(() => o.rev() > rev0, 3000, 'daraltıcı komut revizyonu artırdı (sunucudan)');
+});
+
+test('atış kontrol akışı: hazırlık → FC_ARM → FC_ABORT → FC_ARM → FC_FIRE → torpido ve hedef imha', async () => {
+  const o = await yeni();
+  const l = await o.em.yerKomutlari();
+  assert.ok('komutlar' in l);
+  o.baglanti.abone('atis/durum', () => {}, 10);
+  o.baglanti.abone('fizik/durum', () => {}, 10);
+  const uyarilar: string[] = [];
+  o.baglanti.olaylar((e) => {
+    if (e.tur === 'uyari') uyarilar.push(String(e.ayrinti?.['kod'] ?? ''));
+  });
+  // Kestirim hazır olsun (t >= 1 s; sahte dünyada hız 8x yaparak hızlı ilerleyelim)
+  await o.komutlar.gonder('hiz', { carpan: 8 });
+  await kosul(() => {
+    const m = o.baglanti.son('atis/durum')?.yuk.engel_maskesi;
+    return m !== undefined && m !== null && ((m >>> 2) & 1) === 0;
+  }, 5000, 'kestirim hazır (EST engeli kalktı)');
+
+  // Tekil 2 adımlı önkoşullar: ARM, GUIDED, f1 fiş takılı, f1 pim çıkarılmış
+  assert.ok('jeton' in (await o.em.hazirlikJetonIste('arm')));
+  assert.equal((await o.em.hazirlikGonder('arm', true)).asama, 'uygulandi');
+  assert.ok('jeton' in (await o.em.hazirlikJetonIste('guided')));
+  assert.equal((await o.em.hazirlikGonder('guided', true)).asama, 'uygulandi');
+  const fisTak: Secim = { girdi: 'silahlandirma_fisi', tup: 'f1', hedef: 'takili' };
+  assert.ok('jeton' in (await o.em.jetonIste(fisTak)));
+  assert.equal((await o.em.gevset(fisTak, true)).asama, 'uygulandi');
+  const pimCikar: Secim = { girdi: 'emniyet_pimi', tup: 'f1', hedef: 'cikarilmis' };
+  assert.ok('jeton' in (await o.em.jetonIste(pimCikar)));
+  assert.equal((await o.em.gevset(pimCikar, true)).asama, 'uygulandi');
+  await kosul(() => {
+    const m = o.baglanti.son('atis/durum')?.yuk.engel_maskesi;
+    // f1 için genel ve f1 bitleri temiz olmalı
+    return m !== undefined && m !== null && (m & ((1 << 0) | (1 << 1) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 9))) === 0;
+  }, 5000, 'f1 önkoşul engelleri kalktı');
+
+  // FC_ARM → ARMED (1), ardından tek adımlı FC_ABORT → SAFE (0)
+  assert.ok('jeton' in (await o.em.atisJetonIste('fc_arm', 0)));
+  assert.equal((await o.em.atisGonder('fc_arm', 0, true)).asama, 'uygulandi');
+  await kosul(() => o.baglanti.son('atis/durum')?.yuk.fc_durumu === 1, 3000, 'fc_durumu = ARMED');
+  assert.equal((await o.em.atisDaralt('fc_abort')).asama, 'uygulandi');
+  await kosul(() => o.baglanti.son('atis/durum')?.yuk.fc_durumu === 0, 3000, 'FC_ABORT sonrası SAFE');
+
+  // Yeniden FC_ARM (f1=0) → K-3: yanlış tüp (f2=1) ile FC_FIRE reddedilir, ardından doğru tüp (f1=0) ateşler
+  const yanitlar: { komut: string; sonuc: string }[] = [];
+  o.baglanti.olaylar((e) => {
+    if (e.tur === 'yer_istasyonu_yaniti') yanitlar.push({ komut: String(e.ayrinti?.['komut'] ?? ''), sonuc: String(e.ayrinti?.['sonuc'] ?? '') });
+  });
+  assert.ok('jeton' in (await o.em.atisJetonIste('fc_arm', 0)));
+  assert.equal((await o.em.atisGonder('fc_arm', 0, true)).asama, 'uygulandi');
+  await kosul(() => o.baglanti.son('atis/durum')?.yuk.fc_durumu === 1, 3000, 'yeniden ARMED');
+  // K-3: f1 silahlıyken f2 için fc_fire → kart reddeder, tüp f2 dolu kalır, torpido fırlatılmaz
+  assert.ok('jeton' in (await o.em.atisJetonIste('fc_fire', 1)));
+  assert.equal((await o.em.atisGonder('fc_fire', 1, true)).asama, 'uygulandi');
+  await kosul(() => yanitlar.some((y) => y.komut === 'fc_fire' && y.sonuc === 'ret'), 3000, 'yanlış tüp fc_fire reddedildi');
+  assert.equal(o.baglanti.son('atis/durum')?.yuk.tupler[1]?.dolu, 1, 'yanlış tüp boşalmadı');
+  assert.equal(o.baglanti.son('atis/durum')?.yuk.fc_durumu, 1, 'fc_durumu ARMED kaldı');
+  assert.equal(uyarilar.includes('torpido_firlatildi'), false, 'yanlış tüple torpido fırlatılmadı');
+  // Doğru tüp (f1=0) ile FC_FIRE → tüp f1 boşalır, torpido fırlatılır ve hedef imha olur
+  assert.ok('jeton' in (await o.em.atisJetonIste('fc_fire', 0)));
+  const ates = await o.em.atisGonder('fc_fire', 0, true);
+  assert.equal(ates.asama, 'uygulandi', ates.ileti);
+  const atesIstek = o.istekler.filter((i) => i.yol === '/yer_istasyonu/komut').at(-1)!;
+  semayaUy('istek_yer_istasyonu_komut', atesIstek.govde, 'fc_fire isteği');
+  assert.equal((atesIstek.govde as Record<string, unknown>).onay, true);
+
+  await kosul(() => o.baglanti.son('atis/durum')?.yuk.tupler[0]?.dolu === 0, 5000, 'tüp f1 boşaldı');
+  await kosul(() => uyarilar.includes('torpido_firlatildi'), 5000, 'torpido_firlatildi uyarısı');
+  await kosul(() => uyarilar.includes('hedef_imha'), 5000, 'hedef_imha uyarısı');
+  await kosul(() => {
+    const g = o.baglanti.son('fizik/durum')?.yuk.govdeler ?? [];
+    return !g.some((x) => x.tur === 2);
+  }, 5000, 'imha edilen hedef fizik/durum.govdeler[] içinden düştü');
 });
 
 test('yer istasyonu: yanıtsız istek SONUÇ BİLİNMİYOR olur ve yinelenmez', async () => {
@@ -674,6 +794,87 @@ test('sahte sunucu: nötr komut revizyonu artırmaz ve bayat run_id ile kabul ed
   await assert.rejects(o.baglanti.http.komut('/yer_istasyonu/komut', {
     beklenen_run_id: '19990101-000000-000000', komut: 'param_get', parametreler: { param_id: 1 },
   }), (h: { kod?: string }) => h.kod === 'beklenen_durum_uyusmuyor');
+});
+
+test('hedefeKilitlen: yaw (-π, π] normalizasyonu, tüp ofseti ve sahte sunucuda guided_sp hizalaması', async () => {
+  // 1. normalleYaw sınır ve sarmalama değerleri
+  assert.equal(normalleYaw(0), 0);
+  assert.equal(normalleYaw(-0), 0);
+  assert.equal(normalleYaw(Math.PI), Math.PI);
+  assert.equal(normalleYaw(-Math.PI), Math.PI, '-π → +π (exclusiveMinimum: -π)');
+  assert.equal(normalleYaw(3 * Math.PI), Math.PI);
+  assert.equal(normalleYaw(-3 * Math.PI), Math.PI);
+  assert.ok(Math.abs(normalleYaw(2 * Math.PI)) < 1e-12);
+  assert.ok(Math.abs(normalleYaw(-2 * Math.PI)) < 1e-12);
+  assert.ok(Math.abs(normalleYaw(Math.PI / 2) - Math.PI / 2) < 1e-12);
+  assert.ok(Math.abs(normalleYaw(-Math.PI / 2) + Math.PI / 2) < 1e-12);
+
+  // 2. Tüp ofseti ve derinlik hesabı + hizalama eşikleri
+  const pF1 = hedefKilitParametreleri({ n: 0, e: 0 }, { n: 10, e: 0, d: 3.2 }, 0);
+  const pF2 = hedefKilitParametreleri({ n: 0, e: 0 }, { n: 10, e: 0, d: 3.2 }, 1);
+  assert.deepEqual(pF1.posNe, [0, 0]);
+  assert.ok(Math.abs(pF1.depth - 3.1) < 1e-9);
+  assert.ok(pF1.yawRad < 0, 'f1 (+0,10 m sancak) için pruva hafif sola telafi edilir');
+  assert.ok(pF2.yawRad > 0, 'f2 (-0,10 m iskele) için pruva hafif sağa telafi edilir');
+  assert.ok(Math.abs(pF1.yawRad + pF2.yawRad) < 1e-12);
+  // Çok yakın hedefte (<= 0,5 m) arcsin ofseti uygulanmaz; sığ hedefte derinlik >= 0,35 m
+  const pYakin = hedefKilitParametreleri({ n: 0, e: 0 }, { n: -0.3, e: 0, d: 0.2 }, 0);
+  assert.equal(pYakin.depth, 0.35);
+  assert.equal(pYakin.yawRad, Math.PI, 'tam güneydeki hedefte yaw +π olur');
+
+  assert.equal(hedefKilitHizalama({ n: 0, e: 0, d: 3.0, yon: 0 }, { n: 10, e: 0, d: 3.2 }).hazir, true);
+  assert.equal(hedefKilitHizalama({ n: 0, e: 0, d: 3.0, yon: (6 * Math.PI) / 180 }, { n: 10, e: 0, d: 3.2 }).hazir, false, '6° sapma hazır değil');
+  assert.equal(hedefKilitHizalama({ n: 0, e: 0, d: 2.5, yon: 0 }, { n: 10, e: 0, d: 3.2 }).hazir, false, '0,70 m derinlik farkı hazır değil');
+
+  // 3. Sahte A3 sunucusu üzerinden uçtan uca guided_sp gönderimi ve araç yönelimi
+  const o = await yeni();
+  const l = await o.em.yerKomutlari();
+  assert.ok('komutlar' in l);
+  o.baglanti.abone('fizik/durum', () => {}, 10);
+  await kosul(() => o.baglanti.son('fizik/durum') !== undefined, 3000, 'ilk fizik/durum çerçevesi');
+
+  // Sonlu olmayan değerler yerel olarak engellenir (HTTP isteği gitmez)
+  const gecersiz = await o.em.hedefeKilitlen([0, 0], Number.NaN, 0);
+  assert.equal(gecersiz.asama, 'reddedildi');
+  assert.equal(gecersiz.gonderildi_mi, false);
+  assert.equal(o.post('/yer_istasyonu/komut'), 0);
+
+  // -Math.PI ve negatif derinlik normalize edilerek şemadan geçer
+  const sinir = await o.em.hedefeKilitlen([1, 2], -0.5, -Math.PI);
+  assert.equal(sinir.asama, 'uygulandi', sinir.ileti);
+  const sinirIstek = o.istekler.filter((i) => i.yol === '/yer_istasyonu/komut').at(-1)!;
+  semayaUy('istek_yer_istasyonu_komut', sinirIstek.govde, 'guided_sp sınır isteği');
+  const sp = (sinirIstek.govde as { komut: string; parametreler: { mask: string[]; vel_ned: number[]; depth: number; yaw: number } });
+  assert.equal(sp.komut, 'guided_sp');
+  assert.deepEqual(sp.parametreler.mask, ['VEL_NE', 'DEPTH', 'YAW']);
+  assert.deepEqual(sp.parametreler.vel_ned, [0, 0, 0]);
+  assert.equal(sp.parametreler.depth, 0);
+  assert.equal(sp.parametreler.yaw, Math.PI, '-π sunucuya +π olarak gönderilir');
+
+  // Sahte sunucudaki hedefe (6, 21, 3.2) kilitlen → sahte araç yumuşakça dönüp derinliğini ayarlar
+  await o.komutlar.gonder('hiz', { carpan: 8 });
+  const ilkFizik = o.baglanti.son('fizik/durum')!.yuk.govdeler.find((g) => g.tur === 0)!;
+  const hedef = o.baglanti.son('fizik/durum')!.yuk.govdeler.find((g) => g.tur === 2)!;
+  const kParam = hedefKilitParametreleri(
+    { n: ilkFizik.p_n[0]!, e: ilkFizik.p_n[1]! },
+    { n: hedef.p_n[0]!, e: hedef.p_n[1]!, d: hedef.p_n[2]! },
+    0,
+  );
+  const kilit = await o.em.hedefeKilitlen(kParam.posNe, kParam.depth, kParam.yawRad);
+  assert.equal(kilit.asama, 'uygulandi', kilit.ileti);
+
+  await kosul(() => {
+    const f = o.baglanti.son('fizik/durum');
+    const a = f?.yuk.govdeler.find((g) => g.tur === 0);
+    const h = f?.yuk.govdeler.find((g) => g.tur === 2);
+    if (a === undefined || h === undefined) return false;
+    const eu = euler(a.q_nb);
+    if (eu === null) return false;
+    return hedefKilitHizalama(
+      { n: a.p_n[0]!, e: a.p_n[1]!, d: a.p_n[2]!, yon: eu.yon },
+      { n: h.p_n[0]!, e: h.p_n[1]!, d: h.p_n[2]! },
+    ).hazir;
+  }, 6000, 'sahte araç guided_sp ile hedefe hizalandı (|kerteriz| ≤ 5°, |Δd| ≤ 0,45 m)');
 });
 
 test('W5-K53: kısayol, toplu eylem ve depolama yok; jeton yalnız bellekte (kaynak denetimi)', () => {
