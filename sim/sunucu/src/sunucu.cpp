@@ -6725,8 +6725,11 @@ Sonuc Calistirici::kos_ic()
             }
         }
         if (!plan_.hedefler.empty() || a_.a3_acik) {
-            sayisal.torpido_itki_n = 2.8;
-            sayisal.torpido_yanma_s = 10.0;
+            sayisal.torpido_itki_n = 0.95;
+            sayisal.torpido_motor_gecikme_s = 0.30;
+            sayisal.torpido_itki_rampa_s = 0.90;
+            sayisal.torpido_yanma_s = 14.0;
+            sayisal.torpido_omur_s = 20.0;
             sayisal.torpido_notr_yuzerlik = true;
         }
         kr = dn_.kur(arac_, ortam, bas, sayisal);
@@ -6735,8 +6738,11 @@ Sonuc Calistirici::kos_ic()
         ortam = fizik::havuz_ortami();
         fizik::SayisalAyarlar sayisal;
         if (a_.a3_acik) {
-            sayisal.torpido_itki_n = 2.8;
-            sayisal.torpido_yanma_s = 10.0;
+            sayisal.torpido_itki_n = 0.95;
+            sayisal.torpido_motor_gecikme_s = 0.30;
+            sayisal.torpido_itki_rampa_s = 0.90;
+            sayisal.torpido_yanma_s = 14.0;
+            sayisal.torpido_omur_s = 20.0;
             sayisal.torpido_notr_yuzerlik = true;
         }
         kr = dn_.kur(arac_, ortam, bas, sayisal);

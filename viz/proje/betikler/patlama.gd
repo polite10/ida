@@ -1,38 +1,41 @@
 class_name PatlamaYoneticisi
 extends Node3D
-## Su altı zırh delici darbe, 3B kırılma/parçalanma ve kavitasyon efekt yöneticisi (yalnız çizim).
+## 5 Aşamalı Hidrostatik Su Altı Delme, Balon Darbelemesi ve Ağır Parçalanma Yöneticisi (yalnız çizim).
 ##
-## A2 `isabet` sinyali geldiğinde `baslat(konum, normal, bagil_hiz)` çağrılır; prosedürel çok
-## katmanlı su altı kırılma ve kavitasyon efekti doğurur (ikili doku dosyası yok; W5-K62):
-##   1. 14–16 adet bağımsız 3B kırık gövde/kaya parçası (`MeshInstance3D` + prosedürel konveks
-##      keskin kırık çokyüzlüler, gerçek PBR gölgeleme): karesel su direnci ve etkin yerçekimi ile
-##      yarılarak fırlar, frenlenip ağır ağır dönerek deniz tabanına (`taban_derinligi_ayarla`)
-##      sekmeden oturur; oturma anında ince dip tortu bulutu kaldırır (~18 s görünür).
-##   2. Kısa yüksek basınç kavitasyon parlaması (~0,16 s, 0,14 → 0,85 m) + tam kademede kısa
-##      buz-beyazı `OmniLight3D` ışık darbesi (~0,22 s, gölgesiz).
-##   3. Jilet gibi ince hidrostatik şok dalga kabuğu (~0,30 s, `patlama_sok.gdshader`, 0,20 → 4,2 m).
-##   4. Yoğun su altı kavitasyon & tortu bulutu (~4,8 s, `patlama_bulut.gdshader`, alpha-blend,
-##      tam: 6 / sade: 3 katmanlı, 0,25 → 2,3 m açılıp ağır ağır yükselerek dağılır).
-##   5. Zarif gümüş mikro-kabarcık perdesi (~4,5 s, `GPUParticles3D`, yüzeyi aşmaz).
+## A2 `isabet` sinyali geldiğinde `baslat(konum, normal, bagil_hiz, hedef_donusum)` çağrılır;
+## hedefin bir anda yok olup fırlaması yerine hidrostatik su direncine karşı 5 gerçekçi aşama yürütür:
+##   Aşama 1 (0,00 → 0,24 s): Hedefin bire bir son pozunda birbirine kenetlenmiş 15 (sade: 12) ağır
+##      blok bütün biçimde doğar; ön yüzde sıkı ve lokal mavi-beyaz kavitasyon darbesi, giriş su püskürmesi,
+##      çatlaklardan basınçlı gaz/buhar jetleri ve hızla sönen (0,22 s) kırılmalı su altı basınç titreşimi.
+##      Kenetlenmiş kütle darbe yönünde hafifçe geriye itilip titrerken çatlaklar aralanır.
+##   Aşama 2 (0,18 → 0,85 s): Merkezden asimetrik yükselip açılan 6 (sade: 4) örtüşen organik su altı
+##      kavitasyon köpüğü ve koyu enkaz/tortu lobu hidrostatik basınca karşı şişer ve ağır parçaları
+##      0,18–0,58 s arasında kademeli itişle ayırır. Parçalar karesel su direncine karşı ağır çekimde
+##      (tepe 1,1–2,3 m/s → 0,6 s içinde < 0,55 m/s) açılır ve arkalarında yoğun mikro-kabarcık + tortu izi bırakır.
+##   Aşama 3 (0,85 → 2,30 s): Hidrostatik basınçla türbülanslı köpük lobları ~0,95 s'de büzülüp geri sekerken
+##      yüzeye doğru ağırbaşlıca yükselen yoğun gümüş-beyaz mikro-kabarcık perdesine (+0,45..0,85 m/s) dağılır.
+##   Aşama 4 (1,00 → 5,50 s): Yatay hızı su direnciyle sönen parçalar kütlelerine göre farklı terminal
+##      batış hızlarında (0,85–1,80 m/s) ağır takla atarak batar ve ince kaçak kabarcık iplikçikleri bırakır.
+##   Aşama 5 (2,50 → 16,0 s): Parçalar tabana tek tek çarpıp sekmeden otururken yavaşça yayılıp
+##      sürüklenen ince dip tortu bulutları kaldırır, ömür sonunda yumuşakça söner.
 ##
-## Ayrıca torpido tüpten çıktığında `firlatma_efekti(konum, ileri_yon)` ile basınçlı pnömatik
-## kabarcık jeti ve ince kavitasyon halkası üretir.
+## Ayrıca torpido tüpten çıktığında `firlatma_efekti(konum, ileri_yon)` ile pnömatik fırlatma titreşimi,
+## suyu yaran ileri kabarcık perdesi ve tüpten yukarı süzülen egzoz kabarcıkları üretir.
 ##
-## Fizik çekirdeğine dokunmaz; `a2.calisma_durumu() == 2` (duraklatıldı) iken tüm görsel hareket
-## ve parçacıklar duraklar.
+## Fizik çekirdeğine dokunmaz; `a2.calisma_durumu() == 2` (duraklatıldı) anında tüm 5 aşama,
+## parçacıklar ve gölgelendirici zamanı tamamen donar.
 
-const PARLAMA_SURESI := 0.16
-const ISIK_SURESI := 0.22
-const SOK_SURESI := 0.30
-const BULUT_SURESI := 4.8
-const KABARCIK_SURESI := 4.5
-const TOPLAM_OMUR := 18.0
-const SONME_SURESI := 2.5
-const TORTU_SURESI := 2.2
-const FIRLATMA_HALKA_SURESI := 0.28
-const FIRLATMA_OMUR := 1.85
+const PARLAMA_SURESI := 0.15
+const ISIK_SURESI := 0.19
+const SOK_SURESI := 0.22
+const BALON_TOPLAM_SURE := 2.70
+const TOPLAM_OMUR := 16.0
+const SONME_SURESI := 2.4
+const TORTU_SURESI := 3.2
+const FIRLATMA_HALKA_SURESI := 0.32
+const FIRLATMA_OMUR := 3.1
 const AZAMI_AKTIF := 8
-const AZAMI_TORTU := 24
+const AZAMI_TORTU := 28
 const AZAMI_FIRLATMA := 8
 
 const PARLAMA_GOLGELENDIRICI := preload("res://golgelendiriciler/patlama_alev.gdshader")
@@ -44,8 +47,10 @@ var a2: IdaA2Istemci
 var _kademe := 1
 var _beta_d := Vector3(0.42, 0.085, 0.07)
 var _isik_olcegi := 1.0
+var _su_rengi := Vector3(0.015, 0.12, 0.19)
 var _yuzey_y := 0.0
 var _taban_y := -6.0
+var _harici_duraklatildi := false
 var _aktif: Array[Dictionary] = []
 var _tortular: Array[Dictionary] = []
 var _firlatmalar: Array[Dictionary] = []
@@ -60,9 +65,14 @@ var _parca_malzemeler_kabuk: Array[StandardMaterial3D] = []
 var _parca_malzemeler_ic: Array[StandardMaterial3D] = []
 var _kabarcik_dortgen: QuadMesh
 var _kabarcik_malzeme: ShaderMaterial
+var _tortu_iz_dortgen: QuadMesh
+var _tortu_iz_malzeme: ShaderMaterial
 var _kabarcik_renk_rampa: GradientTexture1D
 var _iz_renk_rampa: GradientTexture1D
+var _tortu_iz_renk_rampa: GradientTexture1D
+var _catlak_gaz_rampa: GradientTexture1D
 var _firlatma_renk_rampa: GradientTexture1D
+var _egzoz_renk_rampa: GradientTexture1D
 
 
 func kur(kademe_bas: int, ortam_ver: Dictionary, a2_ref: IdaA2Istemci = null) -> void:
@@ -74,21 +84,32 @@ func kur(kademe_bas: int, ortam_ver: Dictionary, a2_ref: IdaA2Istemci = null) ->
 	ortam_guncelle(ortam_ver)
 
 
+func duraklatma_ayarla(duraklatildi: bool) -> void:
+	_harici_duraklatildi = duraklatildi
+
+
 func ortam_guncelle(etkin_ortam: Dictionary) -> void:
 	if etkin_ortam.has("beta_d"):
 		var bd = etkin_ortam["beta_d"]
 		if bd != null and bd.size() == 3:
 			_beta_d = Vector3(float(bd[0]), float(bd[1]), float(bd[2]))
 	_isik_olcegi = clampf(float(etkin_ortam.get("gunes_isinimi", 900.0)) / 900.0, 0.55, 1.35)
-	var bs := Vector3(0.008, 0.10, 0.16)
+	var bs := Vector3(0.012, 0.11, 0.18)
 	if etkin_ortam.has("b_sonsuz"):
 		var b = etkin_ortam["b_sonsuz"]
 		if b != null and b.size() == 3:
 			bs = Vector3(float(b[0]), float(b[1]), float(b[2]))
+	_su_rengi = bs * _isik_olcegi
 	if _kabarcik_malzeme != null:
 		_kabarcik_malzeme.set_shader_parameter(
-			"parcacik_rengi", Vector3(0.76, 0.88, 0.93) * _isik_olcegi + bs * 0.45
+			"parcacik_rengi", Vector3(0.84, 0.94, 0.98) * _isik_olcegi + bs * 0.35
 		)
+		_kabarcik_malzeme.set_shader_parameter("su_rengi", _su_rengi)
+	if _tortu_iz_malzeme != null:
+		_tortu_iz_malzeme.set_shader_parameter(
+			"parcacik_rengi", Vector3(0.26, 0.34, 0.36) * _isik_olcegi + bs * 0.45
+		)
+		_tortu_iz_malzeme.set_shader_parameter("su_rengi", _su_rengi)
 	for kayit in _aktif:
 		var pm: ShaderMaterial = kayit.get("parlama_mat")
 		if pm != null:
@@ -96,7 +117,7 @@ func ortam_guncelle(etkin_ortam: Dictionary) -> void:
 		var sm: ShaderMaterial = kayit.get("sok_mat")
 		if sm != null:
 			sm.set_shader_parameter("beta_d", _beta_d)
-		for b_kayit in kayit.get("bulutlar", []):
+		for b_kayit in kayit.get("balonlar", []):
 			var bm: ShaderMaterial = b_kayit["mat"]
 			bm.set_shader_parameter("beta_d", _beta_d)
 			bm.set_shader_parameter("isik_olcegi", _isik_olcegi)
@@ -115,14 +136,23 @@ func yuzey_yuksekligi_ayarla(y: float) -> void:
 	_yuzey_y = y
 	if _kabarcik_malzeme != null:
 		_kabarcik_malzeme.set_shader_parameter("yuzey_y", _yuzey_y)
+	if _tortu_iz_malzeme != null:
+		_tortu_iz_malzeme.set_shader_parameter("yuzey_y", _yuzey_y)
 	for kayit in _aktif:
-		for b_kayit in kayit.get("bulutlar", []):
+		var sm: ShaderMaterial = kayit.get("sok_mat")
+		if sm != null:
+			sm.set_shader_parameter("yuzey_y", _yuzey_y)
+		for b_kayit in kayit.get("balonlar", []):
 			var bm: ShaderMaterial = b_kayit["mat"]
 			bm.set_shader_parameter("yuzey_y", _yuzey_y)
 	for t_kayit in _tortular:
 		var tm: ShaderMaterial = t_kayit.get("mat")
 		if tm != null:
 			tm.set_shader_parameter("yuzey_y", _yuzey_y)
+	for f_kayit in _firlatmalar:
+		var fm: ShaderMaterial = f_kayit.get("halka_mat")
+		if fm != null:
+			fm.set_shader_parameter("yuzey_y", _yuzey_y)
 
 
 ## Deniz tabanı derinliğini metre cinsinden pozitif derinlik olarak ayarlar (örn. 6,0 m → y = -6,0).
@@ -140,14 +170,18 @@ func kademe_ayarla(k: int) -> void:
 			isik.visible = false
 		var pm: ShaderMaterial = kayit.get("parlama_mat")
 		if pm != null:
-			pm.set_shader_parameter("hdr_gucu", 2.2 if tam else 1.45)
+			pm.set_shader_parameter("hdr_gucu", 1.45 if tam else 1.05)
 		var sm: ShaderMaterial = kayit.get("sok_mat")
 		if sm != null:
-			sm.set_shader_parameter("hdr_gucu", 1.75 if tam else 1.2)
+			sm.set_shader_parameter("hdr_gucu", 0.95 if tam else 0.70)
 		for p_kayit in kayit.get("parcalar", []):
 			var m: MeshInstance3D = p_kayit["dugum"]
 			if is_instance_valid(m):
 				m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tam else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _exit_tree() -> void:
+	sifirla()
 
 
 func sifirla() -> void:
@@ -168,7 +202,10 @@ func sifirla() -> void:
 	_firlatmalar.clear()
 
 
-func baslat(konum: Vector3, normal: Vector3, bagil_hiz: Vector3) -> void:
+## 5 aşamalı su altı delme ve hidrostatik parçalanmayı başlatır.
+## `hedef_donusum` verilirse (Transform3D) parçalar t=0'da hedefin bire bir konum ve yöneliminde
+## kenetlenmiş bütün olarak doğar.
+func baslat(konum: Vector3, normal: Vector3, bagil_hiz: Vector3, hedef_donusum: Variant = null) -> void:
 	_paylasimli_kaynaklari_kur()
 	while _aktif.size() >= AZAMI_AKTIF:
 		var eski: Dictionary = _aktif.pop_front()
@@ -178,9 +215,17 @@ func baslat(konum: Vector3, normal: Vector3, bagil_hiz: Vector3) -> void:
 
 	_sayac += 1
 	var tam := _kademe == 2
+
+	var merkez_pos := konum
+	var hedef_basis := Basis.IDENTITY
+	if hedef_donusum is Transform3D:
+		var td: Transform3D = hedef_donusum
+		merkez_pos = td.origin
+		hedef_basis = td.basis.orthonormalized()
+
 	var kok := Node3D.new()
 	kok.name = "Patlama[%d]" % _sayac
-	kok.position = konum
+	kok.position = merkez_pos
 	add_child(kok)
 
 	var darbe_yon := Vector3(0.0, 0.0, -1.0)
@@ -189,20 +234,28 @@ func baslat(konum: Vector3, normal: Vector3, bagil_hiz: Vector3) -> void:
 	elif normal.length_squared() > 1e-4:
 		darbe_yon = -normal.normalized()
 
+	# Torpidonun girdiği ön yüz (kok yerelinde): konum hedefin dış kabuğundaysa doğrudan kullan.
+	var darbe_yerel := konum - merkez_pos
+	if darbe_yerel.length_squared() < 1e-4:
+		darbe_yerel = -darbe_yon * 0.34
+	elif darbe_yerel.length() > 0.56:
+		darbe_yerel = darbe_yerel.normalized() * 0.44
+
 	var kure_ag: SphereMesh = _kure_tam if tam else _kure_sade
 
-	# 1. Kısa yüksek basınç kavitasyon parlaması (0,16 s, 0,14 → 0,85 m) + tamda buz-beyazı OmniLight3D.
+	# ---- AŞAMA 1 ÖĞELERİ: Sıkı Lokal Delme Parlaması, Basınç Titreşimi, Çatlak Gaz Jetleri ----
 	var parlama := MeshInstance3D.new()
 	parlama.name = "KavitasyonParlama"
 	parlama.mesh = kure_ag
-	parlama.scale = Vector3.ONE * 0.14
+	parlama.position = darbe_yerel
+	parlama.scale = Vector3.ONE * 0.06
 	parlama.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var parlama_mat := ShaderMaterial.new()
 	parlama_mat.shader = PARLAMA_GOLGELENDIRICI
 	parlama_mat.render_priority = 106
 	parlama_mat.set_shader_parameter("ilerleme", 0.0)
 	parlama_mat.set_shader_parameter("beta_d", _beta_d)
-	parlama_mat.set_shader_parameter("hdr_gucu", 2.2 if tam else 1.45)
+	parlama_mat.set_shader_parameter("hdr_gucu", 1.45 if tam else 1.05)
 	parlama_mat.set_shader_parameter("tohum", float(_sayac) * 2.71)
 	parlama.material_override = parlama_mat
 	kok.add_child(parlama)
@@ -211,160 +264,425 @@ func baslat(konum: Vector3, normal: Vector3, bagil_hiz: Vector3) -> void:
 	if tam:
 		isik = OmniLight3D.new()
 		isik.name = "KavitasyonIşığı"
-		isik.light_color = Color(0.85, 0.94, 1.0)
-		isik.light_energy = 12.0
-		isik.omni_range = 14.0
-		isik.omni_attenuation = 1.4
+		isik.position = darbe_yerel * 0.55
+		isik.light_color = Color(0.80, 0.95, 1.0)
+		isik.light_energy = 6.5
+		isik.omni_range = 8.5
+		isik.omni_attenuation = 1.55
 		isik.shadow_enabled = false
 		kok.add_child(isik)
 
-	# 2. Jilet gibi ince hidrostatik şok dalga kabuğu (0,30 s, 0,20 → 4,2 m).
+	# Yumuşak, 3B türbülansla parçalanmış su altı basınç titreşimi (0,22 s, maks alfa <= 0,14).
 	var sok := MeshInstance3D.new()
-	sok.name = "ŞokDalgası"
+	sok.name = "BasınçTitreşimi"
 	sok.mesh = kure_ag
-	sok.scale = Vector3.ONE * 0.20
+	sok.position = darbe_yerel * 0.35
+	sok.scale = Vector3.ONE * 0.16
 	sok.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var sok_mat := ShaderMaterial.new()
 	sok_mat.shader = SOK_GOLGELENDIRICI
 	sok_mat.render_priority = 105
 	sok_mat.set_shader_parameter("ilerleme", 0.0)
 	sok_mat.set_shader_parameter("beta_d", _beta_d)
-	sok_mat.set_shader_parameter("hdr_gucu", 1.75 if tam else 1.2)
+	sok_mat.set_shader_parameter("hdr_gucu", 0.95 if tam else 0.70)
+	sok_mat.set_shader_parameter("yuzey_y", _yuzey_y)
+	sok_mat.set_shader_parameter("tohum", float(_sayac) * 3.17)
 	sok.material_override = sok_mat
 	kok.add_child(sok)
 
-	# 3. Yoğun su altı kavitasyon & tortu bulutu (4,8 s, alpha-blend, tam: 6 / sade: 3 katman).
-	var bulutlar: Array[Dictionary] = []
-	var bulut_sayisi := 6 if tam else 3
-	for bi in bulut_sayisi:
-		var b_orani := float(bi) / float(maxi(bulut_sayisi - 1, 1))
+	# Çatlak aralıklarından fışkıran basınçlı beyaz-siyan gaz/buhar jetleri (Aşama 1).
+	var catlak_jet := GPUParticles3D.new()
+	catlak_jet.name = "ÇatlakGazJetleri"
+	catlak_jet.amount = 90 if tam else 36
+	catlak_jet.lifetime = 0.90
+	catlak_jet.one_shot = true
+	catlak_jet.explosiveness = 0.50
+	catlak_jet.randomness = 0.42
+	catlak_jet.local_coords = false
+	catlak_jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	catlak_jet.visibility_aabb = AABB(Vector3(-6.0, -4.0, -6.0), Vector3(12.0, 10.0, 12.0))
+	var cjm := ParticleProcessMaterial.new()
+	cjm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	cjm.emission_box_extents = Vector3(0.22, 0.22, 0.44)
+	cjm.direction = Vector3(0.0, 1.0, 0.0)
+	cjm.spread = 180.0
+	cjm.initial_velocity_min = 0.9
+	cjm.initial_velocity_max = 2.4
+	cjm.radial_accel_min = 0.35
+	cjm.radial_accel_max = 0.85
+	cjm.gravity = Vector3(0.0, 0.48, 0.0)
+	cjm.damping_min = 4.2
+	cjm.damping_max = 6.4
+	cjm.scale_min = 0.016
+	cjm.scale_max = 0.058
+	cjm.color_ramp = _catlak_gaz_rampa
+	catlak_jet.process_material = cjm
+	catlak_jet.draw_pass_1 = _kabarcik_dortgen
+	catlak_jet.emitting = true
+	kok.add_child(catlak_jet)
+
+	# Torpidonun girdiği ön yüzde suyu yaran ince giriş püskürmesi (Aşama 1).
+	var giris_jet := GPUParticles3D.new()
+	giris_jet.name = "GirişPüskürmesi"
+	giris_jet.position = darbe_yerel
+	giris_jet.amount = 54 if tam else 22
+	giris_jet.lifetime = 1.05
+	giris_jet.one_shot = true
+	giris_jet.explosiveness = 0.78
+	giris_jet.randomness = 0.35
+	giris_jet.local_coords = false
+	giris_jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	giris_jet.visibility_aabb = AABB(Vector3(-5.0, -4.0, -5.0), Vector3(10.0, 10.0, 10.0))
+	var gjm := ParticleProcessMaterial.new()
+	gjm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	gjm.emission_sphere_radius = 0.07
+	gjm.direction = (-darbe_yon).normalized()
+	gjm.spread = 46.0
+	gjm.initial_velocity_min = 1.1
+	gjm.initial_velocity_max = 2.8
+	gjm.gravity = Vector3(0.0, 0.42, 0.0)
+	gjm.damping_min = 4.6
+	gjm.damping_max = 6.8
+	gjm.scale_min = 0.014
+	gjm.scale_max = 0.048
+	gjm.color_ramp = _catlak_gaz_rampa
+	giris_jet.process_material = gjm
+	giris_jet.draw_pass_1 = _kabarcik_dortgen
+	giris_jet.emitting = true
+	kok.add_child(giris_jet)
+
+	# ---- AŞAMA 2 & 3 ÖĞELERİ: Asimetrik Örtüşen Kavitasyon Köpüğü ve Koyu Enkaz/Tortu Lobları ----
+	# Tek düzgün yuvarlak küre yerine merkezden asimetrik yükselip açılan 6 (sade: 4) organik bulut lobu.
+	var balonlar: Array[Dictionary] = []
+	var yan_eksen := darbe_yon.cross(Vector3.UP)
+	if yan_eksen.length_squared() < 1e-4:
+		yan_eksen = Vector3.RIGHT
+	else:
+		yan_eksen = yan_eksen.normalized()
+
+	var lob_tanimlari: Array[Dictionary] = [
+		{
+			"ad": "KöpükLob_0",
+			"koyu": false,
+			"gecikme": 0.13,
+			"tepe_r": 0.96,
+			"cokme_r": 0.70,
+			"ikinci_r": 1.04,
+			"eksen_oran": Vector3(1.18, 0.90, 0.96),
+			"ofset": darbe_yon * 0.10 + Vector3(0.0, 0.14, 0.0) + yan_eksen * 0.10,
+			"surukleme": darbe_yon * 0.24 + yan_eksen * 0.18,
+			"yukselis_carpan": 1.18,
+			"ic_renk": Vector3(0.28, 0.44, 0.50),
+			"dis_renk": Vector3(0.84, 0.95, 0.99),
+			"yogunluk": 0.76,
+			"kabuk": 0.85,
+		},
+		{
+			"ad": "EnkazBulut_1",
+			"koyu": true,
+			"gecikme": 0.16,
+			"tepe_r": 0.88,
+			"cokme_r": 0.66,
+			"ikinci_r": 0.94,
+			"eksen_oran": Vector3(1.14, 0.84, 1.16),
+			"ofset": darbe_yon * 0.20 + Vector3(0.0, -0.06, 0.0) - yan_eksen * 0.14,
+			"surukleme": darbe_yon * 0.34 - yan_eksen * 0.16,
+			"yukselis_carpan": 0.62,
+			"ic_renk": Vector3(0.09, 0.16, 0.19),
+			"dis_renk": Vector3(0.34, 0.50, 0.56),
+			"yogunluk": 0.74,
+			"kabuk": 0.12,
+		},
+		{
+			"ad": "KöpükLob_2",
+			"koyu": false,
+			"gecikme": 0.15,
+			"tepe_r": 0.84,
+			"cokme_r": 0.62,
+			"ikinci_r": 0.96,
+			"eksen_oran": Vector3(0.92, 1.16, 1.06),
+			"ofset": yan_eksen * 0.34 + Vector3(0.0, 0.12, 0.0) - darbe_yon * 0.08,
+			"surukleme": yan_eksen * 0.40 - darbe_yon * 0.12,
+			"yukselis_carpan": 1.32,
+			"ic_renk": Vector3(0.32, 0.48, 0.54),
+			"dis_renk": Vector3(0.86, 0.96, 1.00),
+			"yogunluk": 0.68,
+			"kabuk": 0.78,
+		},
+		{
+			"ad": "KöpükLob_3",
+			"koyu": false,
+			"gecikme": 0.19,
+			"tepe_r": 0.80,
+			"cokme_r": 0.58,
+			"ikinci_r": 0.92,
+			"eksen_oran": Vector3(1.18, 0.88, 0.90),
+			"ofset": -yan_eksen * 0.36 + Vector3(0.0, 0.06, 0.0) + darbe_yon * 0.12,
+			"surukleme": -yan_eksen * 0.38 + darbe_yon * 0.16,
+			"yukselis_carpan": 1.05,
+			"ic_renk": Vector3(0.24, 0.40, 0.46),
+			"dis_renk": Vector3(0.80, 0.93, 0.98),
+			"yogunluk": 0.66,
+			"kabuk": 0.72,
+		},
+	]
+	if tam:
+		lob_tanimlari.append({
+			"ad": "EnkazBulut_4",
+			"koyu": true,
+			"gecikme": 0.22,
+			"tepe_r": 0.78,
+			"cokme_r": 0.58,
+			"ikinci_r": 0.88,
+			"eksen_oran": Vector3(0.96, 0.82, 1.24),
+			"ofset": darbe_yon * 0.40 + Vector3(0.0, -0.08, 0.0) + yan_eksen * 0.12,
+			"surukleme": darbe_yon * 0.44 + yan_eksen * 0.14,
+			"yukselis_carpan": 0.54,
+			"ic_renk": Vector3(0.11, 0.19, 0.22),
+			"dis_renk": Vector3(0.38, 0.56, 0.62),
+			"yogunluk": 0.64,
+			"kabuk": 0.18,
+		})
+		lob_tanimlari.append({
+			"ad": "KöpükLob_5",
+			"koyu": false,
+			"gecikme": 0.20,
+			"tepe_r": 0.76,
+			"cokme_r": 0.56,
+			"ikinci_r": 0.98,
+			"eksen_oran": Vector3(1.04, 1.24, 0.94),
+			"ofset": Vector3(0.0, 0.32, 0.0) - yan_eksen * 0.12 - darbe_yon * 0.14,
+			"surukleme": -yan_eksen * 0.16 - darbe_yon * 0.14,
+			"yukselis_carpan": 1.52,
+			"ic_renk": Vector3(0.36, 0.54, 0.60),
+			"dis_renk": Vector3(0.88, 0.97, 1.00),
+			"yogunluk": 0.62,
+			"kabuk": 0.88,
+		})
+
+	for bi in lob_tanimlari.size():
+		var lt: Dictionary = lob_tanimlari[bi]
 		var b_dugum := MeshInstance3D.new()
-		b_dugum.name = "KavitasyonBulut_%d" % bi
+		b_dugum.name = str(lt["ad"])
 		b_dugum.mesh = kure_ag
+		b_dugum.visible = false
 		b_dugum.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var aci := float(bi) * 2.399963 + float(_sayac) * 0.7
-		var ofset_r := 0.06 + b_orani * 0.24
-		var b_ofset := Vector3(cos(aci) * ofset_r, _rng.randf_range(-0.10, 0.14), sin(aci) * ofset_r)
-		b_ofset += darbe_yon * _rng.randf_range(-0.08, 0.34)
+
+		var b_ofset: Vector3 = (lt["ofset"] as Vector3) + Vector3(
+			_rng.randf_range(-0.07, 0.07),
+			_rng.randf_range(-0.05, 0.06),
+			_rng.randf_range(-0.07, 0.07)
+		)
+		var temel_rot := Basis.from_euler(Vector3(
+			_rng.randf_range(0.0, TAU),
+			_rng.randf_range(0.0, TAU),
+			_rng.randf_range(0.0, TAU)
+		))
 		b_dugum.position = b_ofset
-		var bas_r := lerpf(0.22, 0.30, b_orani)
-		var son_r := lerpf(1.75, 2.35, b_orani)
-		b_dugum.scale = Vector3.ONE * bas_r
+		b_dugum.basis = temel_rot
+
 		var b_mat := ShaderMaterial.new()
 		b_mat.shader = BULUT_GOLGELENDIRICI
 		b_mat.render_priority = 104
 		b_mat.set_shader_parameter("ilerleme", 0.0)
+		b_mat.set_shader_parameter("darbe_zamani", 0.0)
 		b_mat.set_shader_parameter("beta_d", _beta_d)
-		b_mat.set_shader_parameter("tohum", float(_sayac) * 4.13 + float(bi) * 1.91)
-		b_mat.set_shader_parameter("ic_renk", Vector3(0.28, 0.36, 0.40).lerp(Vector3(0.38, 0.48, 0.54), b_orani * 0.45))
-		b_mat.set_shader_parameter("dis_renk", Vector3(0.68, 0.80, 0.86))
-		b_mat.set_shader_parameter("yogunluk", lerpf(0.64, 0.38, b_orani) if tam else lerpf(0.72, 0.48, b_orani))
+		b_mat.set_shader_parameter("tohum", float(_sayac) * 4.13 + float(bi) * 2.79)
+		b_mat.set_shader_parameter("ic_renk", lt["ic_renk"])
+		b_mat.set_shader_parameter("dis_renk", lt["dis_renk"])
+		b_mat.set_shader_parameter("yogunluk", float(lt["yogunluk"]))
+		b_mat.set_shader_parameter("kabuk_parlaklik", float(lt["kabuk"]))
 		b_mat.set_shader_parameter("isik_olcegi", _isik_olcegi)
 		b_mat.set_shader_parameter("yuzey_y", _yuzey_y)
 		b_dugum.material_override = b_mat
 		kok.add_child(b_dugum)
-		bulutlar.append({
+
+		balonlar.append({
 			"dugum": b_dugum,
 			"mat": b_mat,
-			"bas_r": bas_r,
-			"son_r": son_r,
-			"sure": BULUT_SURESI * _rng.randf_range(0.86, 1.05),
-			"gecikme": b_orani * 0.14,
-			"yukselis": Vector3(
-				_rng.randf_range(-0.08, 0.08),
-				_rng.randf_range(0.18, 0.36),
-				_rng.randf_range(-0.08, 0.08)
-			) + darbe_yon * _rng.randf_range(0.12, 0.38),
+			"gecikme": float(lt["gecikme"]),
+			"tepe_r": float(lt["tepe_r"]),
+			"cokme_r": float(lt["cokme_r"]),
+			"ikinci_r": float(lt["ikinci_r"]),
+			"eksen_oran": lt["eksen_oran"],
+			"yukselis_carpan": float(lt["yukselis_carpan"]),
+			"temel_rot": temel_rot,
+			"donme_aci": 0.0,
+			"donme_hiz": _rng.randf_range(0.18, 0.42) * (-1.0 if bi % 2 == 1 else 1.0),
 			"bas_pos": b_ofset,
+			"surukleme": (lt["surukleme"] as Vector3) + Vector3(
+				_rng.randf_range(-0.08, 0.08), 0.0, _rng.randf_range(-0.08, 0.08)
+			),
 		})
 
-	# 4. Zarif gümüş mikro-kabarcık perdesi (4,5 s, GPUParticles3D, yüzeyi aşmaz).
-	var kabarcik := GPUParticles3D.new()
-	kabarcik.name = "MikroKabarcıkPerdesi"
-	kabarcik.amount = 200 if tam else 65
-	kabarcik.lifetime = KABARCIK_SURESI
-	kabarcik.one_shot = true
-	kabarcik.explosiveness = 0.86
-	kabarcik.randomness = 0.48
-	kabarcik.local_coords = false
-	kabarcik.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	kabarcik.visibility_aabb = AABB(Vector3(-8.0, -4.0, -8.0), Vector3(16.0, 14.0, 16.0))
-	var km := ParticleProcessMaterial.new()
-	km.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	km.emission_sphere_radius = 0.36
-	km.direction = (darbe_yon * 0.45 + Vector3(0.0, 0.55, 0.0)).normalized()
-	km.spread = 155.0
-	km.initial_velocity_min = 0.9
-	km.initial_velocity_max = 3.2
-	km.gravity = Vector3(0.0, 0.72, 0.0)
-	km.damping_min = 2.4
-	km.damping_max = 4.2
-	km.scale_min = 0.015
-	km.scale_max = 0.065
-	km.color_ramp = _kabarcik_renk_rampa
-	kabarcik.process_material = km
-	kabarcik.draw_pass_1 = _kabarcik_dortgen
-	kabarcik.emitting = true
-	kok.add_child(kabarcik)
+	# Aşama 2 başlangıç kabarcık kütlesi (t = 0,14 s'de tetiklenir).
+	var ilk_kabarcik := GPUParticles3D.new()
+	ilk_kabarcik.name = "İlkKabarcıklar"
+	ilk_kabarcik.amount = 80 if tam else 28
+	ilk_kabarcik.lifetime = 3.2
+	ilk_kabarcik.one_shot = true
+	ilk_kabarcik.explosiveness = 0.65
+	ilk_kabarcik.randomness = 0.45
+	ilk_kabarcik.local_coords = false
+	ilk_kabarcik.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ilk_kabarcik.visibility_aabb = AABB(Vector3(-8.0, -4.0, -8.0), Vector3(16.0, 14.0, 16.0))
+	var ikm := ParticleProcessMaterial.new()
+	ikm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	ikm.emission_sphere_radius = 0.42
+	ikm.direction = Vector3(0.0, 1.0, 0.0)
+	ikm.spread = 150.0
+	ikm.initial_velocity_min = 0.45
+	ikm.initial_velocity_max = 1.45
+	ikm.gravity = Vector3(0.0, 0.46, 0.0)
+	ikm.damping_min = 1.8
+	ikm.damping_max = 3.2
+	ikm.scale_min = 0.016
+	ikm.scale_max = 0.056
+	ikm.color_ramp = _kabarcik_renk_rampa
+	ilk_kabarcik.process_material = ikm
+	ilk_kabarcik.draw_pass_1 = _kabarcik_dortgen
+	ilk_kabarcik.emitting = false
+	kok.add_child(ilk_kabarcik)
 
-	# 5. 14–16 adet bağımsız 3B kırık gövde/kaya parçası (PBR, flat-shaded, su altı kinematiği).
-	var parca_sayisi := 15 if tam else 14
+	# Aşama 3 yükselen gümüş-beyaz mikro-kabarcık perdesi (t = 0,92 s balon çökmesinde tetiklenir,
+	# +0,45..0,85 m/s ile ağırbaşlıca yüzeye yükselir ve yüzey altında yayılır).
+	var yukselen_kabarcik := GPUParticles3D.new()
+	yukselen_kabarcik.name = "YükselenKabarcıkPerdesi"
+	yukselen_kabarcik.amount = 240 if tam else 80
+	yukselen_kabarcik.lifetime = 4.8
+	yukselen_kabarcik.one_shot = true
+	yukselen_kabarcik.explosiveness = 0.42
+	yukselen_kabarcik.randomness = 0.46
+	yukselen_kabarcik.local_coords = false
+	yukselen_kabarcik.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	yukselen_kabarcik.visibility_aabb = AABB(Vector3(-9.0, -4.0, -9.0), Vector3(18.0, 16.0, 18.0))
+	var ykm := ParticleProcessMaterial.new()
+	ykm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	ykm.emission_sphere_radius = 0.88
+	ykm.direction = Vector3(0.0, 1.0, 0.0)
+	ykm.spread = 42.0
+	ykm.initial_velocity_min = 0.45
+	ykm.initial_velocity_max = 0.85
+	ykm.radial_accel_min = 0.08
+	ykm.radial_accel_max = 0.24
+	ykm.gravity = Vector3(0.0, 0.24, 0.0)
+	ykm.damping_min = 0.65
+	ykm.damping_max = 1.25
+	ykm.scale_min = 0.015
+	ykm.scale_max = 0.068
+	ykm.color_ramp = _kabarcik_renk_rampa
+	yukselen_kabarcik.process_material = ykm
+	yukselen_kabarcik.draw_pass_1 = _kabarcik_dortgen
+	yukselen_kabarcik.emitting = false
+	kok.add_child(yukselen_kabarcik)
+
+	# ---- KENETLENMİŞ AĞIR KABUK & ÇEKİRDEK BLOKLARI (tam: 15, sade: 12) ----
+	# Hedef şamandıranın Godot yerel hacmini (X: ±0,25, Y: ±0,25, Z: ±0,50) örten 3×2×2 dış blok
+	# + tamda 3 ağır çekirdek bloku. t=0'da hedef pozunda bütün halde birbirine kenetlenmiş doğar!
 	var parcalar: Array[Dictionary] = []
-	var izli_hedef := 6 if tam else 4
-	var kabuk_sayisi := 5 if parca_sayisi == 14 else 6
-	var hiz_bonus := clampf(bagil_hiz.length() * 0.08, 0.0, 0.75)
+	var blok_plani: Array[Dictionary] = []
+	for iz in [-1, 0, 1]:
+		for iy in [-1, 1]:
+			for ix in [-1, 1]:
+				var z_m := float(iz) * 0.285
+				var x_m := float(ix) * 0.112
+				var y_m := float(iy) * 0.112
+				var uc_mu: bool = iz != 0
+				var olcek := Vector3(
+					0.245 if uc_mu else 0.265,
+					0.245 if uc_mu else 0.265,
+					0.345 if uc_mu else 0.300
+				)
+				blok_plani.append({
+					"yerel_merkez": Vector3(x_m, y_m, z_m),
+					"olcek": olcek,
+					"kabuk": true,
+					"beyaz": iz == 0,
+					"agir": false,
+				})
+	if tam:
+		for cz in [-1, 0, 1]:
+			blok_plani.append({
+				"yerel_merkez": Vector3(
+					_rng.randf_range(-0.03, 0.03),
+					_rng.randf_range(-0.03, 0.03),
+					float(cz) * 0.20
+				),
+				"olcek": Vector3(0.20, 0.20, 0.27),
+				"kabuk": false,
+				"beyaz": false,
+				"agir": true,
+			})
 
-	# Parça boyutlarını önceden seçip en büyük 5–6 parçaya gümüş mikro-kabarcık izi verelim.
-	var boyutlar: Array[float] = []
-	for pi in parca_sayisi:
-		var t_boy := float(pi) / float(maxi(parca_sayisi - 1, 1))
-		var cap := lerpf(0.29, 0.11, pow(t_boy, 0.85)) * _rng.randf_range(0.92, 1.06)
-		boyutlar.append(clampf(cap, 0.11, 0.30))
+	var izli_limit := 10 if tam else 5
+	var tortu_izli_limit := 6 if tam else 0
+	var hiz_bonus := clampf(bagil_hiz.length() * 0.04, 0.0, 0.22)
 
-	for pi in parca_sayisi:
-		var cap: float = boyutlar[pi]
+	for pi in blok_plani.size():
+		var bp: Dictionary = blok_plani[pi]
 		var sablon_idx := (pi + _sayac) % _kirik_sablonlar.size()
 		var p_dugum := MeshInstance3D.new()
 		p_dugum.name = "KırıkParça_%02d" % pi
 		p_dugum.mesh = _kirik_sablonlar[sablon_idx]
 		p_dugum.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tam else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-		if pi < kabuk_sayisi:
-			p_dugum.material_override = _parca_malzemeler_kabuk[pi % _parca_malzemeler_kabuk.size()]
+		if bool(bp["kabuk"]):
+			p_dugum.material_override = _parca_malzemeler_kabuk[1] if bool(bp["beyaz"]) else _parca_malzemeler_kabuk[0]
 		else:
-			p_dugum.material_override = _parca_malzemeler_ic[(pi - kabuk_sayisi) % _parca_malzemeler_ic.size()]
+			p_dugum.material_override = _parca_malzemeler_ic[pi % _parca_malzemeler_ic.size()]
 
-		# Fibonacci küresi + sapma: bir kayayı yarıp dağılmış gibi dengeli 3B kırılma açılışı.
-		var altin_aci := 2.39996323
-		var y_fib := 1.0 - (2.0 * (float(pi) + 0.5) / float(parca_sayisi))
-		var r_fib := sqrt(maxf(0.0, 1.0 - y_fib * y_fib))
-		var theta := altin_aci * float(pi) + float(_sayac) * 1.13 + _rng.randf_range(-0.35, 0.35)
-		var isinsal := Vector3(cos(theta) * r_fib, y_fib + _rng.randf_range(-0.22, 0.25), sin(theta) * r_fib).normalized()
-
-		var bas_pos := isinsal * _rng.randf_range(0.06, 0.18)
-		var olcek_vec := Vector3(
-			cap * _rng.randf_range(0.88, 1.18),
-			cap * _rng.randf_range(0.76, 1.12),
-			cap * _rng.randf_range(0.88, 1.18)
+		var hedef_yerel: Vector3 = bp["yerel_merkez"]
+		var kenetlenmis_pos := hedef_basis * hedef_yerel
+		var olcek_vec: Vector3 = bp["olcek"] * Vector3(
+			_rng.randf_range(0.94, 1.06),
+			_rng.randf_range(0.94, 1.06),
+			_rng.randf_range(0.94, 1.06)
 		)
-		p_dugum.position = bas_pos
-		p_dugum.basis = Basis.from_euler(Vector3(
-			_rng.randf_range(-PI, PI),
-			_rng.randf_range(-PI, PI),
-			_rng.randf_range(-PI, PI)
-		)).scaled_local(olcek_vec)
+		var ilk_rot := hedef_basis * Basis.from_euler(Vector3(
+			_rng.randf_range(-0.18, 0.18),
+			_rng.randf_range(-0.18, 0.18),
+			_rng.randf_range(-0.18, 0.18)
+		))
+		p_dugum.position = kenetlenmis_pos
+		p_dugum.basis = ilk_rot.scaled_local(olcek_vec)
 		kok.add_child(p_dugum)
 
+		# Dışa açılma yönü: merkezden bloğa doğru ışın + hafif darbe yönü + doğal saçılım.
+		var isinsal := kenetlenmis_pos
+		if isinsal.length_squared() < 1e-4:
+			isinsal = Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-0.4, 0.8), _rng.randf_range(-1.0, 1.0))
+		isinsal = isinsal.normalized()
+
+		# Darbe yüzüne yakın parçalar erken (~0,18–0,26 s), arka ve ağır çekirdek parçalar geç (~0,32–0,52 s) ayrılır.
+		var darbe_uzaklik := clampf(kenetlenmis_pos.distance_to(darbe_yerel) / 0.95, 0.0, 1.0)
+		var agir_mi := bool(bp["agir"])
+		var ayrilma_bas := lerpf(0.18, 0.42, darbe_uzaklik) + (0.10 if agir_mi else 0.0) + _rng.randf_range(0.0, 0.05)
+		var itis_suresi := 0.18
+
+		# Hidrostatik su direncine karşı ağır çekim ayrılma (tepe hız 1,1–2,3 m/s).
+		var tepe_hiz := _rng.randf_range(1.10, 1.55) if agir_mi else _rng.randf_range(1.40, 2.25)
+		tepe_hiz = minf(tepe_hiz + hiz_bonus, 2.30)
+		var acilis_yon := (
+			isinsal * 0.72
+			+ darbe_yon * 0.34
+			+ Vector3(_rng.randf_range(-0.14, 0.14), _rng.randf_range(0.06, 0.28), _rng.randf_range(-0.14, 0.14))
+		).normalized()
+
+		# Karesel su direnci (0,6 s içinde yatay hız < 0,55 m/s) + kütle bazlı terminal batış hızı (0,85–1,80 m/s).
+		var k_drag := _rng.randf_range(2.15, 2.55) if agir_mi else _rng.randf_range(2.55, 3.35)
+		var v_son := _rng.randf_range(1.38, 1.78) if agir_mi else _rng.randf_range(0.86, 1.32)
+		var g_etkin := k_drag * v_son * v_son + 0.45 * v_son
+
 		var iz_p: GPUParticles3D = null
-		if pi < izli_hedef:
+		if pi < izli_limit:
 			iz_p = _parca_kabarcik_izi_olustur(tam)
 			p_dugum.add_child(iz_p)
 
-		var hiz := (
-			isinsal * _rng.randf_range(1.6, 4.2)
-			+ darbe_yon * (_rng.randf_range(1.2, 3.0) + hiz_bonus)
-			+ Vector3(0.0, _rng.randf_range(0.1, 0.8), 0.0)
-		)
+		var tortu_iz_p: GPUParticles3D = null
+		if pi < tortu_izli_limit:
+			tortu_iz_p = _parca_tortu_izi_olustur()
+			p_dugum.add_child(tortu_iz_p)
+
 		var omega_eksen := Vector3(
 			_rng.randf_range(-1.0, 1.0),
 			_rng.randf_range(-1.0, 1.0),
@@ -375,35 +693,53 @@ func baslat(konum: Vector3, normal: Vector3, bagil_hiz: Vector3) -> void:
 		else:
 			omega_eksen = omega_eksen.normalized()
 
+		var yaricap := minf(olcek_vec.x, minf(olcek_vec.y, olcek_vec.z)) * 0.44
 		parcalar.append({
 			"dugum": p_dugum,
-			"pos": bas_pos,
-			"hiz": hiz,
+			"kenetlenmis_pos": kenetlenmis_pos,
+			"pos": kenetlenmis_pos,
+			"isinsal": isinsal,
+			"acilis_yon": acilis_yon,
+			"tepe_hiz": tepe_hiz,
+			"ayrilma_bas": ayrilma_bas,
+			"itis_suresi": itis_suresi,
+			"ayrildi": false,
+			"hiz": Vector3.ZERO,
 			"omega_eksen": omega_eksen,
-			"omega_hiz": _rng.randf_range(2.5, 7.5),
-			"k_drag": _rng.randf_range(1.5, 2.6),
-			"g_etkin": _rng.randf_range(1.6, 2.4),
-			"yaricap": cap * 0.42,
+			"omega_hedef": _rng.randf_range(1.2, 3.2),
+			"omega_hiz": 0.0,
+			"k_drag": k_drag,
+			"g_etkin": g_etkin,
+			"yaricap": yaricap,
 			"bas_olcek": olcek_vec,
 			"oturdu": false,
 			"iz": iz_p,
+			"tortu_iz": tortu_iz_p,
+			"faz_seed": float(pi) * 1.73 + float(_sayac) * 0.91,
 		})
 
 	_aktif.append({
 		"kok": kok,
 		"yas": 0.0,
+		"darbe_yon": darbe_yon,
 		"parlama": parlama,
 		"parlama_mat": parlama_mat,
 		"sok": sok,
 		"sok_mat": sok_mat,
 		"isik": isik,
-		"bulutlar": bulutlar,
-		"kabarcik": kabarcik,
+		"balonlar": balonlar,
+		"catlak_jet": catlak_jet,
+		"giris_jet": giris_jet,
+		"ilk_kabarcik": ilk_kabarcik,
+		"ilk_kabarcik_tetiklendi": false,
+		"yukselen_kabarcik": yukselen_kabarcik,
+		"yukselen_tetiklendi": false,
 		"parcalar": parcalar,
 	})
 
 
-## Torpido tüpten çıktığı anda basınçlı pnömatik hava/kabarcık jeti ve ince kavitasyon halkası üretir.
+## Torpido tüpten çıktığı anda pnömatik fırlatma halkası, suyu yaran ileri kabarcık perdesi
+## ve tüpten hafifçe yukarı süzülen egzoz kabarcıkları üretir.
 func firlatma_efekti(konum: Vector3, ileri_yon: Vector3) -> void:
 	_paylasimli_kaynaklari_kur()
 	while _firlatmalar.size() >= AZAMI_FIRLATMA:
@@ -421,50 +757,82 @@ func firlatma_efekti(konum: Vector3, ileri_yon: Vector3) -> void:
 	kok.basis = Basis.looking_at(yon, yukari)
 	add_child(kok)
 
-	# 1. Tüp ağzından ileri-dışa konik basınçlı kabarcık püskürmesi (~0,45 s ana jet, 1,6 s dağılma).
+	# 1. Suyu yaran ileri basınçlı pnömatik kabarcık perdesi.
 	var jet := GPUParticles3D.new()
 	jet.name = "PnömatikJet"
-	jet.amount = 70 if tam else 24
-	jet.lifetime = 1.45
+	jet.amount = 80 if tam else 28
+	jet.lifetime = 1.85
 	jet.one_shot = true
-	jet.explosiveness = 0.88
-	jet.randomness = 0.38
+	jet.explosiveness = 0.84
+	jet.randomness = 0.36
 	jet.local_coords = false
 	jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	jet.visibility_aabb = AABB(Vector3(-4.0, -3.0, -4.0), Vector3(8.0, 8.0, 8.0))
+	jet.visibility_aabb = AABB(Vector3(-5.0, -3.0, -5.0), Vector3(10.0, 10.0, 10.0))
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
 	pm.emission_ring_axis = Vector3(0.0, 0.0, 1.0)
-	pm.emission_ring_radius = 0.045
-	pm.emission_ring_inner_radius = 0.012
-	pm.emission_ring_height = 0.03
+	pm.emission_ring_radius = 0.048
+	pm.emission_ring_inner_radius = 0.010
+	pm.emission_ring_height = 0.035
 	pm.direction = Vector3(0.0, 0.0, -1.0)
-	pm.spread = 34.0
+	pm.spread = 32.0
 	pm.initial_velocity_min = 1.6
-	pm.initial_velocity_max = 4.2
-	pm.gravity = Vector3(0.0, 0.62, 0.0)
+	pm.initial_velocity_max = 4.0
+	pm.gravity = Vector3(0.0, 0.45, 0.0)
 	pm.damping_min = 3.2
-	pm.damping_max = 5.0
+	pm.damping_max = 5.2
 	pm.scale_min = 0.014
-	pm.scale_max = 0.052
+	pm.scale_max = 0.056
 	pm.color_ramp = _firlatma_renk_rampa
 	jet.process_material = pm
 	jet.draw_pass_1 = _kabarcik_dortgen
 	jet.emitting = true
 	kok.add_child(jet)
 
-	# 2. Tüp ağzında küçük ince basınç/kavitasyon halkası (~0,28 s).
+	# 2. Tüp ağzından hafifçe yukarı süzülen artçı egzoz kabarcıkları.
+	var egzoz := GPUParticles3D.new()
+	egzoz.name = "TüpEgzozKabarcığı"
+	egzoz.position = Vector3(0.0, 0.015, 0.03)
+	egzoz.amount = 46 if tam else 16
+	egzoz.lifetime = 2.8
+	egzoz.one_shot = true
+	egzoz.explosiveness = 0.24
+	egzoz.randomness = 0.48
+	egzoz.local_coords = false
+	egzoz.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	egzoz.visibility_aabb = AABB(Vector3(-4.0, -2.0, -4.0), Vector3(8.0, 10.0, 8.0))
+	var em := ParticleProcessMaterial.new()
+	em.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	em.emission_sphere_radius = 0.055
+	em.direction = Vector3(0.0, 0.85, -0.35).normalized()
+	em.spread = 48.0
+	em.initial_velocity_min = 0.14
+	em.initial_velocity_max = 0.52
+	em.gravity = Vector3(0.0, 0.36, 0.0)
+	em.damping_min = 1.4
+	em.damping_max = 2.4
+	em.scale_min = 0.012
+	em.scale_max = 0.044
+	em.color_ramp = _egzoz_renk_rampa
+	egzoz.process_material = em
+	egzoz.draw_pass_1 = _kabarcik_dortgen
+	egzoz.emitting = true
+	kok.add_child(egzoz)
+
+	# 3. Tüp ağzında ince basınç/kavitasyon halkası (~0,32 s).
 	var halka := MeshInstance3D.new()
 	halka.name = "FırlatmaHalkası"
 	halka.mesh = _kure_sade
-	halka.scale = Vector3(0.06, 0.06, 0.02)
+	halka.scale = Vector3(0.055, 0.055, 0.020)
 	halka.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var halka_mat := ShaderMaterial.new()
 	halka_mat.shader = SOK_GOLGELENDIRICI
 	halka_mat.render_priority = 105
 	halka_mat.set_shader_parameter("ilerleme", 0.0)
 	halka_mat.set_shader_parameter("beta_d", _beta_d)
-	halka_mat.set_shader_parameter("hdr_gucu", 1.25 if tam else 0.90)
+	halka_mat.set_shader_parameter("hdr_gucu", 0.90 if tam else 0.68)
+	halka_mat.set_shader_parameter("yuzey_y", _yuzey_y)
+	halka_mat.set_shader_parameter("tohum", float(_sayac + _firlatmalar.size()) * 1.91)
 	halka.material_override = halka_mat
 	kok.add_child(halka)
 
@@ -472,24 +840,46 @@ func firlatma_efekti(konum: Vector3, ileri_yon: Vector3) -> void:
 		"kok": kok,
 		"yas": 0.0,
 		"jet": jet,
+		"egzoz": egzoz,
 		"halka": halka,
 		"halka_mat": halka_mat,
 	})
 
 
-## Test ve tanılama amaçlı: aktif patlamalardaki parça ve tabana oturma sayısını döndürür.
+## Test ve tanılama amaçlı: aktif patlamalardaki parça, ayrılma, balon ve oturma özetini döndürür.
 func aktif_parca_ozeti() -> Dictionary:
 	var toplam := 0
+	var ayrilan := 0
 	var oturan := 0
-	for kayit in _aktif:
+	var azami_hiz := 0.0
+	var ana_balon_r := 0.0
+	var ilk_yas := 0.0
+	for ki in _aktif.size():
+		var kayit: Dictionary = _aktif[ki]
+		if ki == 0:
+			ilk_yas = float(kayit.get("yas", 0.0))
+			var balonlar: Array = kayit.get("balonlar", [])
+			if not balonlar.is_empty():
+				var bd: MeshInstance3D = balonlar[0]["dugum"]
+				if is_instance_valid(bd) and bd.visible:
+					ana_balon_r = bd.scale.x
 		for p in kayit.get("parcalar", []):
 			toplam += 1
+			if bool(p["ayrildi"]):
+				ayrilan += 1
 			if bool(p["oturdu"]):
 				oturan += 1
+			var h: float = (p["hiz"] as Vector3).length()
+			if h > azami_hiz:
+				azami_hiz = h
 	return {
 		"patlama_sayisi": _aktif.size(),
+		"yas": ilk_yas,
 		"parca_sayisi": toplam,
+		"ayrilan_sayisi": ayrilan,
 		"oturan_sayisi": oturan,
+		"azami_parca_hizi": azami_hiz,
+		"ana_balon_r": ana_balon_r,
 		"tortu_sayisi": _tortular.size(),
 		"firlatma_sayisi": _firlatmalar.size(),
 	}
@@ -498,7 +888,7 @@ func aktif_parca_ozeti() -> Dictionary:
 func _process(delta: float) -> void:
 	if _aktif.is_empty() and _tortular.is_empty() and _firlatmalar.is_empty():
 		return
-	var duraklatildi := a2 != null and a2.calisma_durumu() == 2
+	var duraklatildi := _harici_duraklatildi or (a2 != null and a2.calisma_durumu() == 2)
 	var hiz_olcegi := 0.0 if duraklatildi else 1.0
 	var dt := minf(delta, 0.05)
 
@@ -517,15 +907,20 @@ func _aktif_patlamalari_guncelle(dt: float, duraklatildi: bool, hiz_olcegi: floa
 			i -= 1
 			continue
 
-		var kabarcik: GPUParticles3D = k["kabarcik"]
-		if is_instance_valid(kabarcik):
-			kabarcik.speed_scale = hiz_olcegi
+		# Duraklatmada tüm parçacık sistemlerini anında dondur.
+		for p_key in ["catlak_jet", "giris_jet", "ilk_kabarcik", "yukselen_kabarcik"]:
+			var gp: GPUParticles3D = k.get(p_key)
+			if gp != null and is_instance_valid(gp):
+				gp.speed_scale = hiz_olcegi
 
 		var parcalar: Array = k["parcalar"]
 		for p in parcalar:
 			var iz_p: GPUParticles3D = p["iz"]
 			if iz_p != null and is_instance_valid(iz_p):
 				iz_p.speed_scale = hiz_olcegi
+			var tiz_p: GPUParticles3D = p["tortu_iz"]
+			if tiz_p != null and is_instance_valid(tiz_p):
+				tiz_p.speed_scale = hiz_olcegi
 
 		if duraklatildi:
 			i -= 1
@@ -533,64 +928,122 @@ func _aktif_patlamalari_guncelle(dt: float, duraklatildi: bool, hiz_olcegi: floa
 
 		var yas := float(k["yas"]) + dt
 		k["yas"] = yas
+		var darbe_yon: Vector3 = k["darbe_yon"]
 
-		# 1. Kavitasyon parlaması (0,16 s, 0,14 → 0,85 m).
+		# ---- Aşama 1: Ön yüz sıkı lokal kavitasyon darbesi (0,00 → 0,15 s) ----
 		var parlama: MeshInstance3D = k["parlama"]
 		var parlama_mat: ShaderMaterial = k["parlama_mat"]
 		if yas < PARLAMA_SURESI:
 			var pp := clampf(yas / PARLAMA_SURESI, 0.0, 1.0)
-			var polcek := lerpf(0.14, 0.85, 1.0 - pow(1.0 - pp, 2.4))
+			var polcek := lerpf(0.06, 0.26, 1.0 - pow(1.0 - pp, 2.5))
 			parlama.scale = Vector3.ONE * polcek
 			parlama_mat.set_shader_parameter("ilerleme", pp)
 		elif parlama.visible:
 			parlama.visible = false
 
-		# 1b. Kısa buz-beyazı OmniLight3D darbesi (0,22 s, 12,0 → 0,0).
 		var isik: OmniLight3D = k["isik"]
 		if isik != null and is_instance_valid(isik):
 			if yas < ISIK_SURESI and _kademe == 2:
 				var pi := clampf(yas / ISIK_SURESI, 0.0, 1.0)
-				isik.light_energy = 12.0 * pow(1.0 - pi, 2.0)
+				isik.light_energy = 6.5 * pow(1.0 - pi, 2.1)
 			elif isik.visible:
 				isik.visible = false
 
-		# 2. Hidrostatik şok dalgası (0,30 s, 0,20 → 4,2 m).
+		# ---- Aşama 1: Yumuşak, kırılmalı su altı basınç titreşimi (0,00 → 0,22 s) ----
 		var sok: MeshInstance3D = k["sok"]
 		var sok_mat: ShaderMaterial = k["sok_mat"]
 		if yas < SOK_SURESI:
 			var ps := clampf(yas / SOK_SURESI, 0.0, 1.0)
-			var solcek := lerpf(0.20, 4.2, pow(ps, 0.62))
+			var solcek := lerpf(0.16, 2.35, pow(ps, 0.65))
 			sok.scale = Vector3.ONE * solcek
 			sok_mat.set_shader_parameter("ilerleme", ps)
 		elif sok.visible:
 			sok.visible = false
 
-		# 3. Çok katmanlı alpha-blend su altı kavitasyon & tortu bulutu (4,8 s).
-		for b_kayit in k["bulutlar"]:
+		# ---- Aşama 2 başlangıç kabarcıkları (t >= 0,14 s) ----
+		if not bool(k["ilk_kabarcik_tetiklendi"]) and yas >= 0.14:
+			k["ilk_kabarcik_tetiklendi"] = true
+			var ilk_k: GPUParticles3D = k["ilk_kabarcik"]
+			if ilk_k != null and is_instance_valid(ilk_k):
+				ilk_k.emitting = true
+
+		# ---- Aşama 3: Hidrostatik çökme çalkantısı ve yükselen kabarcık perdesi (t >= 0,92 s) ----
+		if not bool(k["yukselen_tetiklendi"]) and yas >= 0.92:
+			k["yukselen_tetiklendi"] = true
+			var yuk_k: GPUParticles3D = k["yukselen_kabarcik"]
+			if yuk_k != null and is_instance_valid(yuk_k):
+				yuk_k.emitting = true
+
+		# ---- Aşama 2 & 3: Organik Kavitasyon Köpüğü ve Enkaz Loblarının Büzülüp Yükselmesi ----
+		for b_kayit in k["balonlar"]:
 			var b_dugum: MeshInstance3D = b_kayit["dugum"]
 			var b_mat: ShaderMaterial = b_kayit["mat"]
 			var b_yas := yas - float(b_kayit["gecikme"])
-			var b_sure := float(b_kayit["sure"])
 			if b_yas <= 0.0:
 				b_dugum.visible = false
-			elif b_yas < b_sure:
-				b_dugum.visible = true
-				var pb := clampf(b_yas / b_sure, 0.0, 1.0)
-				var acilis := 1.0 - pow(1.0 - pb, 2.8)
-				var r := lerpf(float(b_kayit["bas_r"]), float(b_kayit["son_r"]), acilis)
-				b_dugum.scale = Vector3(r * 1.08, r * 0.94, r * 1.04)
-				var yukselis: Vector3 = b_kayit["yukselis"]
-				var bas_p: Vector3 = b_kayit["bas_pos"]
-				var yeni_p := bas_p + yukselis * (b_yas * (1.0 - 0.35 * pb))
-				var azami_yerel_y := (_yuzey_y - kok.position.y) - r * 0.35
-				if yeni_p.y > azami_yerel_y:
-					yeni_p.y = azami_yerel_y
-				b_dugum.position = yeni_p
-				b_mat.set_shader_parameter("ilerleme", pb)
-			elif b_dugum.visible:
+				continue
+			if b_yas >= BALON_TOPLAM_SURE:
 				b_dugum.visible = false
+				continue
+			b_dugum.visible = true
+			var tepe_r := float(b_kayit["tepe_r"])
+			var cokme_r := float(b_kayit["cokme_r"])
+			var ikinci_r := float(b_kayit["ikinci_r"])
+			var r := 0.16
+			var yukselis_y := 0.0
+			var erime_p := 0.0
+			if b_yas < 0.70:
+				# Aşama 2: Hidrostatik basınca karşı asimetrik köpük açılımı.
+				var u := clampf(b_yas / 0.70, 0.0, 1.0)
+				r = lerpf(0.16, tepe_r, 1.0 - pow(1.0 - u, 2.2))
+				yukselis_y = 0.12 * u
+				erime_p = u * 0.22
+			elif b_yas < 0.94:
+				# Aşama 3a: Hidrostatik büzülme / darbeleme (~0,95 s civarı minimum).
+				var u := clampf((b_yas - 0.70) / 0.24, 0.0, 1.0)
+				var smooth_u := u * u * (3.0 - 2.0 * u)
+				r = lerpf(tepe_r, cokme_r, smooth_u)
+				yukselis_y = 0.12 + 0.08 * smooth_u
+				erime_p = lerpf(0.22, 0.34, smooth_u)
+			elif b_yas < 1.44:
+				# Aşama 3b: Boğuk geri sekme ve yükselen köpük sütununa açılım.
+				var u := clampf((b_yas - 0.94) / 0.50, 0.0, 1.0)
+				var smooth_u := 1.0 - pow(1.0 - u, 1.8)
+				r = lerpf(cokme_r, ikinci_r, smooth_u)
+				yukselis_y = 0.20 + 0.38 * u
+				erime_p = lerpf(0.34, 0.58, u)
+			else:
+				# Aşama 3c: Yüzeye doğru ağırbaşlıca yükselip ince köpük perdesine dağılma.
+				var u := clampf((b_yas - 1.44) / maxf(BALON_TOPLAM_SURE - 1.44, 0.1), 0.0, 1.0)
+				r = lerpf(ikinci_r, ikinci_r * 1.32, u)
+				yukselis_y = 0.58 + 0.88 * u
+				erime_p = lerpf(0.58, 1.0, u)
 
-		# 4. Bağımsız 3B kırık parçaların su altı kinematiği ve tabana oturması.
+			var eksen_oran: Vector3 = b_kayit["eksen_oran"]
+			var yatay_esne := 1.02 + 0.18 * smoothstep(1.1, 2.5, b_yas)
+			var dikey_esne := 0.98 - 0.10 * smoothstep(1.1, 2.5, b_yas)
+			var yeni_aci := float(b_kayit["donme_aci"]) + float(b_kayit["donme_hiz"]) * dt
+			b_kayit["donme_aci"] = yeni_aci
+			var rot_b := (b_kayit["temel_rot"] as Basis).rotated(Vector3.UP, yeni_aci)
+			b_dugum.basis = rot_b.scaled_local(Vector3(
+				r * eksen_oran.x * yatay_esne,
+				r * eksen_oran.y * dikey_esne,
+				r * eksen_oran.z * yatay_esne
+			))
+
+			var bas_p: Vector3 = b_kayit["bas_pos"]
+			var surukleme: Vector3 = b_kayit["surukleme"]
+			var yayilma := 1.0 - exp(-b_yas * 1.35)
+			var yuk_c := float(b_kayit["yukselis_carpan"])
+			var yeni_p := bas_p + surukleme * yayilma + Vector3(0.0, yukselis_y * yuk_c, 0.0)
+			var azami_yerel_y := (_yuzey_y - kok.position.y) - r * 0.32
+			if yeni_p.y > azami_yerel_y:
+				yeni_p.y = azami_yerel_y
+			b_dugum.position = yeni_p
+			b_mat.set_shader_parameter("ilerleme", clampf(erime_p, 0.0, 1.0))
+			b_mat.set_shader_parameter("darbe_zamani", b_yas)
+
+		# ---- Aşama 1→5: Kenetlenmiş Bloklar → Kademeli İtiş → Ağır Çöküş → Taban Oturması ----
 		var yerel_taban_y := _taban_y - kok.position.y
 		var yerel_yuzey_y := _yuzey_y - kok.position.y
 		var sonme_orani := 1.0
@@ -598,28 +1051,83 @@ func _aktif_patlamalari_guncelle(dt: float, duraklatildi: bool, hiz_olcegi: floa
 			sonme_orani = clampf((TOPLAM_OMUR - yas) / SONME_SURESI, 0.0, 1.0)
 			sonme_orani = sonme_orani * sonme_orani * (3.0 - 2.0 * sonme_orani)
 
-		var acisal_sonum := exp(-1.4 * dt)
+		var acisal_sonum := exp(-0.85 * dt)
+		var geri_itme := darbe_yon * (0.13 * smoothstep(0.0, 0.22, yas))
+
 		for p in parcalar:
 			var p_dugum: MeshInstance3D = p["dugum"]
 			if not is_instance_valid(p_dugum):
 				continue
 			var yaricap: float = p["yaricap"]
+			var ayrilma_bas: float = p["ayrilma_bas"]
+			var itis_suresi: float = p["itis_suresi"]
+
+			if not bool(p["ayrildi"]):
+				if yas < ayrilma_bas:
+					# Aşama 1: Hedef bütün halde ağır kütle olarak hafifçe geriye itilip titrer,
+					# çatlak aralıkları gözle görülür biçimde aralanmaya başlar.
+					var faz_seed: float = p["faz_seed"]
+					var tit_genlik := 0.0075 * (1.0 - clampf(yas / maxf(ayrilma_bas, 0.05), 0.0, 1.0))
+					var tit := Vector3(
+						sin(yas * 128.0 + faz_seed),
+						cos(yas * 141.0 - faz_seed * 1.3),
+						sin(yas * 116.0 + faz_seed * 0.7)
+					) * tit_genlik
+					var catlak := 0.058 * smoothstep(0.04, ayrilma_bas, yas)
+					var pos_k: Vector3 = (p["kenetlenmis_pos"] as Vector3) + geri_itme + (p["isinsal"] as Vector3) * catlak + tit
+					p["pos"] = pos_k
+					p_dugum.position = pos_k
+					continue
+				else:
+					# Aşama 2 başlangıcı: parça kenetlenmeden ayrılıp suyu yarmaya başlar.
+					p["ayrildi"] = true
+					p["hiz"] = (p["acilis_yon"] as Vector3) * (float(p["tepe_hiz"]) * 0.26)
+					p["omega_hiz"] = float(p["omega_hedef"])
+					var iz_bas: GPUParticles3D = p["iz"]
+					if iz_bas != null and is_instance_valid(iz_bas):
+						iz_bas.emitting = true
+					var tiz_bas: GPUParticles3D = p["tortu_iz"]
+					if tiz_bas != null and is_instance_valid(tiz_bas):
+						tiz_bas.emitting = true
+
 			if not bool(p["oturdu"]):
 				var v: Vector3 = p["hiz"]
 				var k_drag: float = p["k_drag"]
 				var g_etkin: float = p["g_etkin"]
+				var itis_gecen := yas - ayrilma_bas
+				var itis_ivme := Vector3.ZERO
+				if itis_gecen < itis_suresi:
+					# Aşama 2 kademeli hidrostatik gaz itişi (bir anda fırlama yok!).
+					var itis_u := clampf(itis_gecen / itis_suresi, 0.0, 1.0)
+					var itis_zarf := sin(itis_u * PI)
+					var hedef_hiz: float = p["tepe_hiz"]
+					itis_ivme = (p["acilis_yon"] as Vector3) * (hedef_hiz / itis_suresi) * (1.35 * itis_zarf)
+
+				# Karesel hidrodinamik su direnci + doğrusal viskoz sönüm + etkin su altı yerçekimi.
 				var v_boy := v.length()
-				var ivme := -k_drag * v_boy * v + Vector3(0.0, -g_etkin, 0.0)
+				var yercekimi_carpan := smoothstep(0.0, 0.45, itis_gecen)
+				var ivme := itis_ivme - k_drag * v_boy * v - 0.45 * v + Vector3(0.0, -g_etkin * yercekimi_carpan, 0.0)
 				v += ivme * dt
-				var pos: Vector3 = p["pos"] + v * dt
+				var pos: Vector3 = (p["pos"] as Vector3) + v * dt
 
 				# Su yüzeyini aşmasın.
 				if pos.y > yerel_yuzey_y - yaricap:
 					pos.y = yerel_yuzey_y - yaricap
 					if v.y > 0.0:
-						v.y = -v.y * 0.15
+						v.y = -v.y * 0.12
 
-				# Deniz tabanına sekmeden ağırça oturma + ince dip tortu bulutu.
+				# Parça iz yoğunluğu: hızlı su yarmada yoğun, yavaş çöküşte ince kaçak kabarcık iplikçikleri.
+				var iz_p: GPUParticles3D = p["iz"]
+				if iz_p != null and is_instance_valid(iz_p):
+					iz_p.amount_ratio = clampf(0.28 + 0.72 * clampf(v_boy / 1.8, 0.0, 1.0), 0.25, 1.0)
+				var tiz_p: GPUParticles3D = p["tortu_iz"]
+				if tiz_p != null and is_instance_valid(tiz_p):
+					if itis_gecen > 1.8:
+						tiz_p.emitting = false
+					else:
+						tiz_p.amount_ratio = clampf(1.0 - itis_gecen / 1.8, 0.15, 1.0)
+
+				# Aşama 5: Deniz tabanına sekmeden tek tek ağır oturma + sürüklenen dip tortu bulutu.
 				var oturma_y := yerel_taban_y + yaricap
 				if pos.y <= oturma_y:
 					pos.y = oturma_y
@@ -628,9 +1136,10 @@ func _aktif_patlamalari_guncelle(dt: float, duraklatildi: bool, hiz_olcegi: floa
 					p["omega_hiz"] = 0.0
 					p["oturdu"] = true
 					p_dugum.position = pos
-					var iz_p: GPUParticles3D = p["iz"]
 					if iz_p != null and is_instance_valid(iz_p):
 						iz_p.emitting = false
+					if tiz_p != null and is_instance_valid(tiz_p):
+						tiz_p.emitting = false
 					_dip_tortu_kaldir(kok.position + Vector3(pos.x, yerel_taban_y + 0.03, pos.z), yaricap)
 				else:
 					p["pos"] = pos
@@ -676,12 +1185,14 @@ func _tortulari_guncelle(dt: float, duraklatildi: bool) -> void:
 			_tortular.remove_at(i)
 		else:
 			var p := clampf(yas / TORTU_SURESI, 0.0, 1.0)
-			var acilis := 1.0 - pow(1.0 - p, 2.4)
+			var acilis := 1.0 - pow(1.0 - p, 2.2)
 			var r := lerpf(float(t_kayit["bas_r"]), float(t_kayit["son_r"]), acilis)
-			dugum.scale = Vector3(r * 1.35, r * 0.55, r * 1.35)
-			dugum.position.y += dt * 0.07 * (1.0 - p)
+			dugum.scale = Vector3(r * 1.48, r * 0.52, r * 1.48)
+			var suruk: Vector3 = t_kayit["surukleme"]
+			dugum.position += (suruk + Vector3(0.0, 0.055 * (1.0 - p), 0.0)) * dt
 			var mat: ShaderMaterial = t_kayit["mat"]
 			mat.set_shader_parameter("ilerleme", p)
+			mat.set_shader_parameter("darbe_zamani", yas * 0.85)
 		i -= 1
 
 
@@ -697,6 +1208,9 @@ func _firlatmalari_guncelle(dt: float, duraklatildi: bool, hiz_olcegi: float) ->
 		var jet: GPUParticles3D = f["jet"]
 		if is_instance_valid(jet):
 			jet.speed_scale = hiz_olcegi
+		var egzoz: GPUParticles3D = f.get("egzoz")
+		if egzoz != null and is_instance_valid(egzoz):
+			egzoz.speed_scale = hiz_olcegi
 		if duraklatildi:
 			i -= 1
 			continue
@@ -706,7 +1220,7 @@ func _firlatmalari_guncelle(dt: float, duraklatildi: bool, hiz_olcegi: float) ->
 		var halka_mat: ShaderMaterial = f["halka_mat"]
 		if yas < FIRLATMA_HALKA_SURESI:
 			var ph := clampf(yas / FIRLATMA_HALKA_SURESI, 0.0, 1.0)
-			var r := lerpf(0.06, 0.56, pow(ph, 0.65))
+			var r := lerpf(0.055, 0.58, pow(ph, 0.64))
 			halka.scale = Vector3(r, r, r * 0.34)
 			halka_mat.set_shader_parameter("ilerleme", ph)
 		elif halka.visible:
@@ -727,19 +1241,21 @@ func _dip_tortu_kaldir(dunya_pos: Vector3, yaricap: float) -> void:
 	tortu.name = "DipTortu"
 	tortu.mesh = _kure_sade
 	tortu.position = dunya_pos
-	var bas_r := maxf(0.10, yaricap * 1.1)
-	var son_r := clampf(yaricap * 4.8, 0.36, 0.68)
-	tortu.scale = Vector3(bas_r * 1.35, bas_r * 0.55, bas_r * 1.35)
+	var bas_r := maxf(0.11, yaricap * 1.2)
+	var son_r := clampf(yaricap * 5.6, 0.42, 0.82)
+	tortu.scale = Vector3(bas_r * 1.48, bas_r * 0.52, bas_r * 1.48)
 	tortu.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := ShaderMaterial.new()
 	mat.shader = BULUT_GOLGELENDIRICI
 	mat.render_priority = 103
 	mat.set_shader_parameter("ilerleme", 0.0)
+	mat.set_shader_parameter("darbe_zamani", 0.0)
 	mat.set_shader_parameter("beta_d", _beta_d)
 	mat.set_shader_parameter("tohum", _rng.randf_range(0.0, 40.0))
-	mat.set_shader_parameter("ic_renk", Vector3(0.30, 0.29, 0.24))
-	mat.set_shader_parameter("dis_renk", Vector3(0.48, 0.47, 0.41))
-	mat.set_shader_parameter("yogunluk", 0.46 if _kademe == 2 else 0.34)
+	mat.set_shader_parameter("ic_renk", Vector3(0.32, 0.31, 0.25))
+	mat.set_shader_parameter("dis_renk", Vector3(0.52, 0.50, 0.43))
+	mat.set_shader_parameter("yogunluk", 0.58 if _kademe == 2 else 0.44)
+	mat.set_shader_parameter("kabuk_parlaklik", 0.0)
 	mat.set_shader_parameter("isik_olcegi", _isik_olcegi)
 	mat.set_shader_parameter("yuzey_y", _yuzey_y)
 	tortu.material_override = mat
@@ -750,34 +1266,63 @@ func _dip_tortu_kaldir(dunya_pos: Vector3, yaricap: float) -> void:
 		"yas": 0.0,
 		"bas_r": bas_r,
 		"son_r": son_r,
+		"surukleme": Vector3(_rng.randf_range(-0.08, 0.14), 0.0, _rng.randf_range(-0.08, 0.12)),
 	})
 
 
 func _parca_kabarcik_izi_olustur(tam: bool) -> GPUParticles3D:
 	var iz := GPUParticles3D.new()
 	iz.name = "ParçaKabarcıkİzi"
-	iz.amount = 18 if tam else 8
-	iz.lifetime = 1.35
-	iz.randomness = 0.40
+	iz.amount = 28 if tam else 10
+	iz.lifetime = 1.85
+	iz.randomness = 0.42
 	iz.local_coords = false
 	iz.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	iz.visibility_aabb = AABB(Vector3(-4.0, -6.0, -4.0), Vector3(8.0, 12.0, 8.0))
+	iz.visibility_aabb = AABB(Vector3(-6.0, -8.0, -6.0), Vector3(12.0, 16.0, 12.0))
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	pm.emission_sphere_radius = 0.04
+	pm.emission_sphere_radius = 0.055
 	pm.direction = Vector3(0.0, 1.0, 0.0)
-	pm.spread = 45.0
-	pm.initial_velocity_min = 0.04
-	pm.initial_velocity_max = 0.22
-	pm.gravity = Vector3(0.0, 0.38, 0.0)
-	pm.damping_min = 1.2
-	pm.damping_max = 2.0
-	pm.scale_min = 0.008
-	pm.scale_max = 0.024
+	pm.spread = 55.0
+	pm.initial_velocity_min = 0.05
+	pm.initial_velocity_max = 0.28
+	pm.gravity = Vector3(0.0, 0.34, 0.0)
+	pm.damping_min = 1.4
+	pm.damping_max = 2.4
+	pm.scale_min = 0.010
+	pm.scale_max = 0.032
 	pm.color_ramp = _iz_renk_rampa
 	iz.process_material = pm
 	iz.draw_pass_1 = _kabarcik_dortgen
-	iz.emitting = true
+	iz.emitting = false   # Aşama 2'de parça ayrılınca başlar
+	return iz
+
+
+func _parca_tortu_izi_olustur() -> GPUParticles3D:
+	var iz := GPUParticles3D.new()
+	iz.name = "ParçaTortuİzi"
+	iz.amount = 16
+	iz.lifetime = 2.2
+	iz.randomness = 0.48
+	iz.local_coords = false
+	iz.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	iz.visibility_aabb = AABB(Vector3(-6.0, -8.0, -6.0), Vector3(12.0, 16.0, 12.0))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.07
+	pm.direction = Vector3(0.0, 0.3, 0.0)
+	pm.spread = 110.0
+	pm.initial_velocity_min = 0.03
+	pm.initial_velocity_max = 0.18
+	pm.gravity = Vector3(0.0, -0.04, 0.0)
+	pm.damping_min = 1.8
+	pm.damping_max = 3.0
+	pm.scale_min = 0.045
+	pm.scale_max = 0.13
+	pm.color_ramp = _tortu_iz_renk_rampa
+	iz.process_material = pm
+	iz.draw_pass_1 = _tortu_iz_dortgen
+	iz.emitting = false   # Aşama 2'de parça ayrılınca başlar
 	return iz
 
 
@@ -787,99 +1332,154 @@ func _paylasimli_kaynaklari_kur() -> void:
 	_kure_tam = SphereMesh.new()
 	_kure_tam.radius = 1.0
 	_kure_tam.height = 2.0
-	_kure_tam.radial_segments = 24
-	_kure_tam.rings = 16
+	_kure_tam.radial_segments = 32
+	_kure_tam.rings = 22
 
 	_kure_sade = SphereMesh.new()
 	_kure_sade.radius = 1.0
 	_kure_sade.height = 2.0
-	_kure_sade.radial_segments = 14
-	_kure_sade.rings = 10
+	_kure_sade.radial_segments = 18
+	_kure_sade.rings = 12
 
 	# 6 farklı düzensiz, keskin kırık kenarlı, düz-yüzeyli (flat-shaded) çokyüzlü şablonu.
 	var kutu_oranlari := [
-		Vector3(1.28, 0.36, 0.94),   # yassı zırh/kabuk kırığı
-		Vector3(1.00, 0.88, 0.92),   # köşeli kaya-metal blok
-		Vector3(1.32, 0.56, 0.68),   # kama biçimli yarık parça
-		Vector3(1.12, 0.42, 1.08),   # geniş kırık levha
-		Vector3(0.86, 0.96, 0.78),   # dikey keskin çekirdek blok
-		Vector3(1.22, 0.66, 0.82),   # düzensiz taş-metal parça
+		Vector3(1.18, 0.72, 1.04),
+		Vector3(1.00, 0.92, 0.96),
+		Vector3(1.24, 0.68, 0.86),
+		Vector3(1.08, 0.62, 1.12),
+		Vector3(0.92, 0.96, 0.88),
+		Vector3(1.16, 0.78, 0.92),
 	]
 	for si in kutu_oranlari.size():
 		_kirik_sablonlar.append(_kirik_sablon_uret(kutu_oranlari[si], 1007 + si * 313))
 
-	# Gerçekçi PBR malzemeler (eklemeli neon glow yok).
+	# Hedef şamandıranın gerçek turuncu/beyaz dış boyası ve koyu çelik/kaya iç kesiti.
 	var mat_turuncu := StandardMaterial3D.new()
-	mat_turuncu.albedo_color = Color(0.76, 0.28, 0.08)
-	mat_turuncu.roughness = 0.58
-	mat_turuncu.metallic = 0.18
+	mat_turuncu.albedo_color = Color(0.90, 0.20, 0.015).linear_to_srgb()
+	mat_turuncu.roughness = 0.46
+	mat_turuncu.metallic = 0.16
 	mat_turuncu.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var mat_beyaz := StandardMaterial3D.new()
-	mat_beyaz.albedo_color = Color(0.78, 0.80, 0.78)
-	mat_beyaz.roughness = 0.60
+	mat_beyaz.albedo_color = Color(0.80, 0.80, 0.78).linear_to_srgb()
+	mat_beyaz.roughness = 0.48
 	mat_beyaz.metallic = 0.15
 	mat_beyaz.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var mat_antrasit := StandardMaterial3D.new()
-	mat_antrasit.albedo_color = Color(0.14, 0.15, 0.16)
-	mat_antrasit.roughness = 0.78
-	mat_antrasit.metallic = 0.42
+	mat_antrasit.albedo_color = Color(0.16, 0.18, 0.20)
+	mat_antrasit.roughness = 0.72
+	mat_antrasit.metallic = 0.48
 	mat_antrasit.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var mat_kaya := StandardMaterial3D.new()
-	mat_kaya.albedo_color = Color(0.20, 0.22, 0.24)
-	mat_kaya.roughness = 0.84
-	mat_kaya.metallic = 0.20
+	mat_kaya.albedo_color = Color(0.24, 0.26, 0.28)
+	mat_kaya.roughness = 0.80
+	mat_kaya.metallic = 0.26
 	mat_kaya.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	_parca_malzemeler_kabuk = [mat_turuncu, mat_beyaz, mat_turuncu]
+	_parca_malzemeler_kabuk = [mat_turuncu, mat_beyaz]
 	_parca_malzemeler_ic = [mat_antrasit, mat_kaya]
 
 	_kabarcik_malzeme = ShaderMaterial.new()
 	_kabarcik_malzeme.shader = PARCACIK_GOLGELENDIRICI
 	_kabarcik_malzeme.render_priority = 107
-	_kabarcik_malzeme.set_shader_parameter("parcacik_rengi", Vector3(0.78, 0.90, 0.95))
-	_kabarcik_malzeme.set_shader_parameter("gorunurluk", 0.78)
+	_kabarcik_malzeme.set_shader_parameter("parcacik_rengi", Vector3(0.84, 0.94, 0.98))
+	_kabarcik_malzeme.set_shader_parameter("su_rengi", _su_rengi)
+	_kabarcik_malzeme.set_shader_parameter("gorunurluk", 0.82)
 	_kabarcik_malzeme.set_shader_parameter("yuzey_y", _yuzey_y)
-	_kabarcik_malzeme.set_shader_parameter("menzil", 70.0)
+	_kabarcik_malzeme.set_shader_parameter("menzil", 65.0)
+	_kabarcik_malzeme.set_shader_parameter("yakin_menzil", 4.0)
+	_kabarcik_malzeme.set_shader_parameter("uzaklik_sonum", 0.042)
+	_kabarcik_malzeme.set_shader_parameter("su_karisimi", 0.26)
+	_kabarcik_malzeme.set_shader_parameter("yumusaklik", 3.4)
 
 	_kabarcik_dortgen = QuadMesh.new()
 	_kabarcik_dortgen.size = Vector2(1.0, 1.0)
 	_kabarcik_dortgen.material = _kabarcik_malzeme
 
+	_tortu_iz_malzeme = ShaderMaterial.new()
+	_tortu_iz_malzeme.shader = PARCACIK_GOLGELENDIRICI
+	_tortu_iz_malzeme.render_priority = 106
+	_tortu_iz_malzeme.set_shader_parameter("parcacik_rengi", Vector3(0.26, 0.34, 0.36))
+	_tortu_iz_malzeme.set_shader_parameter("su_rengi", _su_rengi)
+	_tortu_iz_malzeme.set_shader_parameter("gorunurluk", 0.44)
+	_tortu_iz_malzeme.set_shader_parameter("yuzey_y", _yuzey_y)
+	_tortu_iz_malzeme.set_shader_parameter("menzil", 55.0)
+	_tortu_iz_malzeme.set_shader_parameter("yakin_menzil", 4.0)
+	_tortu_iz_malzeme.set_shader_parameter("uzaklik_sonum", 0.055)
+	_tortu_iz_malzeme.set_shader_parameter("su_karisimi", 0.45)
+	_tortu_iz_malzeme.set_shader_parameter("yumusaklik", 1.9)
+
+	_tortu_iz_dortgen = QuadMesh.new()
+	_tortu_iz_dortgen.size = Vector2(1.0, 1.0)
+	_tortu_iz_dortgen.material = _tortu_iz_malzeme
+
 	var kg := Gradient.new()
 	kg.offsets = PackedFloat32Array([0.0, 0.10, 0.62, 1.0])
 	kg.colors = PackedColorArray([
-		Color(0.95, 0.98, 1.0, 0.0),
-		Color(0.90, 0.96, 1.0, 0.82),
-		Color(0.72, 0.86, 0.94, 0.46),
-		Color(0.58, 0.78, 0.88, 0.0),
+		Color(0.95, 0.99, 1.0, 0.0),
+		Color(0.92, 0.97, 1.0, 0.84),
+		Color(0.70, 0.88, 0.95, 0.48),
+		Color(0.54, 0.78, 0.88, 0.0),
 	])
 	_kabarcik_renk_rampa = GradientTexture1D.new()
 	_kabarcik_renk_rampa.gradient = kg
 
 	var ig := Gradient.new()
-	ig.offsets = PackedFloat32Array([0.0, 0.18, 0.75, 1.0])
+	ig.offsets = PackedFloat32Array([0.0, 0.14, 0.72, 1.0])
 	ig.colors = PackedColorArray([
-		Color(0.92, 0.96, 0.98, 0.0),
-		Color(0.84, 0.92, 0.96, 0.56),
-		Color(0.68, 0.82, 0.88, 0.24),
-		Color(0.56, 0.74, 0.82, 0.0),
+		Color(0.94, 0.98, 1.0, 0.0),
+		Color(0.86, 0.94, 0.98, 0.66),
+		Color(0.66, 0.84, 0.90, 0.28),
+		Color(0.52, 0.74, 0.82, 0.0),
 	])
 	_iz_renk_rampa = GradientTexture1D.new()
 	_iz_renk_rampa.gradient = ig
+
+	var tg := Gradient.new()
+	tg.offsets = PackedFloat32Array([0.0, 0.16, 0.66, 1.0])
+	tg.colors = PackedColorArray([
+		Color(0.30, 0.36, 0.38, 0.0),
+		Color(0.28, 0.34, 0.36, 0.56),
+		Color(0.24, 0.32, 0.36, 0.24),
+		Color(0.20, 0.30, 0.34, 0.0),
+	])
+	_tortu_iz_renk_rampa = GradientTexture1D.new()
+	_tortu_iz_renk_rampa.gradient = tg
+
+	var cg := Gradient.new()
+	cg.offsets = PackedFloat32Array([0.0, 0.08, 0.50, 1.0])
+	cg.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.95),
+		Color(0.90, 0.98, 1.0, 0.86),
+		Color(0.64, 0.90, 0.96, 0.42),
+		Color(0.46, 0.76, 0.86, 0.0),
+	])
+	_catlak_gaz_rampa = GradientTexture1D.new()
+	_catlak_gaz_rampa.gradient = cg
 
 	var fg := Gradient.new()
 	fg.offsets = PackedFloat32Array([0.0, 0.08, 0.55, 1.0])
 	fg.colors = PackedColorArray([
 		Color(1.0, 1.0, 1.0, 0.0),
-		Color(0.94, 0.98, 1.0, 0.90),
-		Color(0.74, 0.88, 0.94, 0.48),
-		Color(0.58, 0.78, 0.86, 0.0),
+		Color(0.94, 0.99, 1.0, 0.90),
+		Color(0.72, 0.88, 0.95, 0.48),
+		Color(0.56, 0.78, 0.86, 0.0),
 	])
 	_firlatma_renk_rampa = GradientTexture1D.new()
 	_firlatma_renk_rampa.gradient = fg
+
+	var eg := Gradient.new()
+	eg.offsets = PackedFloat32Array([0.0, 0.14, 0.65, 1.0])
+	eg.colors = PackedColorArray([
+		Color(0.92, 0.98, 1.0, 0.0),
+		Color(0.86, 0.95, 0.99, 0.72),
+		Color(0.64, 0.86, 0.94, 0.36),
+		Color(0.50, 0.76, 0.86, 0.0),
+	])
+	_egzoz_renk_rampa = GradientTexture1D.new()
+	_egzoz_renk_rampa.gradient = eg
 
 
 ## Konveks yarı-uzay düzlem kesimiyle kapalı manifold, keskin kenarlı, flat-shaded kırık çokyüzlü üretir.
@@ -891,7 +1491,6 @@ func _kirik_sablon_uret(yari_kutu: Vector3, tohum: int) -> ArrayMesh:
 	var sy := yari_kutu.y * 0.5
 	var sz := yari_kutu.z * 0.5
 
-	# Başlangıç prizmasının 6 dışa bakan yüzü (saat yönü tersi dış normal düzeni).
 	var yuzler: Array = [
 		[Vector3(-sx, -sy, sz), Vector3(sx, -sy, sz), Vector3(sx, sy, sz), Vector3(-sx, sy, sz)],
 		[Vector3(sx, -sy, -sz), Vector3(-sx, -sy, -sz), Vector3(-sx, sy, -sz), Vector3(sx, sy, -sz)],
@@ -901,14 +1500,12 @@ func _kirik_sablon_uret(yari_kutu: Vector3, tohum: int) -> ArrayMesh:
 		[Vector3(-sx, -sy, -sz), Vector3(sx, -sy, -sz), Vector3(sx, -sy, sz), Vector3(-sx, -sy, sz)],
 	]
 
-	# 8–10 kesme düzlemi ile konveks yontma (n · p <= d).
 	var kesim_sayisi := r.randi_range(8, 10)
 	for _ci in kesim_sayisi:
 		var n := Vector3(r.randf_range(-1.0, 1.0), r.randf_range(-1.0, 1.0), r.randf_range(-1.0, 1.0))
 		if n.length_squared() < 1e-4:
 			continue
 		n = n.normalized()
-		# Destek uzaklığını mevcut köşelerden ölç ki şekli aşırı küçültmesin ama keskin pah/yarık açsın.
 		var max_p := -INF
 		var min_p := INF
 		for yuz in yuzler:
@@ -923,7 +1520,6 @@ func _kirik_sablon_uret(yari_kutu: Vector3, tohum: int) -> ArrayMesh:
 		var d := lerpf(min_p, max_p, r.randf_range(0.64, 0.86))
 		yuzler = _yuzleri_duzlemle_kirp(yuzler, n, d)
 
-	# Ağırlık merkezini orijine taşı ve en büyük yarıçapı 0,5 m'ye normalize et (çap ≈ 1,0 m).
 	var merkez := Vector3.ZERO
 	var kose_sayisi := 0
 	for yuz in yuzler:
@@ -952,7 +1548,6 @@ func _kirik_sablon_uret(yari_kutu: Vector3, tohum: int) -> ArrayMesh:
 		for ti in range(1, n_kose - 1):
 			var b: Vector3 = (yuz[ti] - merkez) * norm_olcek
 			var c: Vector3 = (yuz[ti + 1] - merkez) * norm_olcek
-			# Godot'da ön yüz saat yönüdür (CW): (c - a).cross(b - a) dışa bakan normaldir.
 			var geo_n := (c - a).cross(b - a)
 			if geo_n.length_squared() < 1e-10:
 				continue
@@ -1005,7 +1600,6 @@ func _yuzleri_duzlemle_kirp(yuzler: Array, n: Vector3, d: float) -> Array:
 		if temiz.size() >= 3:
 			yeni_yuzler.append(temiz)
 
-	# Kesit yüzeyini kapat (yeni keskin kırık düzlem yüzü).
 	var kapak_temiz := _tekrarli_noktalari_temizle(kapak_noktalari)
 	if kapak_temiz.size() >= 3:
 		var km := Vector3.ZERO

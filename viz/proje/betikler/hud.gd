@@ -14,6 +14,8 @@ var _arka: PanelContainer
 var _bildirim_kutu: PanelContainer
 var _bildirim_etiket: Label
 var _bildirim_kalan := 0.0
+var _wpn_kutu: PanelContainer
+var _wpn_etiket: Label
 var _nisan_katmani: NisanKatmani
 
 
@@ -110,14 +112,19 @@ class NisanKatmani extends Control:
 		if font == null:
 			return
 
-		# Önce pruva (boresight) konumunu bul.
+		# Önce pruva (boresight) konumunu ve havada torpido olup olmadığını bul.
 		var pruva_var := false
 		var pruva_p := Vector2.ZERO
+		var torpido_var := false
 		for oge in _ogeler:
-			if oge is Dictionary and str(oge.get("tur", "")) == "pruva":
+			if not (oge is Dictionary):
+				continue
+			var t := str(oge.get("tur", ""))
+			if t == "pruva" and not pruva_var:
 				pruva_var = true
 				pruva_p = oge.get("konum", Vector2.ZERO)
-				break
+			elif t == "torpido":
+				torpido_var = true
 
 		if pruva_var:
 			_pruva_ciz(pruva_p)
@@ -129,9 +136,9 @@ class NisanKatmani extends Control:
 			var tur := str(d.get("tur", ""))
 			var p: Vector2 = d.get("konum", Vector2.ZERO)
 			if tur == "hedef":
-				_hedef_ciz(font, d, p, pruva_var, pruva_p)
+				_hedef_ciz(font, d, p, pruva_var, pruva_p, torpido_var)
 			elif tur == "torpido":
-				_torpido_ciz(font, p)
+				_torpido_ciz(p)
 
 
 	func _pruva_ciz(p: Vector2) -> void:
@@ -153,7 +160,9 @@ class NisanKatmani extends Control:
 		draw_circle(p, 1.4, c)
 
 
-	func _hedef_ciz(font: Font, d: Dictionary, p: Vector2, pruva_var: bool, pruva_p: Vector2) -> void:
+	func _hedef_ciz(
+		font: Font, d: Dictionary, p: Vector2, pruva_var: bool, pruva_p: Vector2, torpido_var: bool
+	) -> void:
 		var id := int(d.get("id", 0))
 		var sira := int(d.get("sira", id))
 		var etiket_id := "TGT-%02d" % maxi(sira, 1)
@@ -176,13 +185,15 @@ class NisanKatmani extends Control:
 				var yon := fark / boy
 				var bas := pruva_p + yon * 9.0
 				var bit := p - yon * (r + 5.0)
-				_noktali_cizgi(bas, bit, Color(renk.r, renk.g, renk.b, 0.22), 1.0, 4.0, 5.0)
+				var cizgi_alfa := 0.14 if torpido_var else 0.22
+				_noktali_cizgi(bas, bit, Color(renk.r, renk.g, renk.b, cizgi_alfa), 1.0, 4.0, 5.0)
 
 		# Temiz ince (1,5 px) vektör köşe parantezleri ve kenar orta tikleri.
 		var kol := lerpf(9.0, 7.5, kilit)
 		_kose_parantez_ciz(p, r, kol, renk, 1.5)
 		_kenar_tikleri_ciz(p, r, 3.2, Color(renk.r, renk.g, renk.b, renk.a * 0.72), 1.1)
 
+		# Tüm hedef etiketleri hedef kutusunun üstünde: hedef ile denizaltı arasındaki torpido koridoru %100 temiz.
 		if durum == "ACQ":
 			# Köşelerde kilitlenme iç çentikleri.
 			_acq_kose_cizgileri_ciz(p, r, renk, 1.2)
@@ -190,16 +201,26 @@ class NisanKatmani extends Control:
 		elif durum == "LOCK":
 			# Hedefin merkezini kapatmayan 4 ince kesikli artı tiki (ortada 5 px boşluk).
 			_bosluklu_arti_ciz(p, 5.0, 11.5, renk, 1.2)
-			_etiket_ciz(font, p.x, p.y - r - 8.0, "LOCK · %s" % etiket_id, 11, renk)
 			var brg_metin := "%+.1f°" % kerteriz
-			var telemetri := "RNG %.1fm  BRG %s  DEP %.1fm" % [mesafe, brg_metin, derinlik]
-			_etiket_ciz(font, p.x, p.y + r + 14.0, telemetri, 10, Color(0.95, 0.90, 0.86, 0.88))
+			var telemetri := "  ·  RNG %.1fm  BRG %s  DEP %.1fm" % [mesafe, brg_metin, derinlik]
+			_iki_renk_etiket_ciz(
+				font,
+				p.x,
+				p.y - r - 10.0,
+				"LOCK · %s" % etiket_id,
+				renk,
+				telemetri,
+				Color(0.95, 0.92, 0.88, 0.90),
+				10
+			)
 		else:
-			_etiket_ciz(font, p.x, p.y + r + 14.0, "%s  %.1fm" % [etiket_id, mesafe], 10, renk)
+			_etiket_ciz(font, p.x, p.y - r - 8.0, "%s  %.1fm" % [etiket_id, mesafe], 10, renk)
 
 
-	func _torpido_ciz(font: Font, p: Vector2) -> void:
-		var r := 9.0
+	func _torpido_ciz(p: Vector2) -> void:
+		# Torpido gövdesini ve arkasındaki köpüklü su yarma izini kapatmayan ince açık elmas işaretçi.
+		# `WPN · IN FLIGHT` durum etiketi ekranın üst-ortasındaki cam rozette gösterilir.
+		var r := 9.5
 		var elmas := PackedVector2Array([
 			p + Vector2(0.0, -r),
 			p + Vector2(r, 0.0),
@@ -207,10 +228,8 @@ class NisanKatmani extends Control:
 			p + Vector2(-r, 0.0),
 			p + Vector2(0.0, -r),
 		])
-		draw_polyline(elmas, Color(0.0, 0.0, 0.0, 0.55), 2.4, true)
-		draw_polyline(elmas, RENK_TORPIDO, 1.2, true)
-		draw_circle(p, 1.6, Color(1.0, 0.96, 0.86, 0.92))
-		_etiket_ciz(font, p.x, p.y - r - 7.0, "WPN · IN FLIGHT", 10, RENK_TORPIDO)
+		draw_polyline(elmas, Color(0.0, 0.0, 0.0, 0.30), 2.0, true)
+		draw_polyline(elmas, Color(RENK_TORPIDO.r, RENK_TORPIDO.g, RENK_TORPIDO.b, 0.54), 1.0, true)
 
 
 	func _kose_parantez_ciz(p: Vector2, r: float, kol: float, renk: Color, kalinlik: float) -> void:
@@ -275,15 +294,46 @@ class NisanKatmani extends Control:
 
 	func _etiket_ciz(font: Font, mx: float, taban_y: float, metin: String, boyut: int, renk: Color) -> void:
 		var boy := font.get_string_size(metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut)
-		var x := roundf(mx - boy.x * 0.5)
-		var y := roundf(taban_y)
+		var gorus := get_viewport_rect().size
 		var ped_x := 4.0
 		var ped_ust := 2.0
 		var ped_alt := 3.0
+		var x := roundf(clampf(mx - boy.x * 0.5, 12.0 + ped_x, maxf(12.0 + ped_x, gorus.x - boy.x - 12.0 - ped_x)))
+		var y := roundf(maxf(taban_y, 58.0))
 		var rect := Rect2(x - ped_x, y - boy.y + 2.0 - ped_ust, boy.x + ped_x * 2.0, boy.y + ped_ust + ped_alt)
 		draw_rect(rect, Color(0.02, 0.05, 0.08, 0.54), true)
 		draw_string(font, Vector2(x + 1.0, y + 1.0), metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut, Color(0.0, 0.0, 0.0, 0.80))
 		draw_string(font, Vector2(x, y), metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut, renk)
+
+
+	func _iki_renk_etiket_ciz(
+		font: Font,
+		mx: float,
+		taban_y: float,
+		sol_metin: String,
+		sol_renk: Color,
+		sag_metin: String,
+		sag_renk: Color,
+		boyut: int
+	) -> void:
+		var sol_boy := font.get_string_size(sol_metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut)
+		var sag_boy := font.get_string_size(sag_metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut)
+		var toplam_w := sol_boy.x + sag_boy.x
+		var toplam_h := maxf(sol_boy.y, sag_boy.y)
+		var gorus := get_viewport_rect().size
+		var ped_x := 5.0
+		var ped_ust := 2.0
+		var ped_alt := 3.0
+		var x := roundf(clampf(mx - toplam_w * 0.5, 12.0 + ped_x, maxf(12.0 + ped_x, gorus.x - toplam_w - 12.0 - ped_x)))
+		var y := roundf(maxf(taban_y, 58.0))
+		var rect := Rect2(x - ped_x, y - toplam_h + 2.0 - ped_ust, toplam_w + ped_x * 2.0, toplam_h + ped_ust + ped_alt)
+		draw_rect(rect, Color(0.02, 0.05, 0.08, 0.58), true)
+		var golge := Color(0.0, 0.0, 0.0, 0.82)
+		draw_string(font, Vector2(x + 1.0, y + 1.0), sol_metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut, golge)
+		draw_string(font, Vector2(x, y), sol_metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut, sol_renk)
+		var sag_x := x + sol_boy.x
+		draw_string(font, Vector2(sag_x + 1.0, y + 1.0), sag_metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut, golge)
+		draw_string(font, Vector2(sag_x, y), sag_metin, HORIZONTAL_ALIGNMENT_LEFT, -1, boyut, sag_renk)
 
 
 func _ready() -> void:
@@ -347,15 +397,19 @@ func _ready() -> void:
 	_yardim.text = "C kamera kipi · T hedef kadrajı · G eksenler · I iz · H göstergeleri gizle"
 	add_child(_yardim)
 
-	# Üst ortada minimal askeri cam bildirim şeridi (sol kenarda 3 px kırmızı-kehribar vurgu).
-	var orta := CenterContainer.new()
-	orta.anchor_left = 0.0
-	orta.anchor_right = 1.0
-	orta.offset_top = 16
-	orta.offset_bottom = 62
-	orta.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(orta)
+	# Üst ortada minimal askeri cam bildirim ve silah durum şeridi (y = 18 px).
+	var orta_sutun := VBoxContainer.new()
+	orta_sutun.anchor_left = 0.0
+	orta_sutun.anchor_right = 1.0
+	orta_sutun.offset_top = 18
+	orta_sutun.offset_bottom = 18
+	orta_sutun.alignment = BoxContainer.ALIGNMENT_BEGIN
+	orta_sutun.add_theme_constant_override("separation", 6)
+	orta_sutun.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(orta_sutun)
+
 	_bildirim_kutu = PanelContainer.new()
+	_bildirim_kutu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_bildirim_kutu.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bs := StyleBoxFlat.new()
 	bs.bg_color = Color(0.04, 0.08, 0.12, 0.80)
@@ -374,12 +428,47 @@ func _ready() -> void:
 	bs.content_margin_bottom = 7
 	_bildirim_kutu.add_theme_stylebox_override("panel", bs)
 	_bildirim_kutu.visible = false
-	orta.add_child(_bildirim_kutu)
+	orta_sutun.add_child(_bildirim_kutu)
 	_bildirim_etiket = _etiket(14, Color(0.94, 0.97, 1.0))
 	_bildirim_etiket.label_settings.outline_size = 1
 	_bildirim_etiket.label_settings.outline_color = Color(0.0, 0.0, 0.0, 0.70)
 	_bildirim_etiket.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_bildirim_kutu.add_child(_bildirim_etiket)
+
+	# Uçuşta silah durum rozeti: torpido ve su yarma izinden uzak, ekranın üst-ortasında ince koyu cam rozet.
+	_wpn_kutu = PanelContainer.new()
+	_wpn_kutu.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_wpn_kutu.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ws := StyleBoxFlat.new()
+	ws.bg_color = Color(0.03, 0.06, 0.10, 0.68)
+	ws.border_width_left = 3
+	ws.border_width_right = 1
+	ws.border_width_top = 1
+	ws.border_width_bottom = 1
+	ws.border_color = Color(0.96, 0.86, 0.62, 0.72)
+	ws.corner_radius_top_left = 3
+	ws.corner_radius_top_right = 3
+	ws.corner_radius_bottom_left = 3
+	ws.corner_radius_bottom_right = 3
+	ws.content_margin_left = 12
+	ws.content_margin_right = 14
+	ws.content_margin_top = 4
+	ws.content_margin_bottom = 4
+	_wpn_kutu.add_theme_stylebox_override("panel", ws)
+	_wpn_kutu.visible = false
+	orta_sutun.add_child(_wpn_kutu)
+	_wpn_etiket = _etiket(12, Color(0.96, 0.86, 0.62, 0.95))
+	var wpn_font := SystemFont.new()
+	wpn_font.font_names = PackedStringArray([
+		"SF Mono", "Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono", "Courier New"
+	])
+	wpn_font.font_weight = 600
+	_wpn_etiket.label_settings.font = wpn_font
+	_wpn_etiket.label_settings.outline_size = 1
+	_wpn_etiket.label_settings.outline_color = Color(0.0, 0.0, 0.0, 0.75)
+	_wpn_etiket.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_wpn_etiket.text = "WPN · IN FLIGHT"
+	_wpn_kutu.add_child(_wpn_etiket)
 
 
 func _process(delta: float) -> void:
@@ -394,6 +483,16 @@ func _process(delta: float) -> void:
 func nisan_guncelle(ogeler: Array) -> void:
 	if _nisan_katmani != null:
 		_nisan_katmani.guncelle(ogeler)
+	var torpido_sayisi := 0
+	for oge in ogeler:
+		if oge is Dictionary and str(oge.get("tur", "")) == "torpido":
+			torpido_sayisi += 1
+	if _wpn_kutu != null and _wpn_etiket != null:
+		_wpn_kutu.visible = torpido_sayisi > 0
+		if torpido_sayisi > 1:
+			_wpn_etiket.text = "WPN · IN FLIGHT ×%d" % torpido_sayisi
+		elif torpido_sayisi == 1:
+			_wpn_etiket.text = "WPN · IN FLIGHT"
 
 
 func bildirim_goster(metin: String) -> void:
@@ -409,6 +508,8 @@ func bildirim_temizle() -> void:
 	_bildirim_kalan = 0.0
 	if _bildirim_kutu != null:
 		_bildirim_kutu.visible = false
+	if _wpn_kutu != null:
+		_wpn_kutu.visible = false
 	if _nisan_katmani != null:
 		_nisan_katmani.guncelle([])
 

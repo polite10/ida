@@ -128,8 +128,19 @@ inline bool torpido_adim_ilerlet(TorpidoDurumu& torp, const Torpido& prm, const 
     const V v_perp = v_r - u * e_x;
     const double v_perp_boy = std::sqrt(nokta(v_perp, v_perp));
 
-    // Hidrodinamik sürükleme, tahrik itkisi ve yerçekimi + yüzerlik.
-    const double itki = (torp.yas_s < sayisal.torpido_yanma_s) ? sayisal.torpido_itki_n : 0.0;
+    // Hidrodinamik sürükleme, tahrik itkisi (gecikme + yumuşak S-eğrisi rampa) ve yerçekimi + yüzerlik.
+    double itki = 0.0;
+    if (sayisal.torpido_itki_n > 0.0 && torp.yas_s >= sayisal.torpido_motor_gecikme_s) {
+        const double motor_yas = torp.yas_s - sayisal.torpido_motor_gecikme_s;
+        if (motor_yas < sayisal.torpido_yanma_s) {
+            if (sayisal.torpido_itki_rampa_s > 0.0 && motor_yas < sayisal.torpido_itki_rampa_s) {
+                const double rampa_u = motor_yas / sayisal.torpido_itki_rampa_s;
+                itki = sayisal.torpido_itki_n * (rampa_u * rampa_u * (3.0 - 2.0 * rampa_u));
+            } else {
+                itki = sayisal.torpido_itki_n;
+            }
+        }
+    }
     const double f_eksenel_skaler = -0.5 * rho * cd * a_kesit * u * std::abs(u) + itki;
     const V f_eksenel = f_eksenel_skaler * e_x;
     const V f_yanal = (-0.5 * rho * kYanalSuruklemeKatsayisi * a_yan * v_perp_boy) * v_perp;

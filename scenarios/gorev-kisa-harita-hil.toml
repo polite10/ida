@@ -31,6 +31,10 @@ dosya = "ida0.toml"
 [arac.sensorler.kamera0]
 etkin = false
 
+[arac.sensorler.ping360_0.ayar]
+gurultu_tabani = 1.5e-10
+yakin_alan_genligi = 2.0e-7
+
 [varliklar]
 kume = "kayalik"
 kume_surumu = 1

@@ -444,7 +444,7 @@
   }
 }
 
-/* ---------------- 4. Sonar (birleşik: Ping360 + taban haritası + Ping1D eko şeridi) ---------------- */
+/* ---------------- 4. Sonar (akustik görüntüleme + A-Scan + hidrografik mozaik + Ping1D) ---------------- */
 
 .icerik.sonar-sayfa {
   padding: 8px 10px;
@@ -452,8 +452,8 @@
 }
 
 .sonar-sayfa .kart-bas {
-  min-height: 28px;
-  padding: 4px 10px;
+  min-height: 26px;
+  padding: 3px 10px;
   gap: 6px;
 }
 
@@ -465,7 +465,7 @@
 
 .sonar-duzen {
   display: grid;
-  grid-template-rows: minmax(0, 58fr) minmax(220px, 42fr);
+  grid-template-rows: minmax(0, 62fr) minmax(205px, 38fr);
   gap: 8px;
   height: 100%;
   min-height: 0;
@@ -480,7 +480,7 @@
 
 .sonar-alt {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(248px, 286px);
+  grid-template-columns: minmax(0, 1fr) minmax(256px, 296px);
   gap: 8px;
   min-height: 0;
 }
@@ -502,25 +502,89 @@
   height: 100%;
 }
 
+/* Ping360 akustik görüntüleme + A-Scan şeridi (üst sol kart) */
+.sonar-p360-govde {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sonar-p360-arac {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  padding: 4px 8px;
+  background: var(--yuzey-2);
+  border-bottom: 1px solid var(--cizgi-ince);
+  flex: none;
+}
+
+.sonar-p360-tuval {
+  flex: 1 1 0;
+  min-height: 132px;
+}
+
+.sonar-akustik-kanvas,
+.sonar-ascan-kanvas,
 .sonar-eko-kanvas {
   cursor: crosshair;
+}
+
+.sonar-p360-hud {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 6;
+  padding: 3px 7px;
+  font-size: 10px;
+  color: var(--metin);
+  pointer-events: none;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sonar-ascan-sar {
+  position: relative;
+  flex: 0 0 116px;
+  height: 116px;
+  min-height: 88px;
+  border-top: 1px solid var(--cizgi);
+  background: #05080c;
+  overflow: hidden;
+}
+
+.sonar-ascan-sar canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .sonar-kucuk {
   height: 22px;
   min-width: 22px;
-  padding: 0 7px;
-  font-size: 11px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.sonar-kucuk:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
 }
 
 .sonar-secici {
   height: 22px;
-  padding: 0 5px;
+  padding: 0 4px;
   border: 1px solid var(--cizgi-guclu);
   border-radius: 3px;
   background: var(--yuzey-2);
   color: var(--metin);
-  font: 500 11px/1 var(--yazi);
+  font: 500 10.5px/1 var(--yazi);
 }
 
 .sonar-kaydirici {
@@ -583,6 +647,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.sonar-acilir-sag {
+  left: auto;
+  right: 0;
 }
 
 .sonar-acilir-dar {
@@ -708,7 +777,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 4px 7px;
   padding: 4px 8px;
   background: var(--yuzey-2);
   border-bottom: 1px solid var(--cizgi-ince);
@@ -731,7 +800,7 @@
 
 /* Okuma sütunu (alt sağ kart) */
 .sonar-okuma-govde {
-  padding: 8px 10px;
+  padding: 7px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -742,7 +811,7 @@
 .sonar-p1d-blok {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   transition: opacity 0.2s;
 }
 
@@ -775,7 +844,7 @@
 }
 
 .sonar-hero-deger {
-  font-size: 23px;
+  font-size: 22px;
   font-weight: 700;
   line-height: 1;
   color: var(--metin);
@@ -783,7 +852,7 @@
 }
 
 .sonar-hero-alt {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.1;
   color: var(--metin);
@@ -793,10 +862,10 @@
 .sonar-hero-deger .birim,
 .sonar-hero-alt .birim,
 .sonar-mini-okuma .deger .birim {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--metin-3);
-  margin-left: 3px;
+  margin-left: 2px;
 }
 
 .sonar-alt-not {
@@ -835,7 +904,12 @@
 .sonar-mini-izgara {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 5px 8px;
+  gap: 4px 8px;
+}
+
+.sonar-mini-izgara-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 6px;
 }
 
 .sonar-mini-okuma {
@@ -846,10 +920,20 @@
 }
 
 .sonar-mini-okuma .deger {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   line-height: 1.15;
   white-space: nowrap;
+}
+
+.sonar-dusen-satir {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: 10.5px;
+  color: var(--metin-2);
 }
 
 .sonar-blok-baslik {
@@ -865,29 +949,51 @@
   border: 1px solid var(--cizgi);
 }
 
-@media (max-height: 780px) {
+@media (max-width: 1280px) {
+  .sonar-p360-arac,
+  .sh-arac-cubugu {
+    gap: 3px 4px;
+    padding: 3px 6px;
+  }
+  .sonar-kucuk {
+    padding: 0 5px;
+    font-size: 10px;
+  }
+  .sonar-secici {
+    font-size: 10px;
+  }
+  .sonar-alt {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 268px);
+  }
+}
+
+@media (max-height: 800px) {
+  .sonar-ascan-sar {
+    flex: 0 0 98px;
+    height: 98px;
+  }
   .sonar-okuma-govde {
     padding: 5px 8px;
     gap: 4px;
   }
   .sonar-p1d-blok {
-    gap: 4px;
+    gap: 3px;
   }
   .sonar-p360-blok {
     gap: 3px;
     padding-top: 4px;
   }
   .sonar-hero-deger {
-    font-size: 19px;
+    font-size: 18px;
   }
   .sonar-hero-alt {
-    font-size: 13px;
+    font-size: 12.5px;
   }
   .sonar-mini-izgara {
     gap: 3px 6px;
   }
   .sonar-mini-okuma .deger {
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1.05;
   }
 }
@@ -902,11 +1008,11 @@
   }
   .sonar-ust {
     grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: 340px;
+    grid-auto-rows: 420px;
   }
   .sonar-alt {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 300px auto;
+    grid-template-rows: 290px auto;
   }
 }
 

@@ -127,13 +127,16 @@ export const YOL_NOKTALARI: readonly { n: number; e: number; d: number }[] = [
   { n: 0, e: 15, d: 3 },
   { n: 0, e: 0, d: 3 },
 ];
-const KAYALAR: readonly { n: number; e: number; r: number }[] = [
-  { n: 20, e: -6, r: 0.8 },
-  { n: -7, e: 9, r: 0.6 },
-  { n: 24, e: 18, r: 1.0 },
-  { n: 3, e: 25, r: 0.5 },
-  { n: -9, e: -4, r: 0.7 },
+const KAYALAR: readonly { n: number; e: number; r: number; h: number }[] = [
+  { n: 9, e: 5, r: 1.2, h: 2.0 },
+  { n: 17, e: 9, r: 1.5, h: 2.3 },
+  { n: 20, e: -6, r: 1.1, h: 1.8 },
+  { n: -7, e: 9, r: 0.9, h: 1.5 },
+  { n: 24, e: 18, r: 1.3, h: 2.1 },
+  { n: 3, e: 25, r: 0.8, h: 1.4 },
+  { n: -9, e: -4, r: 1.0, h: 1.7 },
 ];
+const TORPIDO_SEYIR_HIZI_MPS = 1.9; // gerçek fizikteki 0,95 N itki seyir hızıyla (~1,87 m/s) uyumlu
 const ITICI_AZAMI_N = 50; // T200 sınıfı, yaklaşık (tahmin)
 const ARIZA_ITICI = 2; // 0 tabanlı dizin: 3 numaralı itici
 const ARIZA_CARPAN = 0.35;
@@ -339,6 +342,12 @@ export class SahteDunya {
   static senaryo(): Record<string, unknown> {
     return {
       meta: { ad: 'sahte-a3', aciklama: 'W3-web sahte sunucu senaryosu; A5 dosyası değildir' },
+      arac: {
+        sensorler: {
+          ping1d0: { tur: 'ping1d', kimlik: 6, inst: 0, montaj: { konum: [-0.08, 0.08, 0.14], yonelim: [1, 0, 0, 0] } },
+          ping360_0: { tur: 'ping360', kimlik: 7, inst: 0, montaj: { konum: [0.12, 0.0, -0.20], yonelim: [1, 0, 0, 0] } },
+        },
+      },
       ortam: { derinlik: SU_DERINLIGI_M },
       hedefler: {
         h1: {
@@ -1117,7 +1126,7 @@ export class SahteDunya {
           const tupAd = tup === 0 ? 'f1' : 'f2';
           this.olay(8, 3, 0, { olay_kimligi: this.fcOlayKimligi, tup: tupAd, sonuc: 'uygulandi' }, this.adim_no);
 
-          // Sahte torpidoyu doğur: hedef yaşıyorsa ~2 saniyede hedefe ulaşır
+          // Sahte torpidoyu doğur: gerçek fizikteki (~1,9 m/s) seyir hızıyla hizalı
           const id = 10000 + ++this.torpidoSayaci;
           const a = this.a;
           let vn: number, ve: number, vd: number, yon: number, hiz: number, kalanNs: number, hedefeGidiyor: boolean;
@@ -1125,21 +1134,22 @@ export class SahteDunya {
             const dn = HEDEF.n - a.n;
             const de = HEDEF.e - a.e;
             const dd = HEDEF.d - a.d;
-            const sureS = 2.0;
+            const mesafe = Math.hypot(dn, de, dd);
+            const sureS = Math.max(0.4, mesafe / TORPIDO_SEYIR_HIZI_MPS);
             vn = dn / sureS;
             ve = de / sureS;
             vd = dd / sureS;
             yon = Math.atan2(de, dn);
-            hiz = Math.hypot(vn, ve, vd);
+            hiz = mesafe / sureS;
             kalanNs = Math.round(sureS * 1e9);
             hedefeGidiyor = true;
           } else {
-            hiz = 8.0;
+            hiz = TORPIDO_SEYIR_HIZI_MPS;
             yon = a.yon;
             vn = hiz * Math.cos(yon);
             ve = hiz * Math.sin(yon);
             vd = 0;
-            kalanNs = 3_000_000_000;
+            kalanNs = 14_000_000_000;
             hedefeGidiyor = false;
           }
           this.torpidolar.push({ id, tup, n: a.n, e: a.e, d: a.d, vn, ve, vd, yon, hiz, kalanNs, hedefeGidiyor });
@@ -1783,26 +1793,68 @@ export class SahteDunya {
       this.hedefYasiyor && hedefAci < (1.6 * Math.PI) / 180 + HEDEF.yaricap / Math.max(hedefR, 0.5) && Math.abs(HEDEF.d - a.d) < 2.5;
     const ornekler = new Uint8Array(P360_N);
     const dr = P360_MENZIL / P360_N;
+
+    // Işın üzerindeki kayaların ön yüzü ve arkalarındaki gerçek akustik gölge aralıkları
+    const kayaGolgeler: { bas: number; son: number }[] = [];
+    const kayaOnYuzler: { r: number; kalinlik: number; guc: number }[] = [];
+    for (const k of KAYALAR) {
+      const rn = k.n - a.n;
+      const re = k.e - a.e;
+      const proj = rn * dn + re * de;
+      if (proj <= 0.6 || proj > duvar) continue;
+      const dik = Math.abs(rn * de - re * dn);
+      if (dik >= k.r) continue;
+      const yariKiris = Math.sqrt(k.r * k.r - dik * dik);
+      const rGiris = proj - yariKiris;
+      if (rGiris <= 0.5) continue;
+      const egim = Math.sqrt(Math.max(0.05, 1 - (dik / k.r) ** 2));
+      kayaOnYuzler.push({ r: rGiris, kalinlik: Math.max(0.35, yariKiris * 0.85), guc: 165 * egim + 55 });
+      const golgeUzun = Math.max(1.2, (rGiris * k.h) / Math.max(0.8, irtifa - k.h * 0.4));
+      kayaGolgeler.push({ bas: proj + yariKiris * 0.55, son: proj + yariKiris + Math.min(8.0, golgeUzun) });
+    }
+
     for (let i = 0; i < P360_N; i++) {
       const r = (i + 0.5) * dr;
-      let v = 6 + 8 * this.rnd.duz();
-      if (r < 0.7) v += 190 * Math.exp(-r / 0.25);
-      if (r > dipBaslangic * 0.92 && r < duvar) {
-        const giris = sinirla((r - dipBaslangic * 0.92) / (dipBaslangic * 0.18), 0, 1);
-        let dip = 70 * giris * Math.exp(-(r - dipBaslangic) / 16);
-        // kayalar
-        const pn = a.n + dn * r;
-        const pe = a.e + de * r;
-        for (const k of KAYALAR) {
-          const m = Math.hypot(pn - k.n, pe - k.e);
-          if (m < k.r) dip += 150 * (1 - m / k.r);
+      // Havuz duvarı ötesi: tam akustik gölge
+      if (r > duvar + 0.55) {
+        ornekler[i] = 0;
+        continue;
+      }
+
+      // Kayaların arkasındaki gerçek akustik gölgeler (u8 = 0)
+      let golgede = false;
+      for (const g of kayaGolgeler) {
+        if (r > g.bas && r < g.son) {
+          golgede = true;
+          break;
         }
-        if (hedefGorunur && r > hedefR + HEDEF.yaricap) dip *= 0.25; // akustik gölge
+      }
+      if (golgede && Math.abs(r - duvar) >= 0.25) {
+        ornekler[i] = 0;
+        continue;
+      }
+
+      // Su kolonu (nadir öncesi) sessiz geri-saçılım + yakın dönüştürücü çınlaması
+      let v = r < irtifa * 0.95 ? 2 * this.rnd.duz() : 4 + 6 * this.rnd.duz();
+      if (r < 0.6) v += 185 * Math.exp(-r / 0.22);
+
+      if (r > dipBaslangic * 0.92 && r < duvar) {
+        const giris = sinirla((r - dipBaslangic * 0.92) / (dipBaslangic * 0.16), 0, 1);
+        let dip = 66 * giris * Math.exp(-(r - dipBaslangic) / 17);
+        if (hedefGorunur && r > hedefR + HEDEF.yaricap) dip = 0; // hedef arkası akustik gölge
         v += dip * this.rnd.benek();
       }
+
+      // Kaya ön yüzü keskin akustik yansımaları
+      for (const ky of kayaOnYuzler) {
+        if (r >= ky.r - 0.12 && r <= ky.r + ky.kalinlik) {
+          const faz = sinirla(1 - Math.abs(r - ky.r) / ky.kalinlik, 0, 1);
+          v += ky.guc * faz * this.rnd.benek();
+        }
+      }
+
       if (Math.abs(r - duvar) < 0.18) v += 210 * this.rnd.benek();
-      else if (r > duvar && r < duvar * 1.04) v += 40 * this.rnd.benek();
-      else if (r > duvar) v *= 0.4;
+      else if (r > duvar && r <= duvar + 0.55) v += 36 * Math.exp(-(r - duvar) / 0.2) * this.rnd.benek();
       if (hedefGorunur && Math.abs(r - hedefR) < HEDEF.yaricap) v += 230 * this.rnd.benek();
       ornekler[i] = sinirla(Math.round(v), 0, 255);
     }
@@ -1816,7 +1868,7 @@ export class SahteDunya {
         aci_grad: aci,
         n_ornek: P360_N,
         ornek_periyodu: P360_PERIYOT,
-        darbe_suresi_us: 80,
+        darbe_suresi_us: 200,
         frekans_khz: 750,
         kazanc: 1,
         kademe: 1,

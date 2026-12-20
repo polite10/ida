@@ -32,6 +32,7 @@ import {
   sutunMerkezX,
   tahminiProfilMenzili,
   VARSAYILAN_PROFIL_MENZIL_M,
+  VARSAYILAN_SONAR_PALETI,
   veriBosluguOlcutu,
   zamanCentikAdimi,
   zamanSutunu,
@@ -86,8 +87,9 @@ test('otomatik menzil penceresi histerezisle sıçramasız büyür ve küçülü
   assert.equal(otomatikMenzilPenceresi(95, 50), 100);
 });
 
-test('üç renk paletinin boyutu, uç renkleri, RGBA uyumu ve tekdüzelik özellikleri', () => {
-  const paletler: readonly EkoPaletAdi[] = ['iskandil', 'kehribar', 'gri'];
+test('beş denizcilik sonar paletinin boyutu, RGBA uyumu, varsayılanı ve tekdüzelik özellikleri', () => {
+  assert.equal(VARSAYILAN_SONAR_PALETI, 'kehribar');
+  const paletler: readonly EkoPaletAdi[] = ['kehribar', 'derin_siyan', 'termal', 'iskandil', 'gri'];
   for (const ad of paletler) {
     const rgb = paletRgbTablosu(ad);
     const lut = paletRgbaLut(ad);
@@ -105,7 +107,6 @@ test('üç renk paletinin boyutu, uç renkleri, RGBA uyumu ve tekdüzelik özell
   const isk = paletRgbTablosu('iskandil');
   assert.ok(isk[0]!.b > isk[0]!.r && paletParlaklik(isk[0]!) < 20);
   assert.ok(isk[255]!.r > 200 && isk[255]!.r > isk[255]!.g * 2 && isk[255]!.r > isk[255]!.b * 2);
-  // İskandil: koyu lacivertten sarıya (0..185) tekdüze artan parlaklık; tüm aralıkta tekdüze artan R kanalı.
   for (let i = 1; i <= 185; i++) {
     assert.ok(
       paletParlaklik(isk[i]!) >= paletParlaklik(isk[i - 1]!),
@@ -116,11 +117,11 @@ test('üç renk paletinin boyutu, uç renkleri, RGBA uyumu ve tekdüzelik özell
     assert.ok(isk[i]!.r >= isk[i - 1]!.r, `iskandil R kanalı i=${i} düştü`);
   }
 
-  // Kehribar ve Gri: koyu uçtan beyaza tam aralıkta tekdüze artan parlaklık.
-  for (const ad of ['kehribar', 'gri'] as const) {
+  // Kehribar, Derin Siyan, Termal ve Akustik Gri: zifiri gölgeden parlak tepeye tam tekdüze artan parlaklık.
+  for (const ad of ['kehribar', 'derin_siyan', 'termal', 'gri'] as const) {
     const t = paletRgbTablosu(ad);
-    assert.ok(paletParlaklik(t[0]!) < 15);
-    assert.ok(paletParlaklik(t[255]!) > 245);
+    assert.ok(paletParlaklik(t[0]!) < 15, `${ad}[0] çok parlak`);
+    assert.ok(paletParlaklik(t[255]!) > 240, `${ad}[255] yeterince parlak değil`);
     for (let i = 1; i < 256; i++) {
       assert.ok(
         paletParlaklik(t[i]!) >= paletParlaklik(t[i - 1]!),

@@ -6,15 +6,22 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   AZAMI_ESLEME_YASI_NS,
+  gorevTaramaDesenleri,
   goruntuSiddeti,
   KonumTamponu,
   nedHucreIndisi,
+  ping1dTabanNoktasi3b,
   Ping360BeklemeKuyrugu,
   ping360Menzil,
   ping360OrnekMenzili,
   ping360OrnekNed,
+  ping360OrnekNed3b,
+  senaryodanSonarMontajlari,
   SonarIzgara,
   tabanDerinligi,
+  VARSAYILAN_PING1D_MONTAJ,
+  VARSAYILAN_PING360_MONTAJ,
+  yondenKuaterniyon,
   type IzgaraGeometri,
   type KonumCikti,
 } from '../src/paneller/sonar-harita-hesap';
@@ -425,4 +432,175 @@ test('KonumTamponu ikili arama sınır durumları (boş, tek örnek, tam eşit, 
   assert.equal(cikti.kuzey, 2);
   assert.equal(ayni.enYakinYaz(taban + 50n, 100, cikti), true);
   assert.equal(cikti.kuzey, 2);
+});
+
+test('demet ayak izi yayılımı (beam-footprint splatting) uzak menzilde açısal yarıkları kapatır', () => {
+  const iz = new SonarIzgara({ merkezKuzey: 0, merkezDogu: 0, hucreBoyuM: 0.25, satir: 240, sutun: 240 });
+  // r = 20 m, adimGrad = 4 → Δθ = 4·2π/400 = 0,06283 rad → w_arc = 1,257 m (~5 hücre genişliği)
+  const tekKutu = new Uint8Array([180]);
+  const bolge = iz.satirBiriktir(0, 0, 0, 0, 20, tekKutu, 1, undefined, { adimGrad: 4 });
+  assert.ok(bolge.degisen >= 4, `uzak menzil yayılımı en az 4 yanal hücreyi kapsamalı, gelen ${bolge.degisen}`);
+  assert.ok(bolge.maxSutun > bolge.minSutun, 'yayılım doğu-batı sütunlarına açılmalı');
+  // Merkez ve hemen sol/sağ komşu hücrelerin tümü dolu olmalı (tekerlek teli yarığı yok)
+  const merkezIdx = nedHucreIndisi(20.0, 0.0, iz.geometri);
+  const solIdx = nedHucreIndisi(20.0, -0.35, iz.geometri);
+  const sagIdx = nedHucreIndisi(20.0, 0.35, iz.geometri);
+  assert.equal(iz.hucreDegeri(merkezIdx, 'mozaik'), 180);
+  assert.equal(iz.hucreDegeri(solIdx, 'mozaik'), 180);
+  assert.equal(iz.hucreDegeri(sagIdx, 'mozaik'), 180);
+});
+
+test('menzil-ağırlıklı mozaik kipi: yakın geçiş keskinleştirir, uzak geçiş bozmaz, akustik gölgeler korunur', () => {
+  const iz = new SonarIzgara({ merkezKuzey: 0, merkezDogu: 0, hucreBoyuM: 1, satir: 60, sutun: 60 });
+  const hedefKuzey = 20.5;
+  const hedefDogu = 0.5;
+  const idx = nedHucreIndisi(hedefKuzey, hedefDogu, iz.geometri);
+  assert.ok(idx >= 0);
+
+  // 1) Önce 20 m uzaktan bulanık bir geçiş (şiddet = 80)
+  iz.satirBiriktir(0.5, 0.5, 0, 0, 20, new Uint8Array([80]));
+  yakin(iz.hucreDegeri(idx, 'mozaik'), 80, 1e-6);
+
+  // 2) Ardından 3 m yakından yüksek çözünürlüklü geçiş (kaya ön yüzü = 220):
+  //    w_yakin = 1/(9+4) = 0,0769 >> w_uzak = 1/(400+4) = 0,00247 → yakın gözlem hızla baskın olur!
+  iz.satirBiriktir(17.5, 0.5, 0, 0, 3, new Uint8Array([220]));
+  const yakinSonrasi = iz.hucreDegeri(idx, 'mozaik');
+  assert.ok(yakinSonrasi > 210, `yakın geçiş kaya sırtını keskinleştirmeli (>210), gelen ${yakinSonrasi}`);
+
+  // 3) Sonra tekrar 20 m uzaktan bulanık geçiş (şiddet = 40): yakından ölçülmüş 220'lik kayayı bozmaz!
+  iz.satirBiriktir(0.5, 0.5, 0, 0, 20, new Uint8Array([40]));
+  const uzakSonrasi = iz.hucreDegeri(idx, 'mozaik');
+  assert.ok(uzakSonrasi > 205, `uzak geçiş yakın yüksek çözünürlüklü kayayı silmemeli (>205), gelen ${uzakSonrasi}`);
+
+  // 4) Akustik gölge koruma: gölge hücresinde (idx2) tek bir parlak benek sıçraması (210)
+  //    `en_buyuk` kipinde kalıcı 210 bırakırken, `mozaik` kipinde ardışık gölge (0) gözlemleriyle
+  //    hızla koyu gölgeye geri döner!
+  const golgeIdx = nedHucreIndisi(5.5, 0.5, iz.geometri);
+  // 2 kutulu satır: r_0 = 5 m (gölge hücresi), r_1 = 15 m (kaya = 180; satır tümü sıfır değil)
+  iz.satirBiriktir(0.5, 0.5, 0, 0, 15, new Uint8Array([210, 180]));
+  for (let k = 0; k < 12; k++) {
+    iz.satirBiriktir(0.5, 0.5, 0, 0, 15, new Uint8Array([0, 180]));
+  }
+  assert.equal(iz.hucreDegeri(golgeIdx, 'en_buyuk'), 210, 'en_buyuk tek benek sıçramasında takılı kalır');
+  const mozaikGolge = iz.hucreDegeri(golgeIdx, 'mozaik');
+  assert.ok(mozaikGolge < 30, `mozaik kipi akustik gölgeyi korumalı (<30), gelen ${mozaikGolge}`);
+});
+
+test('haritalama menzil kesmesi ve eğik menzil düzeltmesi (su kolonu dışlama + zemin izdüşümü)', () => {
+  const iz = new SonarIzgara({ merkezKuzey: 0, merkezDogu: 0, hucreBoyuM: 1, satir: 60, sutun: 60 });
+  // n = 3, sonMenzil = 25 m → r_0 = 5 m, r_1 = 15 m, r_2 = 25 m.
+  // Kesme = 20 m → r_2 (25 m) haritaya yazılmaz; egikIrtifa = 3 m → r_0 = 5 m → r_zemin = 4 m!
+  iz.satirBiriktir(0.5, 0.5, 0, 0, 25, new Uint8Array([190, 140, 250]), 3, undefined, {
+    azamiMenzilM: 20,
+    egikIrtifaM: 3.0,
+  });
+  const zemin4Idx = nedHucreIndisi(4.5, 0.5, iz.geometri);
+  const kesilen25Idx = nedHucreIndisi(25.5, 0.5, iz.geometri);
+  assert.equal(iz.hucreDegeri(zemin4Idx, 'mozaik'), 190, 'eğik 5 m, h=3 m → zemin 4 m hücresine yazılmalı');
+  assert.equal(iz.hucreDegeri(kesilen25Idx, 'mozaik'), -1, 'menzil kesmesi (20 m) ötesi yazılmamalı');
+
+  // Su kolonu içi (r ≤ h): r = 2 m, h = 3 m → hiçbir hücreye yazılmaz
+  const iz2 = new SonarIzgara({ merkezKuzey: 0, merkezDogu: 0, hucreBoyuM: 1, satir: 20, sutun: 20 });
+  const b = iz2.satirBiriktir(0.5, 0.5, 0, 0, 2, new Uint8Array([150]), 1, undefined, { egikIrtifaM: 3.0 });
+  assert.equal(b.degisen, 0);
+  assert.equal(iz2.doluHucreSayisi, 0);
+});
+
+test('6-DoF yönelim, sensör montaj ofseti ve konum/açı/kuaterniyon ara değerlemesi', () => {
+  // Senaryodan montaj okuma ve varsayılanlara düşüş
+  const varsayilan = senaryodanSonarMontajlari({});
+  assert.deepEqual(varsayilan.ping360, VARSAYILAN_PING360_MONTAJ);
+  assert.deepEqual(varsayilan.ping1d, VARSAYILAN_PING1D_MONTAJ);
+
+  const ozel = senaryodanSonarMontajlari({
+    arac: {
+      sensorler: {
+        ping360_0: { tur: 'ping360', montaj: { konum: [0.25, -0.05, -0.18] } },
+        ping1d0: { tur: 'ping1d', montaj: { konum: [-0.1, 0.12, 0.2] } },
+      },
+    },
+  });
+  assert.deepEqual(ozel.ping360, [0.25, -0.05, -0.18]);
+  assert.deepEqual(ozel.ping1d, [-0.1, 0.12, 0.2]);
+
+  // Pruva doğu (+π/2): +0,12 m ileri montaj ofseti doğuya (+E) yansır; 0 grad ileri ışın +E uzanır
+  const qDogu = yondenKuaterniyon(Math.PI / 2);
+  const p3b = ping360OrnekNed3b(10, 20, qDogu, [0.12, 0, -0.2], 0, 5.0, 3.0);
+  assert.ok(p3b !== null);
+  yakin(p3b.kuzey, 10, 1e-6);
+  yakin(p3b.dogu, 20 + 0.12 + 4.0, 1e-6);
+
+  // Ping1D 3B taban noktası: düz duruşta +0,14 m montaj z ofseti derinliğe eklenir
+  const p1d = ping1dTabanNoktasi3b(1, 2, 3.0, [1, 0, 0, 0], [-0.08, 0.08, 0.14], 4.0);
+  assert.ok(p1d !== null);
+  yakin(p1d.kuzey, 0.92, 1e-6);
+  yakin(p1d.dogu, 2.08, 1e-6);
+  yakin(p1d.derinlik, 7.14, 1e-6);
+
+  // KonumTamponu.araDegerleYaz: doğrusal konum + ±π sınırından en kısa yay pruva ara değerlemesi
+  const tampon = new KonumTamponu(8);
+  const cikti: KonumCikti = { t_ns: 0n, kuzey: 0, dogu: 0, derinlik: 0, pruvaRad: 0, farkNs: 0 };
+  const aci1 = (170 * Math.PI) / 180;
+  const aci2 = (-170 * Math.PI) / 180;
+  tampon.ekle(1_000_000_000n, 0, 0, 2.0, aci1, yondenKuaterniyon(aci1));
+  tampon.ekle(1_040_000_000n, 4, 8, 3.0, aci2, yondenKuaterniyon(aci2));
+
+  assert.equal(tampon.araDegerleYaz(1_020_000_000n, 100_000_000, cikti), true);
+  yakin(cikti.kuzey, 2.0, 1e-6);
+  yakin(cikti.dogu, 4.0, 1e-6);
+  yakin(cikti.derinlik, 2.5, 1e-6);
+  // +170° ile -170° arası en kısa orta açı ±180° (π rad) olmalı, 0° değil!
+  yakin(Math.abs(cikti.pruvaRad), Math.PI, 1e-5);
+  assert.ok(cikti.qw !== undefined && Math.hypot(cikti.qw, cikti.qx!, cikti.qy!, cikti.qz!) > 0.999);
+
+  // Ping360BeklemeKuyrugu.bosalt(..., true) ara değerlemeli pozu iletir
+  const kuyruk = new Ping360BeklemeKuyrugu(4, 16, 120);
+  let gelenN = -1;
+  kuyruk.ekle(1_010_000_000n, 0, 10, new Uint8Array([100]), 1000);
+  assert.equal(
+    kuyruk.bosalt(
+      tampon,
+      1010,
+      (poz) => {
+        gelenN = poz.kuzey;
+      },
+      true,
+    ),
+    1,
+  );
+  yakin(gelenN, 1.0, 1e-6);
+});
+
+test('SCAN_LINES şerit geometrisi ve SCAN_POINT istasyonları görev öğelerinden doğru çıkarılır', () => {
+  // scenarios/tarama-kayalik-sil.toml: K 6, D -14, hat boyu 24 m, aralık 10 m, 4 hat, ilk rota 0 rad
+  const desen = gorevTaramaDesenleri([
+    { item_type: 'DIVE_TO', frame: 'NONE', p: [0.2, 0.2, 0, 0], north_m: 0, east_m: 0, depth: 4.5 },
+    { item_type: 'SCAN_LINES', frame: 'LOCAL', p: [24, 10, 4, 0], north_m: 6, east_m: -14, depth: 4.5 },
+    { item_type: 'SCAN_POINT', frame: 'LOCAL', p: [45, 0.8, 0, 0], north_m: 6, east_m: 10, depth: 6.0 },
+  ]);
+
+  assert.equal(desen.seritler.length, 1);
+  const s = desen.seritler[0]!;
+  assert.equal(s.seritSayisi, 4);
+  assert.equal(s.hatBoyuM, 24);
+  assert.equal(s.hatAraligiM, 10);
+  // Başlangıç (K 6, D -14), ilk şerit sonu (K 30, D -14), son şerit sonu (K 6, D +16)
+  yakin(s.noktalar[0]!.kuzey, 6, 1e-6);
+  yakin(s.noktalar[0]!.dogu, -14, 1e-6);
+  yakin(s.noktalar[1]!.kuzey, 30, 1e-6);
+  yakin(s.noktalar[1]!.dogu, -14, 1e-6);
+  const son = s.noktalar[s.noktalar.length - 1]!;
+  yakin(son.kuzey, 6, 1e-6);
+  yakin(son.dogu, 16, 1e-6);
+  // Yarım daire dönüşler K 30 + 5 = 35 m ve K 6 - 5 = 1 m uzanır
+  const maxN = Math.max(...s.noktalar.map((p) => p.kuzey));
+  const minN = Math.min(...s.noktalar.map((p) => p.kuzey));
+  yakin(maxN, 35, 1e-6);
+  yakin(minN, 1, 1e-6);
+
+  assert.equal(desen.noktalar.length, 1);
+  assert.equal(desen.noktalar[0]!.n, 6);
+  assert.equal(desen.noktalar[0]!.e, 10);
+  assert.equal(desen.noktalar[0]!.sureS, 45);
+  yakin(desen.noktalar[0]!.toleransM, 0.8, 1e-6);
 });

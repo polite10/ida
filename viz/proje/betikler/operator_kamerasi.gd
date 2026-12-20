@@ -9,10 +9,10 @@ signal konum_guncellendi
 
 enum Kip { TAKIP, SERBEST }
 
-const TAKTIK_SAPMA := deg_to_rad(-16.0)
-const TAKTIK_EGIM := deg_to_rad(13.0)
-const TAKTIK_MESAFE := 2.3
-const TAKTIK_ILERI_BAKIS := 2.2
+const TAKTIK_SAPMA := deg_to_rad(-19.0)
+const TAKTIK_EGIM := deg_to_rad(19.5)
+const TAKTIK_MESAFE := 2.65
+const TAKTIK_ILERI_BAKIS := 1.85
 
 var kip := Kip.TAKIP
 var hedef := Vector3.ZERO           # takip edilen gövdenin Godot konumu
@@ -206,11 +206,12 @@ func _takip(delta: float) -> void:
 	look_at(bakis, Vector3.UP)
 
 
-## Takip eğimi: yüzeyde `yorunge_egim`; dalışta standart kipte 13° alçak, taktik kipte ~10° civarında kalır.
+## Takip eğimi: yüzeyde `yorunge_egim`; dalışta standart kipte 13° alçak, taktik kipte yalnız 2° düşer
+## (yaklaşık -10°..-11° bakış eğimiyle araç, hedefler, kostikli taban ve üst ışık gradyanı birlikte görünür).
 func _etkin_egim() -> float:
 	if not otomatik_egim:
 		return yorunge_egim
-	var dalis_azalma := deg_to_rad(3.0) if taktik_kip else deg_to_rad(13.0)
+	var dalis_azalma := deg_to_rad(2.0) if taktik_kip else deg_to_rad(13.0)
 	return yorunge_egim - dalis_azalma * _dalis
 
 

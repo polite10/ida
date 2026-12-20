@@ -1,11 +1,12 @@
-// Taban haritası bileşeni (Sonar sayfası içinde; yalnız gösterim, komut göndermez).
+// Hidrografik taban haritası bileşeni (Panel 04 Sonar içinde; %100 yalnız gösterim, komut göndermez).
 //
-// Ping360 taramalı sonar satırlarını araç konumuna ve pruva açısına göre
-// kuzey-yukarı sabit bellekli bir NED ızgarasında biriktirir; Ping1D tek ışınlı
-// sonarın dibe mesafe ölçümünden iz boyunca taban derinliğini gösterir.
+// Ping360 taramalı sonar satırlarını 6-DoF yönelim, sensör montaj ofseti, konum ara
+// değerlemesi, demet ayak izi yayılımı (beam-footprint splatting), menzil-ağırlıklı
+// akustik mozaik ve isteğe bağlı eğik menzil düzeltmesiyle kuzey-yukarı NED ızgarasında
+// biriktirir; Ping1D dikey iskandil izini ve SCAN_LINES / SCAN_POINT görev geometrisini
+// üst katman olarak çizer.
 //
-// Hedef algılama, sınıflandırma, izleme ya da eğik menzil düzeltmesi yapılmaz:
-// yalnız ham sonar şiddeti konuma göre biriktirilir.
+// Hedef algılama, sınıflandırma ya da izleme yapılmaz.
 //
 // Zaman eşlemesi:
 // - `sonar/ping360` ve `sonar/ping1d`: başlıktaki `t_ns` (darbe gönderim anı; A3-K26).
@@ -22,26 +23,44 @@ import { kaynakIsareti, type KaynakIsareti } from '../ortak/kaynak';
 import {
   paletCssGradyan,
   paletRgbaLut,
+  VARSAYILAN_SONAR_PALETI,
   type EkoPaletAdi,
 } from './sonar-eko-hesap';
 import {
+  dalgaCephesiFazi,
+  u8ToDb,
+  ucusSuresiMs,
+} from './sonar-hesap';
+import {
   derinlikPaleti,
+  gorevTaramaDesenleri,
   goruntuSiddeti,
+  gradRadyana,
   izgaraSinirlari,
   KonumTamponu,
+  kuaterniyonDondur,
   nedHucreIndisi,
+  ping1dTabanNoktasi3b,
   Ping360BeklemeKuyrugu,
   ping360Menzil,
   rgbaCss,
+  senaryodanSonarMontajlari,
   SonarIzgara,
   tabanDerinligi,
   TabanDerinlikIzi,
+  VARSAYILAN_HARITA_MENZIL_KESME_M,
   VARSAYILAN_HUCRE_BOYU_M,
   VARSAYILAN_IZGARA_KENAR,
+  VARSAYILAN_PING1D_MONTAJ,
+  VARSAYILAN_PING360_MONTAJ,
+  yondenKuaterniyon,
   type BirlestirmeModu,
   type KirliBolge,
   type KirliBolgeYazilabilir,
   type KonumCikti,
+  type Kuaterniyon4,
+  type TaramaNoktasi,
+  type TaramaSeridi,
 } from './sonar-harita-hesap';
 
 export interface SonarHaritaBagimliliklari {
@@ -50,7 +69,7 @@ export interface SonarHaritaBagimliliklari {
   baslikNot?: HTMLElement;
   /** Kart başlığındaki veri kaynağı rozeti (KAYITTAN / CANLI DEĞER YOK; opsiyonel). */
   kaynak?: KaynakIsareti;
-  /** Başlangıç renk paleti (varsayılan: 'iskandil'). */
+  /** Başlangıç renk paleti (varsayılan: 'kehribar'). */
   palet?: EkoPaletAdi;
 }
 
@@ -78,6 +97,7 @@ interface AracKonumu {
   readonly e: number;
   readonly d: number;
   readonly yon: number;
+  readonly q_nb: Kuaterniyon4;
 }
 
 /** `calistirma/durum.durum` = izleme (A3 Tablo 4.7a; katalogdan). */
@@ -87,21 +107,13 @@ const DURUM_IZLEME: number = (() => {
   return k === undefined ? -1 : Number(k[0]);
 })();
 
-/**
- * Kayıttan izlemede `izleme_durumu` (`islem = "arandi"`) olayı dışında yedek geri sarma ölçütü:
- * kanal zamanı görülen en büyük kayıt zamanından bundan fazla geriye giderse harita sıfırlanır (0,5 s).
- */
 const GERI_SARMA_ESIGI_NS = 500_000_000n;
-/** Boş ızgara, ilk sonar satırında araç merkezden bu mesafeden uzaksa araca taşınır (m). */
 const MERKEZ_KAYDIRMA_ESIGI_M = 20;
-/** İlk açılışta ve temizleme/yeni çalıştırma sonrasında kısa kenarda gösterilecek genişlik (m). */
-const VARSAYILAN_GORUNUR_GENISLIK_M = 70;
-/** Yakınlaştırma sınırları: kısa kenarda görünür genişlik (m). */
+const VARSAYILAN_GORUNUR_GENISLIK_M = 58;
 const EN_YAKIN_GORUNUR_GENISLIK_M = 5;
 const EN_UZAK_GORUNUR_GENISLIK_M = 150;
 
 const DERINLIK_LUT = derinlikPaleti();
-/** Çizim döngüsünde dize ayırmamak için önceden hazırlanmış 256'lık Ping1D CSS renk tablosu. */
 const DERINLIK_CSS: readonly string[] = Array.from(DERINLIK_LUT, (v) => rgbaCss(v));
 
 function derinlikGradyani(): string {
@@ -111,6 +123,21 @@ function derinlikGradyani(): string {
     duraklar.push(`${rgbaCss(v)} ${(i / 8) * 100}%`);
   }
   return `linear-gradient(90deg, ${duraklar.join(',')})`;
+}
+
+function paletDalgaRengi(ad: EkoPaletAdi): { koni: string; yay: string; kenar: string } {
+  switch (ad) {
+    case 'kehribar':
+      return { koni: 'rgba(242, 184, 64, 0.16)', yay: 'rgba(255, 236, 178, 0.78)', kenar: 'rgba(242, 184, 64, 0.34)' };
+    case 'termal':
+      return { koni: 'rgba(248, 152, 54, 0.16)', yay: 'rgba(255, 236, 180, 0.78)', kenar: 'rgba(248, 152, 54, 0.34)' };
+    case 'derin_siyan':
+      return { koni: 'rgba(84, 212, 224, 0.15)', yay: 'rgba(205, 250, 252, 0.76)', kenar: 'rgba(84, 212, 224, 0.34)' };
+    case 'gri':
+      return { koni: 'rgba(222, 226, 228, 0.14)', yay: 'rgba(250, 252, 252, 0.72)', kenar: 'rgba(222, 226, 228, 0.30)' };
+    default:
+      return { koni: 'rgba(103, 232, 249, 0.15)', yay: 'rgba(215, 248, 255, 0.76)', kenar: 'rgba(103, 232, 249, 0.32)' };
+  }
 }
 
 function guzelAdim(hamMetre: number): number {
@@ -190,7 +217,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   const b = bagimliliklar.baglanti;
   const kaynak = bagimliliklar.kaynak ?? kaynakIsareti();
   const baslikNot = bagimliliklar.baslikNot;
-  let aktifPalet: EkoPaletAdi = bagimliliklar.palet ?? 'iskandil';
+  let aktifPalet: EkoPaletAdi = bagimliliklar.palet ?? VARSAYILAN_SONAR_PALETI;
   let sonarLut = paletRgbaLut(aktifPalet);
 
   kapsayici.classList.add('sifir', 'sh-bilesen');
@@ -207,15 +234,45 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     'Gerçek',
   );
 
-  const btnEnBuyuk = el(
+  const btnMozaik = el(
     'button',
-    { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'true', title: 'Hücre birleştirme: en büyük şiddet' },
-    'En büyük',
+    {
+      class: 'dugme sonar-kucuk',
+      type: 'button',
+      'aria-pressed': 'true',
+      title: 'Menzil-ağırlıklı akustik mozaik (yakın geçişleri keskinleştirir, kaya gölgelerini korur)',
+    },
+    'Mozaik',
   );
   const btnOrtalama = el(
     'button',
     { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'false', title: 'Hücre birleştirme: ortalama şiddet' },
     'Ort.',
+  );
+  const btnEnBuyuk = el(
+    'button',
+    { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'false', title: 'Hücre birleştirme: en büyük şiddet' },
+    'En büyük',
+  );
+
+  const kesmeSec = el(
+    'select',
+    { class: 'sonar-secici', 'aria-label': 'Haritalama menzil kesmesi', title: 'Mozaik birikim menzil sınırı' },
+    el('option', { value: '15' }, '≤15 m'),
+    el('option', { value: '22', selected: true }, '≤22 m'),
+    el('option', { value: '35' }, '≤35 m'),
+    el('option', { value: '0' }, 'Tam'),
+  );
+
+  const btnEgik = el(
+    'button',
+    {
+      class: 'dugme sonar-kucuk',
+      type: 'button',
+      'aria-pressed': 'true',
+      title: 'Ping1D irtifasıyla eğik menzili yatay taban izdüşümüne çevirir (merkez boşluğunu kapatır)',
+    },
+    'Eğik düzelt',
   );
 
   // Katmanlar açılır bölümü
@@ -225,44 +282,46 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     const etiket = el('label', { class: 'secim' }, girdi, el('span', null, ad));
     return { etiket, girdi };
   };
-  const kP360 = katmanKutusu('Ping360 haritası', true);
+  const kP360 = katmanKutusu('Ping360 akustik mozaik', true);
+  const kHuzme = katmanKutusu('Canlı akustik huzme', true);
   const kP1d = katmanKutusu('Ping1D taban derinliği', true);
   const kArac = katmanKutusu('Araç ve iz', true);
-  const kYol = katmanKutusu('Görev yol noktaları', true);
+  const kYol = katmanKutusu('Görev şeritleri / noktalar', true);
   const yolIzlemeNot = el('span', { class: 'kart-not', hidden: true, style: 'margin-left:6px;font-size:10px' }, 'kayıttan izlemede kapalı');
   kYol.etiket.append(yolIzlemeNot);
 
-  // Harita tanı okumaları (Katmanlar açılır menüsünün alt bloğunda yer kaplamadan erişilebilir)
+  // Harita tanı okumaları (Katmanlar açılır menüsünün alt bloğunda)
   const oHucre = okuma('Dolu hücre');
   const oSatir = okuma('Ping360 satır');
   const oEslenmeyen = okuma('Eşlenemeyen');
   const oTaban = okuma('Taban der.', 'm');
   const oFark = okuma('Konum farkı', 'm');
 
+  const katmanNotEl = el('p', null, '6-DoF yönelim, sensör montaj ofseti ve demet ayak izi yayılımı etkin.');
   const katmanAcilir = el(
     'details',
     { class: 'sonar-acilir' },
-    el('summary', { class: 'dugme sonar-kucuk' }, 'Katmanlar ▾'),
+    el('summary', { class: 'dugme sonar-kucuk' }, 'Katman ▾'),
     el(
       'div',
       { class: 'sonar-acilir-menu yuzen' },
       el('span', { class: 'etiket' }, 'Görünür katmanlar'),
-      el('div', { class: 'sh-katmanlar' }, kP360.etiket, kP1d.etiket, kArac.etiket, kYol.etiket),
+      el('div', { class: 'sh-katmanlar' }, kP360.etiket, kHuzme.etiket, kP1d.etiket, kArac.etiket, kYol.etiket),
       el('div', { class: 'okumalar sh-okumalar' }, oHucre.kok, oSatir.kok, oEslenmeyen.kok, oTaban.kok, oFark.kok),
       el(
         'div',
         { class: 'sh-notlar' },
-        el('p', null, 'Eğik menzil düzeltilmedi.'),
-        el('p', null, 'Kart kestirimiyle çizilen harita, kestirim hatası kadar kayar; yer gerçeği seçilirse ideal harita görülür.'),
+        katmanNotEl,
+        el('p', null, 'Kart kestirimiyle çizilen harita kestirim hatası kadar kayar; yer gerçeği seçilirse ideal harita görülür.'),
       ),
     ),
   );
 
   // Görüntü açılır bölümü (eşik / kazanç kaydırıcıları)
-  const esikGirdi = el('input', { type: 'range', min: '0', max: '200', step: '1', value: '0', 'aria-label': 'Harita şiddet eşiği' });
+  const esikGirdi = el('input', { type: 'range', min: '0', max: '180', step: '1', value: '0', 'aria-label': 'Harita şiddet eşiği' });
   const esikDeger = el('span', { class: 'sabit' }, '0');
-  const kazancGirdi = el('input', { type: 'range', min: '0.5', max: '3', step: '0.1', value: '1', 'aria-label': 'Harita görüntü kazancı' });
-  const kazancDeger = el('span', { class: 'sabit' }, '1,0×');
+  const kazancGirdi = el('input', { type: 'range', min: '0.5', max: '3', step: '0.1', value: '1.1', 'aria-label': 'Harita görüntü kazancı' });
+  const kazancDeger = el('span', { class: 'sabit' }, '1,1×');
   const goruntuAcilir = el(
     'details',
     { class: 'sonar-acilir' },
@@ -270,22 +329,24 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     el(
       'div',
       { class: 'sonar-acilir-menu sonar-acilir-dar yuzen' },
-      el('span', { class: 'etiket' }, 'Görüntü (yalnız görünüm)'),
+      el('span', { class: 'etiket' }, 'Mozaik görünümü (salt gösterim)'),
       el('label', { class: 'sh-kaydirici' }, el('span', { class: 'sh-kaydirici-ust' }, el('span', null, 'Eşik'), esikDeger), esikGirdi),
       el('label', { class: 'sh-kaydirici' }, el('span', { class: 'sh-kaydirici-ust' }, el('span', null, 'Kazanç'), kazancDeger), kazancGirdi),
     ),
   );
 
-  const sigdir = el('button', { class: 'dugme sonar-kucuk', type: 'button', title: 'Haritayı, yol noktalarını ve izi sığdır' }, 'Sığdır');
-  const takip = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'true', title: 'Aracı ortada tut' }, 'Aracı izle');
-  const temizle = el('button', { class: 'dugme sonar-kucuk', type: 'button', title: 'Biriken sonar haritasını ve izleri sil (yalnız bu pencerede)' }, 'Temizle');
+  const sigdir = el('button', { class: 'dugme sonar-kucuk', type: 'button', title: 'Haritayı, tarama şeritlerini ve izi sığdır' }, 'Sığdır');
+  const takip = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'true', title: 'Aracı ortada tut' }, 'İzle');
+  const temizle = el('button', { class: 'dugme sonar-kucuk', type: 'button', title: 'Biriken sonar haritasını ve izleri sil (yalnız bu pencerede)' }, 'Sil');
   const pngIndir = el('button', { class: 'dugme sonar-kucuk', type: 'button', title: 'Harita tuvalini PNG olarak kaydet' }, 'PNG');
 
   const aracCubugu = el(
     'div',
     { class: 'sh-arac-cubugu' },
     el('div', { class: 'dugme-grubu' }, btnKestirim, btnGercek),
-    el('div', { class: 'dugme-grubu' }, btnEnBuyuk, btnOrtalama),
+    el('div', { class: 'dugme-grubu' }, btnMozaik, btnOrtalama, btnEnBuyuk),
+    kesmeSec,
+    btnEgik,
     katmanAcilir,
     goruntuAcilir,
     sigdir,
@@ -294,7 +355,6 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     pngIndir,
   );
 
-  // Bir açılır menü açıldığında diğerini kapat; dışarı tıklanınca ikisini de kapat.
   katmanAcilir.addEventListener('toggle', () => {
     if (katmanAcilir.open) goruntuAcilir.open = false;
   });
@@ -308,7 +368,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   });
 
   // ---- Tuval ve minimal yüzen katmanlar ----
-  const kanvas = el('canvas', { class: 'harita-kanvas', 'aria-label': 'Kuzey-yukarı taban birikim haritası' });
+  const kanvas = el('canvas', { class: 'harita-kanvas', 'aria-label': 'Kuzey-yukarı hidrografik taban mozaiği' });
   const arti = el('button', { class: 'dugme sonar-kucuk', type: 'button', title: 'Yakınlaştır' }, '+');
   const eksi = el('button', { class: 'dugme sonar-kucuk', type: 'button', title: 'Uzaklaştır' }, '−');
 
@@ -317,15 +377,16 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   const p1dMaxEl = el('span', { class: 'sabit' }, '—');
   const izLejantSvg = lejantCizgiSvg('--veri-kestirim', false);
   const izLejantMetin = el('span', null, 'kestirim');
-  const yolLejantEl = el('div', { class: 'lejant-oge' }, lejantCizgiSvg('--veri-yol', true), 'yol');
+  const yolLejantEl = el('div', { class: 'lejant-oge' }, lejantCizgiSvg('--veri-yol', true), 'tarama/yol');
+  const egikNotEl = el('div', { class: 'sh-egik-not' }, 'Zemin izdüşümü · ≤22 m');
 
   const lejant = el(
     'div',
     { class: 'harita-lejant yuzen sh-lejant-kompakt' },
-    el('div', { class: 'sh-bar-satir' }, el('span', { class: 'sabit' }, '0'), p360BarEl, el('span', { class: 'sabit' }, '255')),
+    el('div', { class: 'sh-bar-satir' }, el('span', { class: 'sabit' }, '−95'), p360BarEl, el('span', { class: 'sabit' }, '−15 dB')),
     el('div', { class: 'sh-bar-satir' }, p1dMinEl, el('span', { class: 'renk-cubugu sh-kucuk-bar', style: `background:${derinlikGradyani()}` }), p1dMaxEl),
     el('div', { class: 'sh-lejant-satir' }, el('div', { class: 'lejant-oge' }, izLejantSvg, izLejantMetin), yolLejantEl),
-    el('div', { class: 'sh-egik-not' }, 'Eğik menzil düzeltilmedi'),
+    egikNotEl,
   );
   const imlec = el('div', { class: 'harita-imlec yuzen sabit sh-imlec-kompakt' }, 'K —  D —');
 
@@ -373,7 +434,6 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   const kestirimIz = new AracIzi();
   const gercekIz = new AracIzi();
 
-  // Satır başına geçici nesne üretmemek için önceden ayrılmış çalışma alanları.
   const kirliCikti: KirliBolgeYazilabilir = { degisen: 0, minSatir: -1, maxSatir: -1, minSutun: -1, maxSutun: -1 };
   const ping1dPoz: KonumCikti = { t_ns: 0n, kuzey: 0, dogu: 0, derinlik: 0, pruvaRad: 0, farkNs: 0 };
 
@@ -388,18 +448,26 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
 
   // ---- Durum ----
   let konumKaynagi: KonumKaynagi = 'kestirim';
-  let birlestirme: BirlestirmeModu = 'en_buyuk';
+  let birlestirme: BirlestirmeModu = 'mozaik';
+  let haritaMenzilKesmeM: number = VARSAYILAN_HARITA_MENZIL_KESME_M;
+  let egikDuzelt = true;
   let esik = 0;
-  let kazanc = 1.0;
+  let kazanc = 1.1;
   let gosterPing360 = true;
+  let gosterHuzme = true;
   let gosterPing1d = true;
   let gosterArac = true;
   let gosterYol = true;
   let donduruldu = false;
 
+  let ping360Montaj: readonly [number, number, number] = VARSAYILAN_PING360_MONTAJ;
+  let ping1dMontaj: readonly [number, number, number] = VARSAYILAN_PING1D_MONTAJ;
+
   let sonKestirimArac: AracKonumu | null = null;
   let sonGercekArac: AracKonumu | null = null;
   let yolNoktalari: YolNoktasi[] = [];
+  let taramaSeritleri: readonly TaramaSeridi[] = [];
+  let taramaNoktalari: readonly TaramaNoktasi[] = [];
   let bagli = false;
   let senaryoIstekNo = 0;
   let sonRun: string | null = null;
@@ -413,8 +481,14 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   let simT = 0n;
   let simTAlindi = false;
   let sonMenzilM = 0;
+  let sonSesHiziMps = 1481;
+  let sonP360AciGrad: number | null = null;
+  let gozlenenAdimGrad = 2;
+  let sonP360AlimMs = -1;
+  let p360AralikMs = 60;
   let gecersizSatir = 0;
   let sonPing1dMesafe: number | null = null;
+  let sonPing1dAlimMs = -1;
   let sonPing1dGuven: number | null = null;
   let sonKestirimTaban: number | null = null;
   let sonGercekTaban: number | null = null;
@@ -437,6 +511,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     gercek: renk('--veri-gercek'),
     kestirim: renk('--veri-kestirim'),
     yol: renk('--veri-yol'),
+    vurgu: renk('--vurgu'),
     metin: renk('--metin-2'),
     zemin: renk('--sonar-zemin'),
     zeminIc: renk('--sonar-zemin-ic'),
@@ -456,6 +531,23 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     p1dKaynakDurum === 'kayittan' ||
     fizikKaynakDurum === 'kayittan' ||
     kartKaynakDurum === 'kayittan';
+
+  function etkinEgikIrtifaM(simdiMs: number): number {
+    if (!egikDuzelt) return 0;
+    if (sonPing1dMesafe === null || !Number.isFinite(sonPing1dMesafe) || sonPing1dMesafe <= 0.25) return 0;
+    if (sonPing1dAlimMs < 0 || simdiMs - sonPing1dAlimMs > 4000) return 0;
+    return sonPing1dMesafe;
+  }
+
+  function egikNotuGuncelle(): void {
+    const kesmeMetin = haritaMenzilKesmeM > 0 ? `≤${haritaMenzilKesmeM} m` : 'Tam menzil';
+    if (egikDuzelt) {
+      const h = sonPing1dMesafe !== null && Number.isFinite(sonPing1dMesafe) ? ` (h=${sayi(sonPing1dMesafe, 1)} m)` : '';
+      yaz(egikNotEl, `Zemin izdüşümü${h} · ${kesmeMetin}`);
+    } else {
+      yaz(egikNotEl, `Eğik menzil · ${kesmeMetin}`);
+    }
+  }
 
   function izlemeGorunumuGuncelle(): void {
     const izlemede = izlemedeMi();
@@ -535,8 +627,11 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       izlemeZamanlariniSifirla();
     }
     sonMenzilM = 0;
+    sonP360AciGrad = null;
+    sonP360AlimMs = -1;
     gecersizSatir = 0;
     sonPing1dMesafe = null;
+    sonPing1dAlimMs = -1;
     sonPing1dGuven = null;
     sonKestirimTaban = null;
     sonGercekTaban = null;
@@ -544,6 +639,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     izgaraCtx.putImageData(izgaraGoruntu, 0, 0);
     goruntuTamKirli = true;
     kirliSifirla();
+    egikNotuGuncelle();
     kirli = true;
   }
 
@@ -566,6 +662,19 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     }
   }
 
+  function pozKuaterniyonu(poz: Readonly<KonumCikti>): Kuaterniyon4 {
+    if (
+      poz.qw !== undefined &&
+      poz.qx !== undefined &&
+      poz.qy !== undefined &&
+      poz.qz !== undefined &&
+      Number.isFinite(poz.qw)
+    ) {
+      return [poz.qw, poz.qx, poz.qy, poz.qz];
+    }
+    return yondenKuaterniyon(poz.pruvaRad);
+  }
+
   function kestirimSatirIsle(
     poz: Readonly<KonumCikti>,
     aciGrad: number,
@@ -583,6 +692,13 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       ornekler,
       ornekSayisi,
       kirliCikti,
+      {
+        adimGrad: gozlenenAdimGrad,
+        azamiMenzilM: haritaMenzilKesmeM,
+        egikIrtifaM: etkinEgikIrtifaM(performance.now()),
+        q_nb: pozKuaterniyonu(poz),
+        montajKonum: ping360Montaj,
+      },
     );
     if (konumKaynagi === 'kestirim') kirliBolgeEkle(bolge);
   }
@@ -604,13 +720,20 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       ornekler,
       ornekSayisi,
       kirliCikti,
+      {
+        adimGrad: gozlenenAdimGrad,
+        azamiMenzilM: haritaMenzilKesmeM,
+        egikIrtifaM: etkinEgikIrtifaM(performance.now()),
+        q_nb: pozKuaterniyonu(poz),
+        montajKonum: ping360Montaj,
+      },
     );
     if (konumKaynagi === 'gercek') kirliBolgeEkle(bolge);
   }
 
   function kuyruklariBosalt(simdiMs: number): void {
-    if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, simdiMs, kestirimSatirIsle);
-    if (gercekKuyruk.boyut > 0) gercekKuyruk.bosalt(gercekKonum, simdiMs, gercekSatirIsle);
+    if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, simdiMs, kestirimSatirIsle, true);
+    if (gercekKuyruk.boyut > 0) gercekKuyruk.bosalt(gercekKonum, simdiMs, gercekSatirIsle, true);
   }
 
   function izgaraGoruntusunuGuncelle(): void {
@@ -653,17 +776,31 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     kirliSifirla();
   }
 
-  // ---- Görev yol noktaları (GET /senaryo/cozumlenmis) ----
+  // ---- Görev yol noktaları, SCAN_LINES / SCAN_POINT ve sensör montajları (GET /senaryo/cozumlenmis) ----
   async function senaryoyuOku(): Promise<void> {
     const istekNo = ++senaryoIstekNo;
     try {
       const s = await b.http.cozumlenmisSenaryo();
       if (istekNo !== senaryoIstekNo) return;
+      const montajlar = senaryodanSonarMontajlari(s);
+      ping360Montaj = montajlar.ping360;
+      ping1dMontaj = montajlar.ping1d;
+      yaz(
+        katmanNotEl,
+        `6-DoF yönelim · Ping360 montaj [${sayi(ping360Montaj[0], 2)}, ${sayi(ping360Montaj[1], 2)}, ${sayi(ping360Montaj[2], 2)}] m · demet ayak izi yayılımı.`,
+      );
+
       const gorev = s['gorev'] as { ogeler?: Record<string, unknown>[] } | undefined;
       const ogeler = Array.isArray(gorev?.ogeler) ? gorev.ogeler : [];
+      const desenler = gorevTaramaDesenleri(ogeler);
+      taramaSeritleri = desenler.seritler;
+      taramaNoktalari = desenler.noktalar;
+
       const noktalar: YolNoktasi[] = [];
       ogeler.forEach((oge, i) => {
-        const { north_m: n, east_m: e, depth, frame } = oge ?? {};
+        const { north_m: n, east_m: e, depth, frame, item_type: tur } = oge ?? {};
+        // SCAN_LINES ve SCAN_POINT kendi özel hidrografik desenleriyle çizilir; klasik WAYPOINT noktaları ayrı tutulur.
+        if (tur === 'SCAN_LINES' || tur === 'SCAN_POINT') return;
         const derinlik = typeof depth === 'number' && Number.isFinite(depth) ? depth : null;
         if (
           frame === 'LOCAL' &&
@@ -677,9 +814,9 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
         }
       });
       yolNoktalari = noktalar;
-      // İlk canlı görev planı geldiğinde tek seferlik "Sığdır" (plan + araç kadraja);
-      // sonraki plan güncellemelerinde görünüme dokunulmaz.
-      if (!izlemedeMi() && noktalar.length > 0 && !ilkCanliPlanSigdirildi) {
+
+      const planVar = noktalar.length > 0 || taramaSeritleri.length > 0 || taramaNoktalari.length > 0;
+      if (!izlemedeMi() && planVar && !ilkCanliPlanSigdirildi) {
         ilkCanliPlanSigdirildi = true;
         takipEt = false;
         takip.setAttribute('aria-pressed', 'false');
@@ -694,6 +831,8 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     } catch {
       if (istekNo !== senaryoIstekNo) return;
       yolNoktalari = [];
+      taramaSeritleri = [];
+      taramaNoktalari = [];
       kirli = true;
     }
   }
@@ -719,6 +858,8 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       aramaOzetTemizSayac = 0;
       sonIzleme = false;
       yolNoktalari = [];
+      taramaSeritleri = [];
+      taramaNoktalari = [];
       kirli = true;
     }
   });
@@ -728,8 +869,6 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     if (o.tur === 'izleme_durumu' && !o.gecmisten && o.ayrinti !== null) {
       const islem = o.ayrinti['islem'];
       if (islem === 'arandi') {
-        // Gerçek sunucuda arama özeti `arandi` olayından önce `BAYRAK.OZET` ile gelir;
-        // temizlik o anda yapıldıysa burada yeniden temizleyip yeni özeti silme.
         if (aramaOzetTemizSayac > 0) {
           aramaOzetTemizSayac--;
         } else {
@@ -746,6 +885,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     if (o.tur !== 'senaryo_yuklendi') return;
     const acilisSirasi = b.bilgi.merhaba?.son_olay_sirasi;
     if (o.gecmisten && acilisSirasi !== undefined && !siraYeni(o.sira, acilisSirasi)) return;
+    ilkCanliPlanSigdirildi = false;
     void senaryoyuOku();
   });
 
@@ -763,8 +903,6 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       izlemeGorunumuGuncelle();
     } else if (izlemede) {
       if ((c.baslik.bayraklar & BAYRAK.OZET) !== 0) {
-        // Konuma gitme özetinin ilk çerçevesi (`izleme_surucu.cpp:434-441`, `cekirdek.cpp:4098-4116`):
-        // yeni konumun fizik/kart/ping1d özetleri işlenmeden önce bir kez temizle.
         haritayiTemizle(true);
         aramaOzetTemizSayac++;
         izlemeMaxDurumT = c.baslik.t_ns;
@@ -778,6 +916,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     }
     if (c.yuk.run_id !== sonRun) {
       sonRun = c.yuk.run_id;
+      ilkCanliPlanSigdirildi = false;
       haritayiTemizle(true);
       varsayilanGorunumuSifirla(null);
       if (bagli && sonRun !== '') void senaryoyuOku();
@@ -803,10 +942,14 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
         if (n === undefined || e === undefined || d === undefined) continue;
         const eu = euler(g.q_nb);
         const yon = eu?.yon ?? 0;
-        sonGercekArac = { n, e, d, yon };
-        gercekKonum.ekle(c.baslik.t_ns, n, e, d, yon);
+        const qnb: Kuaterniyon4 =
+          g.q_nb.length === 4 && Number.isFinite(g.q_nb[0])
+            ? [g.q_nb[0]!, g.q_nb[1]!, g.q_nb[2]!, g.q_nb[3]!]
+            : yondenKuaterniyon(yon);
+        sonGercekArac = { n, e, d, yon, q_nb: qnb };
+        gercekKonum.ekle(c.baslik.t_ns, n, e, d, yon, g.q_nb);
         gercekIz.ekle(n, e, 0.05);
-        if (gercekKuyruk.boyut > 0) gercekKuyruk.bosalt(gercekKonum, performance.now(), gercekSatirIsle);
+        if (gercekKuyruk.boyut > 0) gercekKuyruk.bosalt(gercekKonum, performance.now(), gercekSatirIsle, true);
         break;
       }
       kirli = true;
@@ -837,7 +980,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       const eu = euler(c.yuk.q_nb);
       if (!kestirimGecerli || n == null || e == null || !Number.isFinite(n) || !Number.isFinite(e) || eu === null) {
         kestirimKonum.gecersizIsaretle(tNs);
-        if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, performance.now(), kestirimSatirIsle);
+        if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, performance.now(), kestirimSatirIsle, true);
         if (sonKestirimArac !== null) {
           sonKestirimArac = null;
           kirli = true;
@@ -845,10 +988,14 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
         return;
       }
       const d = c.yuk.derinlik_m ?? dPn ?? Number.NaN;
-      sonKestirimArac = { n, e, d, yon: eu.yon };
-      kestirimKonum.ekle(tNs, n, e, d, eu.yon);
+      const qnb: Kuaterniyon4 =
+        c.yuk.q_nb[0] != null && c.yuk.q_nb[1] != null && c.yuk.q_nb[2] != null && c.yuk.q_nb[3] != null
+          ? [c.yuk.q_nb[0], c.yuk.q_nb[1], c.yuk.q_nb[2], c.yuk.q_nb[3]]
+          : yondenKuaterniyon(eu.yon);
+      sonKestirimArac = { n, e, d, yon: eu.yon, q_nb: qnb };
+      kestirimKonum.ekle(tNs, n, e, d, eu.yon, c.yuk.q_nb);
       kestirimIz.ekle(n, e, 0.05);
-      if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, performance.now(), kestirimSatirIsle);
+      if (kestirimKuyruk.boyut > 0) kestirimKuyruk.bosalt(kestirimKonum, performance.now(), kestirimSatirIsle, true);
       kirli = true;
     },
     25,
@@ -874,11 +1021,24 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
         gecersizSatir++;
         return;
       }
-      sonMenzilM = rMax;
       const simdi = performance.now();
+      if (sonP360AlimMs > 0) {
+        const dt = simdi - sonP360AlimMs;
+        if (dt > 10 && dt < 2000) p360AralikMs = p360AralikMs * 0.8 + dt * 0.2;
+      }
+      if (sonP360AciGrad !== null) {
+        let fark = Math.abs(y.aci_grad - sonP360AciGrad);
+        if (fark > 200) fark = 400 - fark;
+        if (fark >= 1 && fark <= 10) gozlenenAdimGrad = fark;
+      }
+      sonP360AciGrad = y.aci_grad;
+      sonP360AlimMs = simdi;
+      sonMenzilM = rMax;
+      if (Number.isFinite(y.ses_hizi_mps) && y.ses_hizi_mps > 0) sonSesHiziMps = y.ses_hizi_mps;
       kestirimKuyruk.ekle(tTx, y.aci_grad, rMax, y.ornekler, simdi);
       gercekKuyruk.ekle(tTx, y.aci_grad, rMax, y.ornekler, simdi);
       kuyruklariBosalt(simdi);
+      kirli = true;
     },
     undefined,
     () => {
@@ -897,21 +1057,42 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       const tTx = c.baslik.t_ns;
       izlemeMaxP1dT = geriSarmaDenetle(izlemeMaxP1dT, tTx, kayittan);
       const mesafe = c.yuk.mesafe_m;
-      sonPing1dMesafe = mesafe;
       sonPing1dGuven = c.yuk.guven;
-      if (mesafe === null || !Number.isFinite(mesafe) || mesafe < 0 || (c.yuk.flags & 1) === 0) return;
+      if (mesafe === null || !Number.isFinite(mesafe) || mesafe < 0 || (c.yuk.flags & 1) === 0) {
+        sonPing1dMesafe = null;
+        return;
+      }
+      sonPing1dMesafe = mesafe;
+      sonPing1dAlimMs = performance.now();
+      egikNotuGuncelle();
 
-      if (kestirimKonum.enYakinYaz(tTx, kestirimKonum.eslemeYasSiniriNs(), ping1dPoz)) {
-        const td = tabanDerinligi(ping1dPoz.derinlik, mesafe);
+      if (kestirimKonum.araDegerleYaz(tTx, kestirimKonum.eslemeYasSiniriNs(), ping1dPoz)) {
+        const nokta = ping1dTabanNoktasi3b(
+          ping1dPoz.kuzey,
+          ping1dPoz.dogu,
+          ping1dPoz.derinlik,
+          pozKuaterniyonu(ping1dPoz),
+          ping1dMontaj,
+          mesafe,
+        );
+        const td = nokta?.derinlik ?? tabanDerinligi(ping1dPoz.derinlik, mesafe);
         if (td !== null) {
-          kestirimTabanIz.ekle(ping1dPoz.kuzey, ping1dPoz.dogu, td, 0.25);
+          kestirimTabanIz.ekle(nokta?.kuzey ?? ping1dPoz.kuzey, nokta?.dogu ?? ping1dPoz.dogu, td, 0.25);
           sonKestirimTaban = td;
         }
       }
-      if (gercekKonum.enYakinYaz(tTx, gercekKonum.eslemeYasSiniriNs(), ping1dPoz)) {
-        const td = tabanDerinligi(ping1dPoz.derinlik, mesafe);
+      if (gercekKonum.araDegerleYaz(tTx, gercekKonum.eslemeYasSiniriNs(), ping1dPoz)) {
+        const nokta = ping1dTabanNoktasi3b(
+          ping1dPoz.kuzey,
+          ping1dPoz.dogu,
+          ping1dPoz.derinlik,
+          pozKuaterniyonu(ping1dPoz),
+          ping1dMontaj,
+          mesafe,
+        );
+        const td = nokta?.derinlik ?? tabanDerinligi(ping1dPoz.derinlik, mesafe);
         if (td !== null) {
-          gercekTabanIz.ekle(ping1dPoz.kuzey, ping1dPoz.dogu, td, 0.25);
+          gercekTabanIz.ekle(nokta?.kuzey ?? ping1dPoz.kuzey, nokta?.dogu ?? ping1dPoz.dogu, td, 0.25);
           sonGercekTaban = td;
         }
       }
@@ -929,8 +1110,6 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   function kaynakSec(yeni: KonumKaynagi): void {
     if (konumKaynagi === yeni) return;
     konumKaynagi = yeni;
-    sonKestirimArac = null;
-    sonGercekArac = null;
     btnKestirim.setAttribute('aria-pressed', String(yeni === 'kestirim'));
     btnGercek.setAttribute('aria-pressed', String(yeni === 'gercek'));
     const yolSvg = izLejantSvg.querySelector('path');
@@ -943,16 +1122,31 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   function birlestirmeSec(yeni: BirlestirmeModu): void {
     if (birlestirme === yeni) return;
     birlestirme = yeni;
-    btnEnBuyuk.setAttribute('aria-pressed', String(yeni === 'en_buyuk'));
+    btnMozaik.setAttribute('aria-pressed', String(yeni === 'mozaik'));
     btnOrtalama.setAttribute('aria-pressed', String(yeni === 'ortalama'));
+    btnEnBuyuk.setAttribute('aria-pressed', String(yeni === 'en_buyuk'));
     goruntuTamKirli = true;
     kirli = true;
   }
 
   btnKestirim.addEventListener('click', () => kaynakSec('kestirim'));
   btnGercek.addEventListener('click', () => kaynakSec('gercek'));
-  btnEnBuyuk.addEventListener('click', () => birlestirmeSec('en_buyuk'));
+  btnMozaik.addEventListener('click', () => birlestirmeSec('mozaik'));
   btnOrtalama.addEventListener('click', () => birlestirmeSec('ortalama'));
+  btnEnBuyuk.addEventListener('click', () => birlestirmeSec('en_buyuk'));
+
+  kesmeSec.addEventListener('change', () => {
+    haritaMenzilKesmeM = Number(kesmeSec.value);
+    egikNotuGuncelle();
+    kirli = true;
+  });
+
+  btnEgik.addEventListener('click', () => {
+    egikDuzelt = !egikDuzelt;
+    btnEgik.setAttribute('aria-pressed', String(egikDuzelt));
+    egikNotuGuncelle();
+    kirli = true;
+  });
 
   esikGirdi.addEventListener('input', () => {
     esik = Number(esikGirdi.value);
@@ -969,6 +1163,10 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
 
   kP360.girdi.addEventListener('change', () => {
     gosterPing360 = kP360.girdi.checked;
+    kirli = true;
+  });
+  kHuzme.girdi.addEventListener('change', () => {
+    gosterHuzme = kHuzme.girdi.checked;
     kirli = true;
   });
   kP1d.girdi.addEventListener('change', () => {
@@ -999,6 +1197,10 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     };
     if (!izlemedeMi()) {
       for (const y of yolNoktalari) genislet(y.n, y.e);
+      for (const s of taramaSeritleri) {
+        for (const p of s.noktalar) genislet(p.kuzey, p.dogu);
+      }
+      for (const p of taramaNoktalari) genislet(p.n, p.e);
     }
     const dolu = etkinIzgara().doluSinirlar();
     if (dolu !== null) {
@@ -1078,7 +1280,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     varsayilanGorunumuSifirla(mevcutArac);
   });
   pngIndir.addEventListener('click', () => {
-    ciz();
+    ciz(performance.now());
     const damga = simZamani(simT).replaceAll(':', '-').replaceAll('.', '_');
     const dosyaAdi = `taban-haritasi-${konumKaynagi}-${damga}.png`;
     const indir = (href: string, iptalEt: boolean): void => {
@@ -1125,7 +1327,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     const iz = etkinIzgara();
     const indis = nedHucreIndisi(nn, ee, iz.geometri);
     const deger = indis >= 0 ? iz.hucreDegeri(indis, birlestirme) : -1;
-    const siddetMetni = deger >= 0 ? ` · ${sayi(deger, 0)}` : '';
+    const siddetMetni = deger >= 0 ? ` · ${sayi(u8ToDb(deger), 1)} dB` : '';
     yaz(imlec, `K ${sayi(nn, 1)} D ${sayi(ee, 1)} m${siddetMetni}`);
     if (surukle) {
       if (takipEt && (Math.abs(e.clientX - surukle.x) > 3 || Math.abs(e.clientY - surukle.y) > 3)) {
@@ -1147,7 +1349,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   kanvas.addEventListener('pointercancel', birak);
 
   // ---- Çizim ----
-  function ciz(): void {
+  function ciz(simdiMs: number): void {
     const { g, y, oran } = kanvasBoyutla(kanvas);
     const ctx = kanvas.getContext('2d');
     if (!ctx) return;
@@ -1181,7 +1383,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     ctx.fillStyle = zemin;
     ctx.fillRect(0, 0, G, Y);
 
-    // Ping360 birikim katmanı
+    // Ping360 akustik mozaik katmanı (yumuşak hidrografik görüntüleme)
     if (gosterPing360) {
       izgaraGoruntusunuGuncelle();
       const iz = etkinIzgara();
@@ -1190,23 +1392,24 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       const y0 = Yy(sinir.kuzeyUst);
       const gen = (sinir.doguSag - sinir.doguSol) * s;
       const yuk = (sinir.kuzeyUst - sinir.kuzeyAlt) * s;
-      ctx.imageSmoothingEnabled = false;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(izgaraKanvas, x0, y0, gen, yuk);
-      ctx.strokeStyle = 'rgba(103, 232, 249, 0.18)';
+      ctx.strokeStyle = 'rgba(200, 185, 160, 0.14)';
       ctx.lineWidth = 1;
       ctx.strokeRect(x0 + 0.5, y0 + 0.5, gen, yuk);
     }
 
-    // NED ızgara çizgileri
-    const adim = guzelAdim(80 / s);
+    // NED ızgara çizgileri (düşük opaklıklı hidrografik ızgara)
+    const adim = guzelAdim(84 / s);
     const ince = adim / 5;
     const eSol = gorunum.e - G / 2 / s;
     const eSag = gorunum.e + G / 2 / s;
     const nAlt = gorunum.n - Y / 2 / s;
     const nUst = gorunum.n + Y / 2 / s;
     ctx.lineWidth = 1;
-    if (ince * s > 14) {
-      ctx.strokeStyle = 'rgba(140, 170, 200, 0.045)';
+    if (ince * s > 16) {
+      ctx.strokeStyle = 'rgba(170, 185, 200, 0.035)';
       ctx.beginPath();
       for (let e = Math.ceil(eSol / ince) * ince; e <= eSag; e += ince) {
         ctx.moveTo(Math.round(X(e)) + 0.5, 0);
@@ -1218,7 +1421,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
       }
       ctx.stroke();
     }
-    ctx.strokeStyle = C.izgara;
+    ctx.strokeStyle = 'rgba(170, 190, 210, 0.11)';
     ctx.beginPath();
     for (let e = Math.ceil(eSol / adim) * adim; e <= eSag; e += adim) {
       ctx.moveTo(Math.round(X(e)) + 0.5, 0);
@@ -1232,7 +1435,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
 
     // Eksen etiketleri
     ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
-    ctx.fillStyle = 'rgba(160, 180, 200, 0.5)';
+    ctx.fillStyle = 'rgba(170, 188, 205, 0.48)';
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
     for (let e = Math.ceil(eSol / adim) * adim; e <= eSag; e += adim) {
@@ -1246,7 +1449,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     }
 
     // Orijin
-    ctx.strokeStyle = 'rgba(200, 215, 230, 0.35)';
+    ctx.strokeStyle = 'rgba(200, 215, 230, 0.30)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(X(0) - 6, Yy(0));
@@ -1254,41 +1457,171 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
     ctx.moveTo(X(0), Yy(0) - 6);
     ctx.lineTo(X(0), Yy(0) + 6);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(200, 215, 230, 0.45)';
+    ctx.fillStyle = 'rgba(200, 215, 230, 0.42)';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.fillText('O', X(0) + 4, Yy(0) + 3);
 
-    // Görev yol noktaları (kayıttan izlemede gizlenir)
-    if (gosterYol && !izlemedeMi() && yolNoktalari.length > 0) {
-      ctx.strokeStyle = C.yol;
-      ctx.globalAlpha = 0.55;
-      ctx.setLineDash([2, 4]);
-      ctx.lineWidth = 1.2;
+    // Canlı Ping360 akustik huzme konisi + dışa akan ses dalga cephesi yayı
+    if (gosterHuzme && arac !== null && sonP360AciGrad !== null && sonP360AlimMs > 0 && simdiMs - sonP360AlimMs < 2200) {
+      const [mN, mE] = kuaterniyonDondur(arac.q_nb, ping360Montaj);
+      const sx = X(arac.e + mE);
+      const sy = Yy(arac.n + mN);
+      const dunyaAzimut = arac.yon + gradRadyana(sonP360AciGrad);
+      const gorunenMenzilM =
+        haritaMenzilKesmeM > 0 && sonMenzilM > 0
+          ? Math.min(sonMenzilM, haritaMenzilKesmeM)
+          : sonMenzilM > 0
+            ? sonMenzilM
+            : 22;
+      const koniRPx = gorunenMenzilM * s;
+      const yariKonRad = Math.max(0.032, (gozlenenAdimGrad * Math.PI) / 400 + 0.02);
+      // Canvas açısı: 0 = doğu (+x), +π/2 = güney (+y). Kuzey (azimut=0) = -π/2.
+      const cAci = dunyaAzimut - Math.PI * 0.5;
+      const dr = paletDalgaRengi(aktifPalet);
+
+      // Yumuşak akustik huzme konisi
+      const koniGrad = ctx.createRadialGradient(sx, sy, 2, sx, sy, koniRPx);
+      koniGrad.addColorStop(0, dr.kenar);
+      koniGrad.addColorStop(0.55, dr.koni);
+      koniGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = koniGrad;
       ctx.beginPath();
-      yolNoktalari.forEach((p, i) => (i === 0 ? ctx.moveTo(X(p.e), Yy(p.n)) : ctx.lineTo(X(p.e), Yy(p.n))));
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
-      for (const p of yolNoktalari) {
-        const x = X(p.e);
-        const yy = Yy(p.n);
-        ctx.fillStyle = '#0b1218';
-        ctx.strokeStyle = C.yol;
-        ctx.lineWidth = 1.3;
+      ctx.moveTo(sx, sy);
+      ctx.arc(sx, sy, koniRPx, cAci - yariKonRad, cAci + yariKonRad);
+      ctx.closePath();
+      ctx.fill();
+
+      // Huzme boyunca dışa doğru akan canlı ses dalga cephesi yayı
+      const dalgaSuresi = Math.max(65, Math.min(240, Math.max(p360AralikMs * 0.95, ucusSuresiMs(gorunenMenzilM, sonSesHiziMps) * 3.5)));
+      const faz = dalgaCephesiFazi(simdiMs - sonP360AlimMs, dalgaSuresi);
+      if (faz >= 0) {
+        const dalgaRPx = Math.max(4, faz * koniRPx);
+        ctx.strokeStyle = dr.yay;
+        ctx.lineWidth = 2.0;
         ctx.beginPath();
-        ctx.arc(x, yy, 7.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(sx, sy, dalgaRPx, cAci - yariKonRad * 1.4, cAci + yariKonRad * 1.4);
         ctx.stroke();
-        ctx.fillStyle = C.yol;
-        ctx.font = '600 9.5px ui-monospace, Menlo, Consolas, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(p.no), x, yy + 0.5);
+
+        // İkinci yumuşak akustik yankı halkası (dalganın hemen arkasında)
+        if (dalgaRPx > 10) {
+          ctx.strokeStyle = dr.kenar;
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          ctx.arc(sx, sy, dalgaRPx * 0.86, cAci - yariKonRad * 1.15, cAci + yariKonRad * 1.15);
+          ctx.stroke();
+        }
       }
     }
 
-    // Ping1D taban derinliği katmanı (iz boyunca renkli noktalar)
+    // Görev tarama desenleri (`SCAN_LINES` şeritleri, `SCAN_POINT` istasyonları) ve yol noktaları
+    if (gosterYol && !izlemedeMi()) {
+      // 1) SCAN_LINES hidrografik tarama şeritleri
+      if (taramaSeritleri.length > 0) {
+        ctx.save();
+        for (const serit of taramaSeritleri) {
+          if (serit.noktalar.length < 2) continue;
+          ctx.strokeStyle = 'rgba(242, 200, 118, 0.56)';
+          ctx.lineWidth = 1.35;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          serit.noktalar.forEach((p, idx) => {
+            const px = X(p.dogu);
+            const py = Yy(p.kuzey);
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Başlangıç ve bitiş şerit imleri
+          const ilk = serit.noktalar[0]!;
+          const son = serit.noktalar[serit.noktalar.length - 1]!;
+          ctx.fillStyle = '#0b1218';
+          ctx.strokeStyle = 'rgba(242, 200, 118, 0.85)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(X(ilk.dogu), Yy(ilk.kuzey), 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(242, 200, 118, 0.85)';
+          ctx.font = '600 9.5px ui-monospace, Menlo, Consolas, monospace';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(
+            `TARAMA ${serit.seritSayisi}×${sayi(serit.hatBoyuM, 0)}m · ${sayi(serit.derinlikM, 1)}m`,
+            X(ilk.dogu) + 7,
+            Yy(ilk.kuzey) - 3,
+          );
+
+          ctx.strokeStyle = 'rgba(242, 200, 118, 0.75)';
+          ctx.strokeRect(X(son.dogu) - 3.5, Yy(son.kuzey) - 3.5, 7, 7);
+        }
+        ctx.restore();
+      }
+
+      // 2) SCAN_POINT nokta taraması istasyonları
+      if (taramaNoktalari.length > 0) {
+        ctx.save();
+        for (const sp of taramaNoktalari) {
+          const sx = X(sp.e);
+          const sy = Yy(sp.n);
+          const tolR = Math.max(9, sp.toleransM * s);
+          ctx.strokeStyle = 'rgba(242, 200, 118, 0.65)';
+          ctx.lineWidth = 1.25;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(sx, sy, tolR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(sx - 5, sy);
+          ctx.lineTo(sx + 5, sy);
+          ctx.moveTo(sx, sy - 5);
+          ctx.lineTo(sx, sy + 5);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(242, 200, 118, 0.88)';
+          ctx.font = '600 9.5px ui-monospace, Menlo, Consolas, monospace';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          const sureEt = sp.sureS > 0 ? ` · ${sayi(sp.sureS, 0)}s` : '';
+          ctx.fillText(`360° #${sp.no}${sureEt}`, sx + tolR + 4, sy - 2);
+        }
+        ctx.restore();
+      }
+
+      // 3) Klasik WAYPOINT yol noktaları
+      if (yolNoktalari.length > 0) {
+        ctx.strokeStyle = C.yol;
+        ctx.globalAlpha = 0.5;
+        ctx.setLineDash([2, 4]);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        yolNoktalari.forEach((p, i) => (i === 0 ? ctx.moveTo(X(p.e), Yy(p.n)) : ctx.lineTo(X(p.e), Yy(p.n))));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        for (const p of yolNoktalari) {
+          const x = X(p.e);
+          const yy = Yy(p.n);
+          ctx.fillStyle = '#0b1218';
+          ctx.strokeStyle = C.yol;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(x, yy, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = C.yol;
+          ctx.font = '600 9.5px ui-monospace, Menlo, Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(p.no), x, yy + 0.5);
+        }
+      }
+    }
+
+    // Ping1D taban derinliği katmanı (iz boyunca renkli batimetri şeridi)
     const tabanIzi = etkinTabanIzi();
     if (gosterPing1d && tabanIzi.boyut > 0) {
       let dMin = tabanIzi.enAzDerinlik;
@@ -1375,7 +1708,7 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
         ctx.shadowBlur = 5;
         ctx.fill();
         ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.88)';
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.restore();
@@ -1481,18 +1814,20 @@ export function kur(kapsayici: HTMLElement, bagimliliklar: SonarHaritaBagimlilik
   let sonBilgi = 0;
   const dongu = (t: number): void => {
     requestAnimationFrame(dongu);
+    const simdi = performance.now();
     if (kestirimKuyruk.boyut > 0 || gercekKuyruk.boyut > 0) {
-      kuyruklariBosalt(performance.now());
+      kuyruklariBosalt(simdi);
     }
     if (document.hidden) return;
     if (t - sonBilgi > 250) {
       sonBilgi = t;
       bilgiGuncelle();
     }
-    if (donduruldu || !kirli || t - sonCizim < 33) return;
+    const dalgaSuruyor = gosterHuzme && sonP360AlimMs > 0 && simdi - sonP360AlimMs < 260;
+    if (donduruldu || (!kirli && !dalgaSuruyor) || t - sonCizim < 33) return;
     sonCizim = t;
     kirli = false;
-    ciz();
+    ciz(simdi);
   };
   requestAnimationFrame(dongu);
   new ResizeObserver(() => {
