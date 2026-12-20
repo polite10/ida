@@ -1,17 +1,18 @@
-// Panel 4 — Sonar (W6-sonar-birlesik): Ping360 kutupsal tarama, birikimli
-// taban haritası ve Ping1D profesyonel eko şeridi (echogram + A-kapsamı +
-// renk çubuğu + okuma sütunu). Yalnız gösterim: hiçbir komut göndermez;
-// hedef algılama, sınıflandırma ya da izleme yapmaz.
+// Panel 04 — Sonar: Gerçekçi su altı akustik görüntüleme sonarı (360° / ±75° FLS / 180°),
+// canlı ses sinyali gelişi dalga biçimi (A-Scan), hidrografik taban haritalandırma mozaiği
+// ve Ping1D dikey iskandil eko şeridi.
+//
+// K34/K35/K50: %100 YALNIZ GÖSTERİMDİR (salt okunur). Hiçbir komut göndermez; hedef
+// algılama, sınıflandırma, otomatik izleme ya da kilitlenme yapmaz.
+// K53: Tüm akustik görünümler mevcut Panel 04 (`sonar.html`) içinde yaşar.
 //
 // Ping360 menzili A3 §3.4 formülüyle hesaplanır:
 //   r_i = c · (2i + 1) · ornek_periyodu · 25 ns / 4,  c = ses_hizi_mps.
-// Ping1D yükü (`yuk_ping1d`) profilin tarama penceresini taşımaz; eko şeridi
-// simülatörün otomatik menzil kuralını (`sim/sonar/src/sonar_kumesi.cpp:762-769, 866-885`)
-// izleyerek her pingin penceresini önceki pingin sonucundan kestirir (`ping1dPencereIlerle`).
+// Akustik dB ölçeği simülatörle uyumludur: u8 ∈ [0, 255] ↔ [-95 dB, -15 dB].
 
 import { BAYRAK, kayittanMi } from '../a3/cerceve';
 import { YUKLER } from '../a3/katalog';
-import { saniye, sayi, simZamani, tamsayi } from '../ortak/bicim';
+import { euler, isaretli, saniye, sayi, simZamani, tamsayi } from '../ortak/bicim';
 import { el, kanvasBoyutla, kart, renk, yaz } from '../ortak/dom';
 import { panelBaslat } from '../ortak/kabuk';
 import { kaynakIsareti } from '../ortak/kaynak';
@@ -44,6 +45,7 @@ import {
   sutunGeriS,
   sutunMerkezX,
   VARSAYILAN_PROFIL_MENZIL_M,
+  VARSAYILAN_SONAR_PALETI,
   zamanCentikAdimi,
   zamanSutunu,
   type EkoOlcekKipi,
@@ -53,21 +55,48 @@ import {
   type ZamanPenceresiS,
 } from './sonar-eko-hesap';
 import { kur as tabanHaritasiKur } from './sonar-harita';
-import { menzilHalkalari, ping360Menzil } from './sonar-hesap';
+import {
+  aciSar2Pi,
+  aciSarPi,
+  aScanZamanCentikleri,
+  dalgaCephesiFazi,
+  egikMenzilZemin,
+  ekrandanKutupsala,
+  menzilHalkalari,
+  PING360_ADIM_SAYISI,
+  PING360_DB_MAX,
+  PING360_DB_MIN,
+  Ping360IsinTamponu,
+  ping360Menzil,
+  ping360SiddetLut,
+  polarGeometriHesapla,
+  PolarPikselTablosu,
+  u8ToDb,
+  ucusSuresiMs,
+  zeminMenzildenEgik,
+  type PolarGeometri,
+  type SonarGorunumKipi,
+  type SonarMenzilZoom,
+  type SonarStabilizasyon,
+} from './sonar-hesap';
 
-const KUTUP_R = 400; // Ping360 kutupsal görüntü yarıçapı (piksel, iç arabellek)
-const KUTUP_KENAR = KUTUP_R * 2;
-const SELALE_GEN = 900; // Şelale iç tuval genişliği (sütun)
-const SELALE_YUK = 256; // Şelale iç tuval yüksekliği (satır)
+const SELALE_GEN = 900;
+const SELALE_YUK = 256;
+const ASCAN_TEPE_N = 256;
 const GERI_SARMA_ESIGI_NS = 500_000_000n;
+const FLS_SIN75 = Math.sin((75 * Math.PI) / 180);
 
 // Çizim döngüsünde dizi ayırmamak için önceden ayrılmış sabitler.
 const KESIK_YOK: number[] = [];
 const KESIK_ARAC: number[] = [4, 3];
 const KESIK_TABAN: number[] = [4, 4];
 const KESIK_KISA: number[] = [3, 3];
+const KESIK_NADIR: number[] = [4, 4];
 const BAR_ETIKET_UZUN = [255, 192, 128, 64, 0] as const;
 const BAR_ETIKET_KISA = [255, 128, 0] as const;
+const DB_ETIKETLER = [-15, -35, -55, -75, -95] as const;
+const ASCAN_DB_ETIKET = [-15, -55, -95] as const;
+const PALET_SIRASI: readonly EkoPaletAdi[] = ['kehribar', 'derin_siyan', 'termal', 'iskandil', 'gri'];
 
 /** `calistirma/durum.durum` enum değerleri (A3 Tablo 4.7a; katalogdan). */
 const DURUM_KODU = (ad: string): number => {
@@ -116,7 +145,6 @@ class HizIzleyici {
     if (this.adet < this.zamanlar.length) this.adet++;
   }
 
-  /** Son `pencereMs` içindeki olay hızı (Hz); hiç yoksa 0. */
   hizHz(simdiMs: number, pencereMs = 2000): number {
     const sinir = simdiMs - pencereMs;
     let say = 0;
@@ -126,7 +154,6 @@ class HizIzleyici {
     return say / (pencereMs / 1000);
   }
 
-  /** Gözlenen medyan aralık (ms); henüz yoksa 0. */
   medyanAralikMs(): number {
     const n = this.aAdet;
     if (n === 0) return 0;
@@ -160,6 +187,87 @@ function zamanEtiketi(geriS: number): string {
   return `−${geriS} s`;
 }
 
+function akustikVurgu(palet: EkoPaletAdi): {
+  koniIc: string;
+  koniDis: string;
+  dalga: string;
+  dalgaIz: string;
+  zarfDolguUst: string;
+  zarfDolguAlt: string;
+  zarfCizgi: string;
+  rfDalga: string;
+  tepe: string;
+  tx: string;
+} {
+  switch (palet) {
+    case 'kehribar':
+      return {
+        koniIc: 'rgba(248, 198, 86, 0.16)',
+        koniDis: 'rgba(248, 198, 86, 0.02)',
+        dalga: 'rgba(255, 240, 190, 0.85)',
+        dalgaIz: 'rgba(242, 174, 52, 0.28)',
+        zarfDolguUst: 'rgba(242, 168, 48, 0.30)',
+        zarfDolguAlt: 'rgba(86, 40, 10, 0.05)',
+        zarfCizgi: 'rgba(255, 224, 146, 0.92)',
+        rfDalga: 'rgba(252, 196, 84, 0.72)',
+        tepe: 'rgba(255, 238, 186, 0.42)',
+        tx: 'rgba(255, 244, 210, 0.92)',
+      };
+    case 'termal':
+      return {
+        koniIc: 'rgba(248, 160, 48, 0.16)',
+        koniDis: 'rgba(206, 68, 56, 0.02)',
+        dalga: 'rgba(255, 242, 195, 0.85)',
+        dalgaIz: 'rgba(240, 120, 48, 0.28)',
+        zarfDolguUst: 'rgba(235, 118, 56, 0.30)',
+        zarfDolguAlt: 'rgba(88, 22, 74, 0.06)',
+        zarfCizgi: 'rgba(255, 220, 140, 0.92)',
+        rfDalga: 'rgba(248, 152, 66, 0.74)',
+        tepe: 'rgba(254, 235, 178, 0.40)',
+        tx: 'rgba(255, 242, 200, 0.92)',
+      };
+    case 'derin_siyan':
+      return {
+        koniIc: 'rgba(102, 214, 216, 0.15)',
+        koniDis: 'rgba(22, 136, 158, 0.02)',
+        dalga: 'rgba(216, 252, 252, 0.84)',
+        dalgaIz: 'rgba(66, 192, 206, 0.26)',
+        zarfDolguUst: 'rgba(54, 188, 202, 0.28)',
+        zarfDolguAlt: 'rgba(10, 56, 82, 0.06)',
+        zarfCizgi: 'rgba(182, 244, 244, 0.90)',
+        rfDalga: 'rgba(104, 218, 222, 0.72)',
+        tepe: 'rgba(206, 248, 248, 0.38)',
+        tx: 'rgba(230, 252, 255, 0.92)',
+      };
+    case 'gri':
+      return {
+        koniIc: 'rgba(225, 228, 226, 0.13)',
+        koniDis: 'rgba(180, 184, 182, 0.02)',
+        dalga: 'rgba(252, 252, 248, 0.80)',
+        dalgaIz: 'rgba(204, 208, 204, 0.24)',
+        zarfDolguUst: 'rgba(206, 210, 206, 0.24)',
+        zarfDolguAlt: 'rgba(60, 64, 66, 0.05)',
+        zarfCizgi: 'rgba(244, 246, 242, 0.88)',
+        rfDalga: 'rgba(210, 214, 210, 0.68)',
+        tepe: 'rgba(242, 244, 240, 0.36)',
+        tx: 'rgba(255, 255, 252, 0.90)',
+      };
+    default:
+      return {
+        koniIc: 'rgba(103, 232, 249, 0.14)',
+        koniDis: 'rgba(30, 168, 112, 0.02)',
+        dalga: 'rgba(226, 250, 255, 0.82)',
+        dalgaIz: 'rgba(84, 204, 220, 0.26)',
+        zarfDolguUst: 'rgba(66, 194, 168, 0.28)',
+        zarfDolguAlt: 'rgba(14, 58, 128, 0.06)',
+        zarfCizgi: 'rgba(176, 242, 250, 0.90)',
+        rfDalga: 'rgba(103, 224, 216, 0.72)',
+        tepe: 'rgba(238, 222, 112, 0.42)',
+        tx: 'rgba(240, 250, 255, 0.90)',
+      };
+  }
+}
+
 function kucukOkuma(etiket: string, birim = ''): {
   kok: HTMLElement;
   degerEl: HTMLElement;
@@ -182,6 +290,12 @@ function kucukOkuma(etiket: string, birim = ''): {
       degerEl.classList.toggle('gecersiz-deger', sinif === 'gecersiz-deger');
     },
   };
+}
+
+function paletSecenekleri(secili: EkoPaletAdi): HTMLOptionElement[] {
+  return PALET_SIRASI.map((ad) =>
+    el('option', { value: ad, selected: ad === secili }, PALET_ADLARI[ad]),
+  );
 }
 
 panelBaslat(
@@ -209,7 +323,7 @@ panelBaslat(
     };
     const ZEMIN_U32 = cssRenkU32(C.zemin);
 
-    // ---- Ortak rozetler ve kart başlıkları ----
+    // ---- Ortak rozetler ----
     const p360Kaynak = kaynakIsareti();
     const haritaKaynak = kaynakIsareti();
     const p1dKaynak = kaynakIsareti();
@@ -228,18 +342,100 @@ panelBaslat(
       else if (p360KaynakDurum === 'yok' || p1dKaynakDurum === 'yok') okKaynak.yok();
     };
 
-    // ---- Kart 1: Ping360 kutupsal tarama ----
-    const p360Cip = el('span', { class: 'kart-not sabit' }, '—');
-    const p360Kart = kart('Ping360 · kutupsal tarama', p360Kaynak.cip, p360VeriYokCip, p360Cip);
-    const p360Kanvas = el('canvas', { 'aria-label': 'Ping360 kutupsal tarama görüntüsü' });
-    p360Kart.govde.classList.add('sifir', 'sonar-tuval');
-    p360Kart.govde.append(p360Kanvas);
-
-    // ---- Kart 2: Taban haritası (bileşen) ----
-    const haritaCip = el('span', { class: 'kart-not sabit' }, '—');
-    const haritaKart = kart('Taban haritası', haritaKaynak.cip, haritaVeriYokCip, haritaCip);
-    let aktifPalet: EkoPaletAdi = 'iskandil';
+    // ---- Ortak akustik palet (varsayılan: Kehribar / Oculus) ----
+    let aktifPalet: EkoPaletAdi = VARSAYILAN_SONAR_PALETI;
     let aktifLut = paletRgbaLut(aktifPalet);
+
+    // ---- Kart 1: Ping360 · Akustik Görüntüleme Sonarı + Canlı A-Scan ----
+    const p360Cip = el('span', { class: 'kart-not sabit' }, '—');
+    const p360Kart = kart('Ping360 · Akustik Görüntüleme', p360Kaynak.cip, p360VeriYokCip, p360Cip);
+
+    const btnKip360 = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'true', title: '360° tam akustik tarama' }, '360°');
+    const btnKipFls = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'false', title: '±75° İleri Bakan Su Altı Yelpaze Sonarı (FLS)' }, '±75° FLS');
+    const btnKip180 = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'false', title: '180° ileri akustik yarım daire' }, '180°');
+
+    const btnStabPruva = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'true', title: 'Pruva-Yukarı (dönüş telafili)' }, 'Pruva ↑');
+    const btnStabKuzey = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'false', title: 'Kuzey-Yukarı (dünya sabitli)' }, 'Kuzey ↑');
+
+    const zoomSec = el(
+      'select',
+      { class: 'sonar-secici', 'aria-label': 'Akustik gösterim menzili', title: 'Dijital gösterim menzili (zoom)' },
+      el('option', { value: '10' }, '10 m'),
+      el('option', { value: '15' }, '15 m'),
+      el('option', { value: '25', selected: true }, '25 m'),
+      el('option', { value: '0' }, 'Tam'),
+    );
+
+    const btnP360Egik = el(
+      'button',
+      {
+        class: 'dugme sonar-kucuk',
+        type: 'button',
+        'aria-pressed': 'false',
+        title: 'Ping1D irtifasıyla eğik menzili zemin izdüşümüne çevir (r_zemin = √(r²−h²))',
+      },
+      'Eğik düzelt',
+    );
+
+    const p360PaletSec = el(
+      'select',
+      { class: 'sonar-secici', 'aria-label': 'Akustik renk paleti', title: 'Denizcilik sonar renk paleti (tüm panellerle eşzamanlı)' },
+      ...paletSecenekleri(aktifPalet),
+    );
+
+    // Ping360 bağımsız görüntü işleme açılır penceresi (Kazanç dB / Eşik / Kontrast γ)
+    const p360KazancGirdi = el('input', { type: 'range', min: '-24', max: '30', step: '1', value: '0', 'aria-label': 'Ping360 akustik kazanç (dB)' });
+    const p360KazancDeger = el('span', { class: 'sabit' }, '0 dB');
+    const p360EsikGirdi = el('input', { type: 'range', min: '0', max: '180', step: '1', value: '0', 'aria-label': 'Ping360 gürültü eşiği' });
+    const p360EsikDeger = el('span', { class: 'sabit' }, '0');
+    const p360GammaGirdi = el('input', { type: 'range', min: '0.40', max: '2.20', step: '0.05', value: '0.90', 'aria-label': 'Ping360 kontrast (gamma)' });
+    const p360GammaDeger = el('span', { class: 'sabit' }, '0,90');
+
+    const p360GoruntuAcilir = el(
+      'details',
+      { class: 'sonar-acilir' },
+      el('summary', { class: 'dugme sonar-kucuk' }, 'Görüntü ▾'),
+      el(
+        'div',
+        { class: 'sonar-acilir-menu sonar-acilir-dar sonar-acilir-sag yuzen' },
+        el('span', { class: 'etiket' }, 'Ping360 işleme (salt gösterim)'),
+        el('label', { class: 'sh-kaydirici' }, el('span', { class: 'sh-kaydirici-ust' }, el('span', null, 'Kazanç'), p360KazancDeger), p360KazancGirdi),
+        el('label', { class: 'sh-kaydirici' }, el('span', { class: 'sh-kaydirici-ust' }, el('span', null, 'Eşik'), p360EsikDeger), p360EsikGirdi),
+        el('label', { class: 'sh-kaydirici' }, el('span', { class: 'sh-kaydirici-ust' }, el('span', null, 'Kontrast (γ)'), p360GammaDeger), p360GammaGirdi),
+      ),
+    );
+
+    document.addEventListener('pointerdown', (e) => {
+      const hedef = e.target as Node | null;
+      if (p360GoruntuAcilir.open && hedef !== null && !p360GoruntuAcilir.contains(hedef)) {
+        p360GoruntuAcilir.open = false;
+      }
+    });
+
+    const p360AracCubugu = el(
+      'div',
+      { class: 'sonar-p360-arac' },
+      el('div', { class: 'dugme-grubu' }, btnKip360, btnKipFls, btnKip180),
+      el('div', { class: 'dugme-grubu' }, btnStabPruva, btnStabKuzey),
+      zoomSec,
+      btnP360Egik,
+      p360PaletSec,
+      p360GoruntuAcilir,
+    );
+
+    const p360Kanvas = el('canvas', { class: 'sonar-akustik-kanvas', 'aria-label': 'Ping360 su altı akustik görüntüleme sonarı' });
+    const p360ImlecHud = el('div', { class: 'sonar-p360-hud yuzen sabit', hidden: true }, '');
+    const p360TuvalSar = el('div', { class: 'sonar-tuval sonar-p360-tuval' }, p360Kanvas, p360ImlecHud);
+
+    const aScanKanvas = el('canvas', { class: 'sonar-ascan-kanvas', 'aria-label': 'Canlı ses sinyali gelişi A-Scan dalga biçimi' });
+    const aScanSar = el('div', { class: 'sonar-ascan-sar' }, aScanKanvas);
+
+    p360Kart.govde.classList.add('sifir', 'sonar-p360-govde');
+    p360Kart.govde.append(p360AracCubugu, p360TuvalSar, aScanSar);
+
+    // ---- Kart 2: Hidrografik Taban Haritası Mozaiği ----
+    const haritaCip = el('span', { class: 'kart-not sabit' }, '—');
+    const haritaKart = kart('Taban Haritası · Hidrografik Mozaik', haritaKaynak.cip, haritaVeriYokCip, haritaCip);
     const tabanHaritasi = tabanHaritasiKur(haritaKart.govde, {
       baglanti: b,
       baslikNot: haritaCip,
@@ -247,13 +443,12 @@ panelBaslat(
       palet: aktifPalet,
     });
 
-    // ---- Kart 3: Ping1D · eko şeridi ----
+    // ---- Kart 3: Ping1D · Dikey İskandil & Eko Şeridi ----
     const p1dCip = el('span', { class: 'kart-not sabit' }, '—');
-    const p1dKart = kart('Ping1D · eko şeridi', p1dKaynak.cip, p1dVeriYokCip, p1dDondurCip, p1dCip);
+    const p1dKart = kart('Ping1D · Dikey İskandil & Eko Şeridi', p1dKaynak.cip, p1dVeriYokCip, p1dDondurCip, p1dCip);
     p1dKart.bas.title =
       'A3 sonar/ping1d kanalı tarama penceresini taşımaz; profil menzili önceki pingin sonucundan simülatörün otomatik menzil kuralıyla kestirilir.';
 
-    // Eko şeridi görüntü denetimleri (yalnız görünümü etkiler)
     const btnMenzil = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'true', title: 'Dikey eksen: dönüştürücüye göre menzil' }, 'Menzil');
     const btnDerinlik = el('button', { class: 'dugme sonar-kucuk', type: 'button', 'aria-pressed': 'false', title: 'Dikey eksen: su yüzeyine göre derinlik (araç derinliği eklenir)' }, 'Derinlik');
 
@@ -276,10 +471,8 @@ panelBaslat(
     );
     const paletSec = el(
       'select',
-      { class: 'sonar-secici', 'aria-label': 'Renk paleti', title: 'Sonar renk paleti' },
-      el('option', { value: 'iskandil', selected: true }, PALET_ADLARI.iskandil),
-      el('option', { value: 'kehribar' }, PALET_ADLARI.kehribar),
-      el('option', { value: 'gri' }, PALET_ADLARI.gri),
+      { class: 'sonar-secici', 'aria-label': 'Renk paleti', title: 'Sonar renk paleti (tüm panellerle eşzamanlı)' },
+      ...paletSecenekleri(aktifPalet),
     );
     const kazancGirdi = el('input', { type: 'range', min: '0.5', max: '3', step: '0.1', value: '1', class: 'sonar-kaydirici', 'aria-label': 'Eko kazancı' });
     const kazancDeger = el('span', { class: 'sabit sonar-deger-not' }, '1,0×');
@@ -306,8 +499,8 @@ panelBaslat(
     p1dKart.govde.classList.add('sifir', 'sonar-eko-govde');
     p1dKart.govde.append(ekoDenetim, p1dTuvalSar);
 
-    // ---- Kart 4: Okuma sütunu ----
-    const okKart = kart('Okumalar', okKaynak.cip);
+    // ---- Kart 4: Okuma sütunu (Ping1D ve Ping360 alanları doğru ayrılmış) ----
+    const okKart = kart('Akustik Okumalar', okKaynak.cip);
     okKart.kok.classList.add('sonar-okuma-kart');
 
     const heroMesafeSayi = el('span', { class: 'yok' }, '—');
@@ -317,16 +510,13 @@ panelBaslat(
     const guvenSayi = el('span', { class: 'sabit yok' }, '—');
 
     const oPingHizi = kucukOkuma('Ping hızı', 'Hz');
-    const oSesHizi = kucukOkuma('Ses hızı', 'm/s');
-    oSesHizi.kok.title = 'Simülatörün nominal ortam ses hızı (sonar/ping360 kanalından)';
-    const oFrekans = kucukOkuma('Frekans', 'kHz');
-    oFrekans.kok.title = 'Ping360 darbe frekansı (yuk_ping1d frekans alanı taşımaz)';
-    const oDarbe = kucukOkuma('Darbe', 'µs');
-    oDarbe.kok.title = 'Ping360 darbe süresi (yuk_ping1d darbe alanı taşımaz)';
+    const oP1dPencere = kucukOkuma('Tarama penc.', 'm');
+    oP1dPencere.kok.title = 'Ping1D kestirilen otomatik tarama penceresi (m)';
 
     const p1dOkumaBlok = el(
       'div',
       { class: 'sonar-p1d-blok' },
+      el('span', { class: 'etiket sonar-blok-baslik' }, 'Ping1D · Dikey İskandil'),
       el(
         'div',
         { class: 'sonar-hero' },
@@ -351,26 +541,48 @@ panelBaslat(
         el('div', { class: 'sonar-guven-iz' }, guvenDolgu),
         guvenSayi,
       ),
-      el('div', { class: 'sonar-mini-izgara' }, oPingHizi.kok, oSesHizi.kok, oFrekans.kok, oDarbe.kok),
+      el('div', { class: 'sonar-mini-izgara' }, oPingHizi.kok, oP1dPencere.kok),
     );
 
+    // Ping360 bloğu: Açı, Menzil, Frekans (750 kHz), Darbe (222 µs), Ses hızı, Satır hızı + Düşen/geçersiz
     const oAci = kucukOkuma('Açı', '°');
     const oMenzil = kucukOkuma('Menzil', 'm');
+    const oFrekans = kucukOkuma('Frekans', 'kHz');
+    oFrekans.kok.title = 'Ping360 akustik taşıyıcı frekansı (sonar/ping360)';
+    const oDarbe = kucukOkuma('Darbe', 'µs');
+    oDarbe.kok.title = 'Ping360 darbe süresi (sonar/ping360)';
+    const oSesHizi = kucukOkuma('Ses hızı', 'm/s');
+    oSesHizi.kok.title = 'Nominal su altı ses hızı (sonar/ping360)';
     const oSatirHizi = kucukOkuma('Satır hızı', 'Hz');
-    const oDusenGecersiz = kucukOkuma('Düşen / geç.');
-    oDusenGecersiz.ayarla('0 / 0');
+    const oDusenDeger = el('span', { class: 'sabit' }, '0 / 0');
+    const oDusenSatir = el(
+      'div',
+      { class: 'sonar-dusen-satir' },
+      el('span', { class: 'etiket' }, 'Düşen / geçersiz'),
+      oDusenDeger,
+    );
 
     const p360OkumaBlok = el(
       'div',
       { class: 'sonar-p360-blok' },
-      el('span', { class: 'etiket sonar-blok-baslik' }, 'Ping360'),
-      el('div', { class: 'sonar-mini-izgara' }, oAci.kok, oMenzil.kok, oSatirHizi.kok, oDusenGecersiz.kok),
+      el('span', { class: 'etiket sonar-blok-baslik' }, 'Ping360 · Akustik Tarama'),
+      el(
+        'div',
+        { class: 'sonar-mini-izgara sonar-mini-izgara-3' },
+        oAci.kok,
+        oMenzil.kok,
+        oFrekans.kok,
+        oDarbe.kok,
+        oSesHizi.kok,
+        oSatirHizi.kok,
+      ),
+      oDusenSatir,
     );
 
     okKart.govde.classList.add('sonar-okuma-govde');
     okKart.govde.append(p1dOkumaBlok, p360OkumaBlok);
 
-    // ---- Ana yerleşim: üst iki eşit kare kart, alt tam genişlik eko şeridi + okuma sütunu ----
+    // ---- Ana yerleşim: üst iki eşit kart, alt eko şeridi + okuma sütunu ----
     icerik.append(
       el(
         'div',
@@ -380,7 +592,7 @@ panelBaslat(
       ),
     );
 
-    // ---- Ortak çalıştırma / araç derinliği durumu ----
+    // ---- Ortak çalıştırma / araç derinliği & yönelimi durumu ----
     let calismaDurum = -1;
     let izlemeOynuyor = false;
     let sonIzlemeDurumTNs: bigint | null = null;
@@ -395,44 +607,56 @@ panelBaslat(
 
     let kartDerinlikM = Number.NaN;
     let fizikDerinlikM = Number.NaN;
+    let kartPruvaRad = Number.NaN;
+    let fizikPruvaRad = Number.NaN;
+
     const etkinAracDerinlikM = (): number =>
       Number.isFinite(kartDerinlikM) ? kartDerinlikM : Number.isFinite(fizikDerinlikM) ? fizikDerinlikM : Number.NaN;
-    const derinlikleriSifirla = (): void => {
+    const etkinAracPruvaRad = (): number =>
+      Number.isFinite(kartPruvaRad) ? kartPruvaRad : Number.isFinite(fizikPruvaRad) ? fizikPruvaRad : 0;
+    const aracDurumunuSifirla = (): void => {
       kartDerinlikM = Number.NaN;
       fizikDerinlikM = Number.NaN;
+      kartPruvaRad = Number.NaN;
+      fizikPruvaRad = Number.NaN;
     };
 
-    // ---- Ping360 arabelleği ve durumu ----
-    const kutup = document.createElement('canvas');
-    kutup.width = kutup.height = KUTUP_KENAR;
-    const kutupCtx = kutup.getContext('2d')!;
-    const kutupGoruntu = kutupCtx.createImageData(KUTUP_KENAR, KUTUP_KENAR);
-    const kutupPiksel = new Uint32Array(kutupGoruntu.data.buffer);
-    const kutupHam = new Uint8Array(KUTUP_KENAR * KUTUP_KENAR);
-    const kutupDaireMaske = new Uint8Array(KUTUP_KENAR * KUTUP_KENAR);
-    for (let yy = 0; yy < KUTUP_KENAR; yy++) {
-      for (let xx = 0; xx < KUTUP_KENAR; xx++) {
-        const icinde = (xx - KUTUP_R) ** 2 + (yy - KUTUP_R) ** 2 <= KUTUP_R * KUTUP_R;
-        const idx = yy * KUTUP_KENAR + xx;
-        kutupDaireMaske[idx] = icinde ? 1 : 0;
-        kutupPiksel[idx] = icinde ? aktifLut[0]! : 0;
-      }
-    }
-    kutupCtx.putImageData(kutupGoruntu, 0, 0);
+    // ---- Ping360 dönüş telafili 400-ışınlık akustik tampon & işleme durumu ----
+    const isinTamponu = new Ping360IsinTamponu();
+    const polarTablo = new PolarPikselTablosu();
+    const polarArabellek = document.createElement('canvas');
+    let polarCtx = polarArabellek.getContext('2d')!;
+    let polarGoruntu: ImageData | null = null;
+    let polarPiksel = new Uint32Array(0);
+
+    let gorunumKipi: SonarGorunumKipi = 'tam360';
+    let stabilizasyon: SonarStabilizasyon = 'pruva';
+    let menzilZoom: SonarMenzilZoom = 25;
+    let p360EgikDuzelt = false;
+    let p360KazancDb = 0;
+    let p360EsikU8 = 0;
+    let p360Gamma = 0.9;
+    const p360SiddetLut = ping360SiddetLut(p360KazancDb, p360EsikU8, p360Gamma);
 
     let menzilM = 0;
-    let sonAci: number | null = null;
-    let kutupKirli = true;
-    let eslem: Int16Array | null = null;
-    let eslemAnahtar = '';
     let p360SatirSayisi = 0;
     let p360Dusen = 0;
     let p360Gecersiz = 0;
     const p360Hiz = new HizIzleyici(256);
     let p360BeklemeGecenMs = 0;
     let p360VeriGeldi = false;
+    let kutupKirli = true;
 
-    // Ping360 çizim önbellekleri (döngüde dizi/gradyan ayırmaz)
+    // A-Scan tepe tutma ve imleç durumu
+    const aScanTepe = new Float32Array(ASCAN_TEPE_N);
+    let aScanSonCizimMs = performance.now();
+    let aScanTasiyiciFaz = 0;
+    let p360Imlec: { px: number; py: number } | null = null;
+    let aScanImlec: { px: number; py: number } | null = null;
+    let sonPolarGeo: PolarGeometri = polarGeometriHesapla(400, 300, 'tam360');
+    const sonAScanDuzen = { sol: 44, gen: 200, ust: 16, yuk: 72 };
+
+    // Gradyan ve menzil halkası önbellekleri
     let sonP360HalkaMenzil = -1;
     let sonP360Halkalar: readonly number[] = [];
     let p360BarGrad: CanvasGradient | null = null;
@@ -440,25 +664,31 @@ panelBaslat(
     let p360BarY = -1;
     let p360BarYuk = -1;
 
-    function kutupYenidenRenklendir(): void {
-      for (let i = 0; i < kutupPiksel.length; i++) {
-        kutupPiksel[i] = kutupDaireMaske[i]! === 1 ? aktifLut[kutupHam[i]!]! : 0;
+    function etkinGosterimMenzilM(): number {
+      if (menzilZoom > 0) return menzilZoom;
+      return menzilM > 0 ? menzilM : 25;
+    }
+
+    function etkinNadirIrtifaM(): number {
+      if (p1dSonGecerli && p1dSonMesafeM !== null && Number.isFinite(p1dSonMesafeM) && p1dSonMesafeM > 0.25) {
+        return p1dSonMesafeM;
       }
-      kutupCtx.putImageData(kutupGoruntu, 0, 0);
-      kutupKirli = true;
+      return 0;
+    }
+
+    function etkinDalgaSuresiMs(gosterimM: number, sesHizi: number): number {
+      const medyan = p360Hiz.medyanAralikMs();
+      const gercekUcus = ucusSuresiMs(gosterimM, sesHizi);
+      const hedef = Math.max(medyan > 0 ? medyan * 0.95 : 90, gercekUcus * 3.8);
+      return Math.max(65, Math.min(250, hedef));
     }
 
     function kutupTemizle(): void {
-      kutupHam.fill(0);
-      for (let i = 0; i < kutupPiksel.length; i++) {
-        kutupPiksel[i] = kutupDaireMaske[i]! === 1 ? aktifLut[0]! : 0;
-      }
-      kutupCtx.putImageData(kutupGoruntu, 0, 0);
-      sonAci = null;
+      isinTamponu.temizle();
+      aScanTepe.fill(0);
       menzilM = 0;
       sonP360HalkaMenzil = -1;
       sonP360Halkalar = [];
-      eslemAnahtar = '';
       p360SatirSayisi = 0;
       p360Dusen = 0;
       p360Gecersiz = 0;
@@ -474,10 +704,11 @@ panelBaslat(
       oAci.ayarla('—');
       oMenzil.ayarla('—');
       oSatirHizi.ayarla('—');
-      oDusenGecersiz.ayarla('0 / 0');
       oFrekans.ayarla('—');
       oDarbe.ayarla('—');
       oSesHizi.ayarla('—');
+      yaz(oDusenDeger, '0 / 0');
+      oDusenDeger.classList.remove('gecersiz-deger');
     }
 
     // ---- Ping1D eko şeridi durumu ve önceden ayrılmış tamponlar ----
@@ -497,14 +728,12 @@ panelBaslat(
     tamPiksel.fill(ZEMIN_U32);
     selaleCtx.putImageData(tamGoruntu, 0, 0);
 
-    // Sütun ↔ ping eşlemesi (şelale çizimi, taban izi ve imleç aynı haritayı kullanır).
     const sutunPingIndisi = new Int32Array(SELALE_GEN);
     const sutunPingNo = new Int32Array(SELALE_GEN);
     const sutunPingZamanS = new Float64Array(SELALE_GEN);
     sutunPingIndisi.fill(-1);
     sutunPingNo.fill(-1);
 
-    // Çizim döngüsünde ayırmasız önbellekli yol tamponları ve gradyan/çentik önbellekleri.
     const aracX = new Float32Array(SELALE_GEN);
     const aracY = new Float32Array(SELALE_GEN);
     const aracBasla = new Uint8Array(SELALE_GEN);
@@ -543,7 +772,6 @@ panelBaslat(
     let esik = 0;
     let donduruldu = false;
 
-    // Dondurulmuş anlık görüntü (fare hareketi ve palet/ölçek değişimi bu veriyi kullanır).
     let donukSagSutunNo = -1;
     let donukSagKenarTS = 0;
     let donukVeriYok = false;
@@ -553,9 +781,9 @@ panelBaslat(
     let donukSonGecerli = false;
 
     let sonrakiProfilMenzilM = VARSAYILAN_PROFIL_MENZIL_M;
-    let sagSutunNo = -1; // tek yönde ilerleyen sağ kenar mutlak sütun numarası
-    let sagKenarTS = 0; // şelalenin sağ kenarının sim zamanı (s)
-    let sonYazilanSutunNo = -1; // şelaleye yazılan son sıralı pingin mutlak sütun numarası
+    let sagSutunNo = -1;
+    let sagKenarTS = 0;
+    let sonYazilanSutunNo = -1;
     let sonPingTS = Number.NaN;
     const p1dSimAralik = new PingAralikOrtalamasi(16);
     const tamCizimAralik = new PingAralikOrtalamasi(16);
@@ -574,15 +802,27 @@ panelBaslat(
     let p1dSonGuven = 0;
     let p1dSonGecerli = false;
 
-    // İmleç ve son çizim yerleşimi (fare okuması için)
     let imlecKonum: { px: number; py: number } | null = null;
     const sonDuzen = { sol: 54, selaleGen: 200, plotUst: 14, plotYuk: 160, aSol: 260, aGen: 64 };
+
+    function paletDegistir(yeni: EkoPaletAdi): void {
+      if (aktifPalet === yeni) return;
+      aktifPalet = yeni;
+      aktifLut = paletRgbaLut(aktifPalet);
+      p360PaletSec.value = yeni;
+      paletSec.value = yeni;
+      tabanHaritasi.paletAyarla(yeni);
+      p360BarPalet = null;
+      p1dBarPalet = null;
+      kutupKirli = true;
+      selaleTamKirli = true;
+      seritKirli = true;
+    }
 
     function p1dSutunuHazirla(kaynak: EkoGecmisHalkasi, idx: number): void {
       const n = kaynak.ornekSayisi[idx]!;
       const profilMenzil = kaynak.profilMenzilM[idx]!;
       const aracD = kaynak.aracDerinlikM[idx]!;
-      // Derinlik kipinde poz (araç derinliği) yoksa o ping derinlik kipinde çizilmez.
       if (olcekKipi === 'derinlik' && !Number.isFinite(aracD)) {
         sutunPiksel.fill(ZEMIN_U32);
         return;
@@ -637,7 +877,6 @@ panelBaslat(
       }
     }
 
-    /** Tüm şelale tuvalini etkin halka tamponundan yeniden oluşturur (ölçek/pencere/palet/eşik/kazanç/çözme). */
     function selaleTamYenidenCiz(): void {
       tamPiksel.fill(ZEMIN_U32);
       sutunPingIndisi.fill(-1);
@@ -716,7 +955,6 @@ panelBaslat(
       izYolKirli = true;
     }
 
-    /** Yeni gelen tek Ping1D satırını şelaleye kaydırmalı işler; sağ kenar gerilemez, geç ping yalnız kendi sütununa yazılır. */
     function selaleArtirimliEkle(
       idx: number,
       tS: number,
@@ -769,8 +1007,6 @@ panelBaslat(
         solSutun,
       );
 
-      // Sağ kenar ilerlediyse eski sağ kenar ile yazılacak aralığın başı arasındaki
-      // sütunları temizle (halka tuvalde eski sarılmış veriler kalmasın).
       if (yeniSagSutun > eskiSagSutun) {
         const silSon = Math.min(yeniSagSutun, aralik.basSutunNo - 1);
         for (let c = eskiSagSutun + 1; c <= silSon; c++) sutunSil(c);
@@ -836,11 +1072,17 @@ panelBaslat(
       mesafeM: number | null,
       guvenVal: number,
       aracD: number,
+      profilPencereM?: number,
     ): void {
       if (simNs !== null) {
         yaz(p1dCip, `${simZamani(simNs)} · ${profilBoy} örnek`);
       } else {
         yaz(p1dCip, '—');
+      }
+      if (profilPencereM !== undefined && Number.isFinite(profilPencereM) && profilPencereM > 0) {
+        oP1dPencere.ayarla(sayi(profilPencereM, 1));
+      } else if (simNs === null) {
+        oP1dPencere.ayarla('—');
       }
       if (tabanGecerli && mesafeM !== null) {
         yaz(heroMesafeSayi, sayi(mesafeM, 2));
@@ -874,6 +1116,7 @@ panelBaslat(
     function p1dOkumalariSifirla(): void {
       p1dOkumalariYaz(null, 0, false, null, 0, Number.NaN);
       oPingHizi.ayarla('—');
+      oP1dPencere.ayarla('—');
     }
 
     function pencereGuncelle(): void {
@@ -905,7 +1148,76 @@ panelBaslat(
       }
     }
 
-    // ---- Denetim olayları ----
+    // ---- Ping360 denetim olayları ----
+    function gorunumKipiSec(yeni: SonarGorunumKipi): void {
+      if (gorunumKipi === yeni) return;
+      gorunumKipi = yeni;
+      btnKip360.setAttribute('aria-pressed', String(yeni === 'tam360'));
+      btnKipFls.setAttribute('aria-pressed', String(yeni === 'fls150'));
+      btnKip180.setAttribute('aria-pressed', String(yeni === 'ileri180'));
+      // İleri FLS / 180° daima ileri-bakan (pruva yukarı) yelpazedir
+      const kuzeyEtkin = yeni === 'tam360';
+      btnStabKuzey.disabled = !kuzeyEtkin;
+      if (!kuzeyEtkin && stabilizasyon === 'kuzey') {
+        stabilizasyon = 'pruva';
+        btnStabPruva.setAttribute('aria-pressed', 'true');
+        btnStabKuzey.setAttribute('aria-pressed', 'false');
+      }
+      kutupKirli = true;
+    }
+    btnKip360.addEventListener('click', () => gorunumKipiSec('tam360'));
+    btnKipFls.addEventListener('click', () => gorunumKipiSec('fls150'));
+    btnKip180.addEventListener('click', () => gorunumKipiSec('ileri180'));
+
+    function stabilizasyonSec(yeni: SonarStabilizasyon): void {
+      if (yeni === 'kuzey' && gorunumKipi !== 'tam360') return;
+      if (stabilizasyon === yeni) return;
+      stabilizasyon = yeni;
+      btnStabPruva.setAttribute('aria-pressed', String(yeni === 'pruva'));
+      btnStabKuzey.setAttribute('aria-pressed', String(yeni === 'kuzey'));
+      kutupKirli = true;
+    }
+    btnStabPruva.addEventListener('click', () => stabilizasyonSec('pruva'));
+    btnStabKuzey.addEventListener('click', () => stabilizasyonSec('kuzey'));
+
+    zoomSec.addEventListener('change', () => {
+      menzilZoom = Number(zoomSec.value) as SonarMenzilZoom;
+      sonP360HalkaMenzil = -1;
+      aScanTepe.fill(0);
+      kutupKirli = true;
+    });
+
+    btnP360Egik.addEventListener('click', () => {
+      p360EgikDuzelt = !p360EgikDuzelt;
+      btnP360Egik.setAttribute('aria-pressed', String(p360EgikDuzelt));
+      kutupKirli = true;
+    });
+
+    p360PaletSec.addEventListener('change', () => {
+      paletDegistir(p360PaletSec.value as EkoPaletAdi);
+    });
+
+    function p360LutTazele(): void {
+      ping360SiddetLut(p360KazancDb, p360EsikU8, p360Gamma, p360SiddetLut);
+      kutupKirli = true;
+    }
+    p360KazancGirdi.addEventListener('input', () => {
+      p360KazancDb = Number(p360KazancGirdi.value);
+      yaz(p360KazancDeger, `${isaretli(p360KazancDb, 0)} dB`);
+      p360LutTazele();
+    });
+    p360EsikGirdi.addEventListener('input', () => {
+      p360EsikU8 = Number(p360EsikGirdi.value);
+      yaz(p360EsikDeger, String(p360EsikU8));
+      p360LutTazele();
+    });
+    p360GammaGirdi.addEventListener('input', () => {
+      p360Gamma = Number(p360GammaGirdi.value);
+      yaz(p360GammaDeger, sayi(p360Gamma, 2));
+      p360LutTazele();
+    });
+
+    // ---- Ping1D denetim olayları ----
     function olcekKipiSec(kip: EkoOlcekKipi): void {
       if (olcekKipi === kip) return;
       olcekKipi = kip;
@@ -923,7 +1235,7 @@ panelBaslat(
       const v = pencereSec.value;
       pencereSecenegi = v === 'oto' ? 'oto' : (Number(v) as 5 | 10 | 20 | 50);
       if (pencereSecenegi === 'oto') {
-        gorunenPencereM = 0; // ilk seçimi taze hesapla
+        gorunenPencereM = 0;
         pencereGuncelle();
       } else {
         gorunenPencereM = pencereSecenegi;
@@ -943,12 +1255,7 @@ panelBaslat(
     });
 
     paletSec.addEventListener('change', () => {
-      aktifPalet = paletSec.value as EkoPaletAdi;
-      aktifLut = paletRgbaLut(aktifPalet);
-      kutupYenidenRenklendir();
-      tabanHaritasi.paletAyarla(aktifPalet);
-      selaleTamKirli = true;
-      seritKirli = true;
+      paletDegistir(paletSec.value as EkoPaletAdi);
     });
 
     kazancGirdi.addEventListener('input', () => {
@@ -994,7 +1301,15 @@ panelBaslat(
         }
         kayanAzamileriYenidenKur();
         pencereGuncelle();
-        p1dOkumalariYaz(p1dSonSimNs, p1dSonProfilBoy, p1dSonGecerli, p1dSonMesafeM, p1dSonGuven, p1dSonAracD);
+        p1dOkumalariYaz(
+          p1dSonSimNs,
+          p1dSonProfilBoy,
+          p1dSonGecerli,
+          p1dSonMesafeM,
+          p1dSonGuven,
+          p1dSonAracD,
+          sonrakiProfilMenzilM,
+        );
         veriBosluguGuncelle(performance.now());
         selaleTamKirli = true;
         izYolKirli = true;
@@ -1005,7 +1320,7 @@ panelBaslat(
     function tumunuTemizle(): void {
       kutupTemizle();
       seritTemizle();
-      derinlikleriSifirla();
+      aracDurumunuSifirla();
       p360OkumalariSifirla();
       p1dOkumalariSifirla();
     }
@@ -1016,7 +1331,7 @@ panelBaslat(
         sonIzleme = false;
         izlemeOynuyor = false;
         sonIzlemeDurumTNs = null;
-        derinlikleriSifirla();
+        aracDurumunuSifirla();
         veriBosluguGuncelle(performance.now());
       }
     });
@@ -1038,8 +1353,6 @@ panelBaslat(
         tumunuTemizle();
       } else if (izlemede) {
         if (ozet) {
-          // Konuma gitme özetinin ilk çerçevesi (`izleme_surucu.cpp:434-441`, `cekirdek.cpp:4098-4116`):
-          // fizik/kart/ping1d özetleri işlenmeden önce bir kez temizle.
           tumunuTemizle();
           aramaOzetTemizSayac++;
           sonIzlemeDurumTNs = c.baslik.t_ns;
@@ -1097,10 +1410,20 @@ panelBaslat(
         const gecerli = !c.gecersiz.includes('kestirim_gecerli') && c.yuk.kestirim_gecerli === 1;
         const d = c.yuk.derinlik_m ?? c.yuk.p_n[2] ?? Number.NaN;
         kartDerinlikM = gecerli && Number.isFinite(d) ? d : Number.NaN;
+        const eu = gecerli ? euler(c.yuk.q_nb) : null;
+        if (eu !== null) {
+          if (!Number.isFinite(kartPruvaRad) || Math.abs(aciSarPi(eu.yon - kartPruvaRad)) > 0.002) {
+            kutupKirli = true;
+          }
+          kartPruvaRad = eu.yon;
+        } else {
+          kartPruvaRad = Number.NaN;
+        }
       },
       25,
       () => {
         kartDerinlikM = Number.NaN;
+        kartPruvaRad = Number.NaN;
       },
     );
 
@@ -1111,12 +1434,20 @@ panelBaslat(
           if (g.tur !== 0) continue;
           const d = g.p_n[2];
           fizikDerinlikM = d !== undefined && Number.isFinite(d) ? d : Number.NaN;
+          const eu = euler(g.q_nb);
+          if (eu !== null) {
+            if (!Number.isFinite(kartPruvaRad) && (!Number.isFinite(fizikPruvaRad) || Math.abs(aciSarPi(eu.yon - fizikPruvaRad)) > 0.002)) {
+              kutupKirli = true;
+            }
+            fizikPruvaRad = eu.yon;
+          }
           break;
         }
       },
       25,
       () => {
         fizikDerinlikM = Number.NaN;
+        fizikPruvaRad = Number.NaN;
       },
     );
 
@@ -1142,13 +1473,13 @@ panelBaslat(
         const rMax = n === y.n_ornek && !c.gecersiz.includes('aci_grad') ? ping360Menzil(y, c.gecersiz) : null;
         if (rMax === null) {
           p360Gecersiz++;
-          oDusenGecersiz.ayarla(`${tamsayi(p360Dusen)} / ${tamsayi(p360Gecersiz)}`, 'gecersiz-deger');
+          yaz(oDusenDeger, `${tamsayi(p360Dusen)} / ${tamsayi(p360Gecersiz)}`);
+          oDusenDeger.classList.add('gecersiz-deger');
           p360Cip.title = `Son geçersiz satır: ${c.gecersiz.join(', ') || 'menzil hesaplanamadı'}`;
           return;
         }
 
         const simdi = performance.now();
-        // Yüzeyde havada tümü sıfır ya da VALID=0 satırlar veri boşluğu sayacını sıfırlamaz.
         const gecerliVeDolu = (y.flags & 1) !== 0 && !satirBosMu(y.ornekler);
         if (gecerliVeDolu) {
           p360BeklemeGecenMs = 0;
@@ -1156,55 +1487,30 @@ panelBaslat(
           p360Hiz.ekle(simdi);
         }
 
-        const periyot = y.ornek_periyodu * 25e-9;
-        const anahtar = `${n}:${y.ornek_periyodu}:${y.ses_hizi_mps}`;
-        if (anahtar !== eslemAnahtar) {
-          if (Math.abs(rMax - menzilM) > 0.01) {
-            kutupHam.fill(0);
-            for (let i = 0; i < kutupPiksel.length; i++) {
-              kutupPiksel[i] = kutupDaireMaske[i]! === 1 ? aktifLut[0]! : 0;
-            }
-            kutupCtx.putImageData(kutupGoruntu, 0, 0);
-          }
-          eslemAnahtar = anahtar;
-          menzilM = rMax;
-          eslem = new Int16Array(KUTUP_R);
-          for (let p = 0; p < KUTUP_R; p++) {
-            const r = ((p + 0.5) / KUTUP_R) * rMax;
-            const i = ((4 * r) / (y.ses_hizi_mps * periyot) - 1) / 2;
-            eslem[p] = Math.max(0, Math.min(n - 1, Math.round(i)));
-          }
-        }
+        menzilM = rMax;
+        isinTamponu.ekle({
+          aci_grad: y.aci_grad,
+          t_ns: c.baslik.t_ns,
+          rMax,
+          sesHizi: y.ses_hizi_mps,
+          darbeUs: y.darbe_suresi_us,
+          frekansKhz: y.frekans_khz,
+          pruvaRad: etkinAracPruvaRad(),
+          alimMs: simdi,
+          ornekler: y.ornekler,
+        });
 
-        let adim = sonAci === null ? 1 : (y.aci_grad - sonAci + 400) % 400;
-        if (adim === 0 || adim > 20) adim = 1;
-        sonAci = y.aci_grad;
-        const t0 = ((y.aci_grad - adim / 2) * 2 * Math.PI) / 400;
-        const dt = (adim * 2 * Math.PI) / 400;
-        let xmin = KUTUP_KENAR;
-        let xmax = 0;
-        let ymin = KUTUP_KENAR;
-        let ymax = 0;
-        for (let p = 0; p < KUTUP_R; p++) {
-          const ham = y.ornekler[eslem![p]!]!;
-          const v = aktifLut[ham]!;
-          const alt = Math.max(1, Math.ceil(p * dt * 1.5));
-          for (let a = 0; a <= alt; a++) {
-            const t = t0 + (dt * a) / alt;
-            const x = Math.round(KUTUP_R + p * Math.sin(t));
-            const yy = Math.round(KUTUP_R - p * Math.cos(t));
-            if (x < 0 || yy < 0 || x >= KUTUP_KENAR || yy >= KUTUP_KENAR) continue;
-            const idx = yy * KUTUP_KENAR + x;
-            if (kutupDaireMaske[idx]! === 0) continue;
-            kutupHam[idx] = ham;
-            kutupPiksel[idx] = v;
-            if (x < xmin) xmin = x;
-            if (x > xmax) xmax = x;
-            if (yy < ymin) ymin = yy;
-            if (yy > ymax) ymax = yy;
-          }
+        // A-Scan tepe tutma eğrisini yeni gelen ışınla güncelle
+        const gosterimM = etkinGosterimMenzilM();
+        const payda = Math.max(1, 2 * n - 1);
+        for (let k = 0; k < ASCAN_TEPE_N; k++) {
+          const r = ((k + 0.5) / ASCAN_TEPE_N) * gosterimM;
+          if (r > rMax) continue;
+          const bi = Math.max(0, Math.min(n - 1, Math.round(((payda * r) / rMax - 1) * 0.5)));
+          const v = p360SiddetLut[y.ornekler[bi]!]! / 255;
+          if (v > aScanTepe[k]!) aScanTepe[k] = v;
         }
-        if (xmax >= xmin) kutupCtx.putImageData(kutupGoruntu, 0, 0, xmin, ymin, xmax - xmin + 1, ymax - ymin + 1);
+        aScanTasiyiciFaz = (aScanTasiyiciFaz + 1.37) % (2 * Math.PI);
         kutupKirli = true;
 
         yaz(p360Cip, `${simZamani(c.baslik.t_ns)} · ${n} örnek`);
@@ -1213,10 +1519,8 @@ panelBaslat(
         oFrekans.ayarla(tamsayi(y.frekans_khz));
         oDarbe.ayarla(tamsayi(y.darbe_suresi_us));
         oSesHizi.ayarla(tamsayi(y.ses_hizi_mps));
-        oDusenGecersiz.ayarla(
-          `${tamsayi(p360Dusen)} / ${tamsayi(p360Gecersiz)}`,
-          p360Dusen > 0 || p360Gecersiz > 0 ? 'gecersiz-deger' : null,
-        );
+        yaz(oDusenDeger, `${tamsayi(p360Dusen)} / ${tamsayi(p360Gecersiz)}`);
+        oDusenDeger.classList.toggle('gecersiz-deger', p360Dusen > 0 || p360Gecersiz > 0);
       },
       undefined,
       () => {
@@ -1239,7 +1543,7 @@ panelBaslat(
         if (kayittan || sonIzleme) {
           if (izlemeMaxP1dT !== null && c.baslik.t_ns + GERI_SARMA_ESIGI_NS < izlemeMaxP1dT) {
             seritTemizle();
-            derinlikleriSifirla();
+            aracDurumunuSifirla();
           }
           if (izlemeMaxP1dT === null || c.baslik.t_ns > izlemeMaxP1dT) izlemeMaxP1dT = c.baslik.t_ns;
         }
@@ -1250,8 +1554,6 @@ panelBaslat(
         const tabanGecerli = ping1dTabanGecerli(y.mesafe_m, y.flags);
         const gecPing = Number.isFinite(sonPingTS) && tS < sonPingTS;
 
-        // Simülatör kuralı (`sonar_kumesi.cpp:762-769, 866-885`): bu pingin profili ÖNCEKİ pingin
-        // belirlediği pencereyle (ilk pingde 5,0 m) örneklenmiştir. Geç gelen ping güncel pencereyi ezmez.
         let profilMenzil: number;
         if (gecPing) {
           let oncekiIdx = -1;
@@ -1280,10 +1582,8 @@ panelBaslat(
         const mesafeVal = tabanGecerli && y.mesafe_m !== null ? y.mesafe_m : Number.NaN;
         const guvenVal = Number.isFinite(y.guven) ? Math.max(0, Math.min(1, y.guven)) : 0;
 
-        // Sabit halka tampona daima ekle (dondurulmuşken veri kaybolmasın).
         const idx = gecmis.ekle(tS, mesafeVal, guvenVal, aracD, profilMenzil, tabanGecerli, y.profil);
 
-        // Profil alımı taban geçerliliğinden ayrı izlenir: profil geldiyse akış canlıdır.
         if (y.profil.length > 0) {
           p1dBeklemeGecenMs = 0;
           p1dProfilGeldi = true;
@@ -1311,6 +1611,7 @@ panelBaslat(
           p1dSonMesafeM = tabanGecerli ? y.mesafe_m : null;
           p1dSonGuven = tabanGecerli ? guvenVal : 0;
           p1dSonGecerli = tabanGecerli;
+          kutupKirli = true; // Nadir çemberi / eğik düzeltme güncellensin
         }
 
         if (!donduruldu) {
@@ -1329,7 +1630,15 @@ panelBaslat(
           }
           seritKirli = true;
           if (!gecPing) {
-            p1dOkumalariYaz(c.baslik.t_ns, y.profil.length, tabanGecerli, y.mesafe_m, guvenVal, aracD);
+            p1dOkumalariYaz(
+              c.baslik.t_ns,
+              y.profil.length,
+              tabanGecerli,
+              y.mesafe_m,
+              guvenVal,
+              aracD,
+              profilMenzil,
+            );
           }
           if (p1dRozetDurum === 'veri_yok' || (p1dRozetDurum === 'taban_yok') !== !p1dSonGecerli) {
             veriBosluguGuncelle(simdi);
@@ -1346,7 +1655,66 @@ panelBaslat(
       },
     );
 
-    // ---- Fare imleç okuması ----
+    // ---- Ping360 & A-Scan fare imleç etkileşimi ----
+    function p360ImlecGuncelle(): void {
+      if (p360Imlec === null) {
+        p360ImlecHud.hidden = true;
+        return;
+      }
+      const k = ekrandanKutupsala(p360Imlec.px, p360Imlec.py, sonPolarGeo);
+      if (!k.icinde) {
+        p360ImlecHud.hidden = true;
+        return;
+      }
+      const gosterimM = etkinGosterimMenzilM();
+      const nadirH = etkinNadirIrtifaM();
+      const rEkran = k.rNorm * gosterimM;
+      const rEgik = p360EgikDuzelt && nadirH > 0 ? zeminMenzildenEgik(rEkran, nadirH) : rEkran;
+      const rYatay = p360EgikDuzelt && nadirH > 0 ? rEkran : egikMenzilZemin(rEgik, nadirH);
+
+      const kuzeyModu = stabilizasyon === 'kuzey' && gorunumKipi === 'tam360';
+      const pruva = etkinAracPruvaRad();
+      const dunyaAzimut = kuzeyModu ? aciSar2Pi(k.ekranAciRad) : aciSar2Pi(pruva + k.ekranAciRad);
+      const detay = isinTamponu.ornekleDetay(dunyaAzimut, rEgik);
+      const cSes = detay.sesHizi > 0 ? detay.sesHizi : 1481;
+      const ucusMs = ucusSuresiMs(rEgik, cSes);
+
+      const kerterizDeg = (k.ekranAciRad * 180) / Math.PI;
+      const kerterizMetin = kuzeyModu
+        ? `K ${sayi(((kerterizDeg % 360) + 360) % 360, 1)}°`
+        : `Kert ${isaretli(kerterizDeg, 1)}°`;
+      const menzilMetin =
+        nadirH > 0
+          ? `Eğik ${sayi(rEgik, 1)} m · Yatay ${sayi(rYatay, 1)} m`
+          : `Menzil ${sayi(rEgik, 1)} m`;
+      const yankiMetin = detay.dolu ? `${sayi(detay.db, 1)} dB` : 'taranmadı';
+      yaz(p360ImlecHud, `${kerterizMetin} · ${menzilMetin} · ${sayi(ucusMs, 1)} ms · ${yankiMetin}`);
+      p360ImlecHud.hidden = false;
+    }
+
+    p360Kanvas.addEventListener('pointermove', (e) => {
+      const r = p360Kanvas.getBoundingClientRect();
+      p360Imlec = { px: e.clientX - r.left, py: e.clientY - r.top };
+      p360ImlecGuncelle();
+      kutupKirli = true;
+    });
+    p360Kanvas.addEventListener('pointerleave', () => {
+      p360Imlec = null;
+      p360ImlecHud.hidden = true;
+      kutupKirli = true;
+    });
+
+    aScanKanvas.addEventListener('pointermove', (e) => {
+      const r = aScanKanvas.getBoundingClientRect();
+      aScanImlec = { px: e.clientX - r.left, py: e.clientY - r.top };
+      kutupKirli = true;
+    });
+    aScanKanvas.addEventListener('pointerleave', () => {
+      aScanImlec = null;
+      kutupKirli = true;
+    });
+
+    // ---- Ping1D fare imleç okuması ----
     function imlecMetniGuncelle(): void {
       if (imlecKonum === null) {
         yaz(imlecEl, 'İmleç: —');
@@ -1401,8 +1769,8 @@ panelBaslat(
       seritKirli = true;
     });
 
-    // ---- Ping360 çizimi ----
-    function p360Ciz(): void {
+    // ---- Ping360 gerçekçi akustik görüntüleme çizimi (360° / ±75° FLS / 180°) ----
+    function p360Ciz(simdiMs: number): void {
       const { g, y, oran } = kanvasBoyutla(p360Kanvas);
       const ctx = p360Kanvas.getContext('2d')!;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1411,170 +1779,325 @@ panelBaslat(
       ctx.setTransform(oran, 0, 0, oran, 0, 0);
       const G = g / oran;
       const Y = y / oran;
-      if (G < 20 || Y < 20) return;
+      if (G < 30 || Y < 30) return;
 
-      // Kart içinde yatay/dikey ortalanmış, etiketleri kırpmayan en büyük kare.
-      const yatayPay = 33;
-      const dikeyPay = 21;
-      const R = Math.max(36, Math.min(G / 2 - yatayPay, Y / 2 - dikeyPay));
-      const cx = G / 2;
-      const cy = Y / 2;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(kutup, cx - R, cy - R, 2 * R, 2 * R);
+      const geo = polarGeometriHesapla(G, Y, gorunumKipi);
+      sonPolarGeo = geo;
+      const { cx, cy, R } = geo;
+      const gosterimM = etkinGosterimMenzilM();
+      const nadirH = etkinNadirIrtifaM();
+      const sonIsin = isinTamponu.sonIsin;
+      const sesHizi = sonIsin.dolu && sonIsin.sesHizi > 0 ? sonIsin.sesHizi : 1481;
+      const dalgaSuresi = etkinDalgaSuresiMs(gosterimM, sesHizi);
+      const dalgaFazi = sonIsin.dolu ? dalgaCephesiFazi(simdiMs - sonIsin.alimMs, dalgaSuresi) : -1;
+      const dalgaAktif = dalgaFazi >= 0;
+      const dalgaMenzilM = dalgaAktif ? dalgaFazi * gosterimM : -1;
+      const pruva = etkinAracPruvaRad();
+      const kuzeyModu = stabilizasyon === 'kuzey' && gorunumKipi === 'tam360';
+      const slotOfset = kuzeyModu ? 0 : (aciSar2Pi(pruva) * PING360_ADIM_SAYISI) / (2 * Math.PI);
 
-      // Kerteriz çizgileri ve dereceler
-      ctx.strokeStyle = C.izgara;
-      ctx.lineWidth = 1;
-      ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
-      ctx.fillStyle = C.metin3;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      for (let d = 0; d < 360; d += 30) {
-        const t = (d * Math.PI) / 180;
-        const sinT = Math.sin(t);
-        const cosT = Math.cos(t);
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + R * sinT, cy - R * cosT);
-        ctx.stroke();
-        ctx.fillText(d === 0 ? 'PRUVA' : `${d}°`, cx + (R + 17) * sinT, cy - (R + 11.5) * cosT);
+      // 1. Önbellekli piksel → kutupsal tablosunu güncelle ve akustik görüntüyü oluştur
+      const S = Math.max(180, Math.min(340, Math.round(R * 1.15)));
+      const offW =
+        gorunumKipi === 'tam360'
+          ? S * 2
+          : gorunumKipi === 'fls150'
+            ? Math.round(S * 2 * FLS_SIN75) + 2
+            : S * 2 + 2;
+      const offH = gorunumKipi === 'tam360' ? S * 2 : S + 2;
+
+      if (polarTablo.guncelle(offW, offH, gorunumKipi) || polarArabellek.width !== offW || polarArabellek.height !== offH) {
+        polarArabellek.width = offW;
+        polarArabellek.height = offH;
+        polarCtx = polarArabellek.getContext('2d')!;
+        polarGoruntu = polarCtx.createImageData(offW, offH);
+        polarPiksel = new Uint32Array(polarGoruntu.data.buffer);
       }
 
-      // Menzil halkaları (menzil değişmedikçe önbellekten; döngüde dizi ayırmaz)
-      if (menzilM !== sonP360HalkaMenzil) {
-        sonP360HalkaMenzil = menzilM;
-        sonP360Halkalar = menzilM > 0 ? menzilHalkalari(menzilM) : [];
-      }
-      const halkalar = sonP360Halkalar;
-      if (menzilM > 0) {
-        const k45 = Math.SQRT1_2;
-        for (const r of halkalar) {
-          const pr = (r / menzilM) * R;
-          ctx.strokeStyle = 'rgba(160, 190, 210, 0.2)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.arc(cx, cy, pr, 0, Math.PI * 2);
-          ctx.stroke();
-          const etiket = `${sayi(r, r < 1 ? 1 : 0)} m`;
-          const icerde = pr > R * 0.92;
-          const ex = icerde ? cx + pr * k45 - 4 : cx + pr * k45 + 3;
-          const ey = icerde ? cy - pr * k45 + 6 : cy - pr * k45 - 1;
-          ctx.textAlign = icerde ? 'right' : 'left';
-          ctx.textBaseline = icerde ? 'top' : 'bottom';
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = C.zemin;
-          ctx.strokeText(etiket, ex, ey);
-          ctx.fillStyle = 'rgba(200, 215, 230, 0.78)';
-          ctx.fillText(etiket, ex, ey);
+      const tabanRenk = aktifLut[0]!;
+      const taranmamisRenk = ZEMIN_U32;
+      polarPiksel.fill(0);
+
+      const etkinAdet = polarTablo.etkinAdet;
+      const etkinPik = polarTablo.etkinPikseller;
+      const pixR = polarTablo.pixRNorm;
+      const pixAci = polarTablo.pixAciSlot;
+      const pixDoku = polarTablo.pixDoku;
+      const egikAcik = p360EgikDuzelt && nadirH > 0;
+      const veriVar = isinTamponu.doluIsinSayisi > 0;
+
+      for (let i = 0; i < etkinAdet; i++) {
+        const pIdx = etkinPik[i]!;
+        if (!veriVar) {
+          polarPiksel[pIdx] = taranmamisRenk;
+          continue;
+        }
+        const rEkran = pixR[i]! * gosterimM;
+        const rEgik = egikAcik ? Math.hypot(rEkran, nadirH) : rEkran;
+        const ham = isinTamponu.orneklePiksel(pixAci[i]! + slotOfset, rEgik, simdiMs, dalgaMenzilM, dalgaAktif);
+        if (ham < 0) {
+          polarPiksel[pIdx] = taranmamisRenk;
+        } else if (ham <= 0.001) {
+          // Saf akustik gölge: derin zifiri karanlık
+          polarPiksel[pIdx] = tabanRenk;
+        } else {
+          // Doğal akustik geri-saçılım mikro-dokusu + kullanıcı kazanç/eşik/gamma LUT'u
+          let mod = Math.round(ham * pixDoku[i]!);
+          if (mod <= 0) mod = 0;
+          else if (mod > 255) mod = 255;
+          const islenmis = p360SiddetLut[mod]!;
+          polarPiksel[pIdx] = aktifLut[islenmis]!;
         }
       }
 
-      ctx.strokeStyle = C.izgaraGuclu;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Tarama çizgisi
-      if (sonAci !== null) {
-        const t = (sonAci * 2 * Math.PI) / 400;
-        ctx.strokeStyle = C.vurgu;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + R * Math.sin(t), cy - R * Math.cos(t));
-        ctx.stroke();
+      if (polarGoruntu !== null) {
+        polarCtx.putImageData(polarGoruntu, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        if (gorunumKipi === 'tam360') {
+          const sr = polarTablo.R;
+          ctx.drawImage(
+            polarArabellek,
+            polarTablo.cx - sr,
+            polarTablo.cy - sr,
+            sr * 2,
+            sr * 2,
+            cx - R,
+            cy - R,
+            R * 2,
+            R * 2,
+          );
+        } else {
+          const yariGenOran = gorunumKipi === 'fls150' ? FLS_SIN75 : 1;
+          const sr = polarTablo.R;
+          const sYariW = sr * yariGenOran;
+          const dYariW = R * yariGenOran;
+          ctx.drawImage(
+            polarArabellek,
+            polarTablo.cx - sYariW,
+            polarTablo.cy - sr,
+            sYariW * 2,
+            sr,
+            cx - dYariW,
+            cy - R,
+            dYariW * 2,
+            R,
+          );
+        }
       }
 
-      // Araç simgesi
-      ctx.fillStyle = 'rgba(217, 225, 232, 0.9)';
+      const vurgu = akustikVurgu(aktifPalet);
+      const yayBas = gorunumKipi === 'tam360' ? 0 : geo.minAciRad - Math.PI * 0.5;
+      const yaySon = gorunumKipi === 'tam360' ? Math.PI * 2 : geo.maxAciRad - Math.PI * 0.5;
+
+      // 2. Aktif akustik darbe huzme konisi + dışa doğru yayılan yumuşak ses dalga cephesi (SERT RADAR İBRESİ YOK!)
+      if (sonIsin.dolu && simdiMs - sonIsin.alimMs < 1800) {
+        const sonEkranAci = kuzeyModu ? aciSarPi(sonIsin.dunyaAzimutRad) : aciSarPi(sonIsin.dunyaAzimutRad - pruva);
+        const gorunur = gorunumKipi === 'tam360' || (sonEkranAci >= geo.minAciRad - 0.06 && sonEkranAci <= geo.maxAciRad + 0.06);
+        if (gorunur) {
+          const cAci = sonEkranAci - Math.PI * 0.5;
+          const yariHuzme = 0.044; // ~2.5° gerçekçi akustik dönüştürücü huzme zarfı
+          const koniGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, R);
+          koniGrad.addColorStop(0, vurgu.koniIc);
+          koniGrad.addColorStop(0.7, vurgu.koniDis);
+          koniGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = koniGrad;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.arc(cx, cy, R, cAci - yariHuzme, cAci + yariHuzme);
+          ctx.closePath();
+          ctx.fill();
+
+          // Dışa doğru akan yumuşak akustik basınç dalga cephesi yayı
+          if (dalgaAktif) {
+            const dRPx = Math.max(4, dalgaFazi * R);
+            const izKalinlik = Math.min(dRPx, Math.max(8, R * 0.09));
+            const izGrad = ctx.createRadialGradient(cx, cy, Math.max(1, dRPx - izKalinlik), cx, cy, dRPx + 2);
+            izGrad.addColorStop(0, 'rgba(0,0,0,0)');
+            izGrad.addColorStop(0.72, vurgu.dalgaIz);
+            izGrad.addColorStop(1, vurgu.dalga);
+            ctx.fillStyle = izGrad;
+            ctx.beginPath();
+            ctx.arc(cx, cy, dRPx + 1.5, cAci - yariHuzme * 1.45, cAci + yariHuzme * 1.45);
+            ctx.arc(cx, cy, Math.max(1, dRPx - izKalinlik), cAci + yariHuzme * 1.45, cAci - yariHuzme * 1.45, true);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = vurgu.dalga;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(cx, cy, dRPx, cAci - yariHuzme * 1.65, cAci + yariHuzme * 1.65);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 3. Su Kolonu / Nadir sınırı (eğik düzeltme kapalıyken ince kesikli sınır)
+      if (!p360EgikDuzelt && nadirH > 0.3 && nadirH < gosterimM) {
+        const nadirPx = (nadirH / gosterimM) * R;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.42)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash(KESIK_NADIR);
+        ctx.beginPath();
+        ctx.arc(cx, cy, nadirPx, yayBas, yaySon);
+        ctx.stroke();
+        ctx.setLineDash(KESIK_YOK);
+        if (nadirPx >= 26) {
+          ctx.font = '9.5px ui-monospace, Menlo, Consolas, monospace';
+          ctx.fillStyle = 'rgba(134, 232, 249, 0.72)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(`Su kolonu · ${sayi(nadirH, 1)} m`, cx, cy - nadirPx - 3);
+        }
+        ctx.restore();
+      }
+
+      // 4. Düşük opaklıklı hidrografik menzil yayları (sık hava radarı kolları YOK)
+      if (gosterimM !== sonP360HalkaMenzil) {
+        sonP360HalkaMenzil = gosterimM;
+        sonP360Halkalar = menzilHalkalari(gosterimM);
+      }
+      const halkalar = sonP360Halkalar;
+      ctx.font = '9.5px ui-monospace, Menlo, Consolas, monospace';
+      for (const r of halkalar) {
+        const pr = (r / gosterimM) * R;
+        if (pr >= R - 1) continue;
+        ctx.strokeStyle = 'rgba(215, 204, 184, 0.13)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, pr, yayBas, yaySon);
+        ctx.stroke();
+
+        const etiket = `${sayi(r, r < 1 ? 1 : 0)} m`;
+        const eAci = gorunumKipi === 'tam360' ? Math.PI * 0.25 : geo.maxAciRad;
+        const ex = cx + pr * Math.sin(eAci) + (gorunumKipi === 'tam360' ? 3 : 5);
+        const ey = cy - pr * Math.cos(eAci) + (gorunumKipi === 'tam360' ? -2 : 3);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = gorunumKipi === 'tam360' ? 'bottom' : 'middle';
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.zemin;
+        ctx.strokeText(etiket, ex, ey);
+        ctx.fillStyle = 'rgba(216, 210, 198, 0.68)';
+        ctx.fillText(etiket, ex, ey);
+      }
+
+      // Sektör kenar sınırları ve dış çerçeve yayı
+      ctx.strokeStyle = 'rgba(215, 204, 184, 0.28)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(cx, cy - 7);
-      ctx.lineTo(cx + 4.5, cy + 5);
-      ctx.lineTo(cx - 4.5, cy + 5);
+      ctx.arc(cx, cy, R, yayBas, yaySon);
+      if (gorunumKipi !== 'tam360') {
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + R * Math.sin(geo.minAciRad), cy - R * Math.cos(geo.minAciRad));
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + R * Math.sin(geo.maxAciRad), cy - R * Math.cos(geo.maxAciRad));
+      }
+      ctx.stroke();
+
+      // Çok silik merkez pruva referans ekseni (yalnız ileri kipe yardımcı, radar kolu değil)
+      if (gorunumKipi !== 'tam360') {
+        ctx.strokeStyle = 'rgba(215, 204, 184, 0.08)';
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx, cy - R);
+        ctx.stroke();
+        ctx.setLineDash(KESIK_YOK);
+      }
+
+      // Yalnız dış çember kenarında ince kerteriz çentikleri ve okunaklı etiketler
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '9.5px ui-monospace, Menlo, Consolas, monospace';
+      if (gorunumKipi === 'tam360') {
+        for (let d = 0; d < 360; d += 15) {
+          const t = (d * Math.PI) / 180;
+          const sinT = Math.sin(t);
+          const cosT = Math.cos(t);
+          const ana = d % 45 === 0;
+          ctx.strokeStyle = ana ? 'rgba(215, 204, 184, 0.34)' : 'rgba(215, 204, 184, 0.14)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx + (R - (ana ? 5 : 3)) * sinT, cy - (R - (ana ? 5 : 3)) * cosT);
+          ctx.lineTo(cx + R * sinT, cy - R * cosT);
+          ctx.stroke();
+          if (ana) {
+            const etiket =
+              d === 0
+                ? kuzeyModu
+                  ? 'K'
+                  : 'PRUVA'
+                : kuzeyModu
+                  ? d === 90
+                    ? 'D'
+                    : d === 180
+                      ? 'G'
+                      : d === 270
+                        ? 'B'
+                        : `${d}°`
+                  : d > 180
+                    ? `${d - 360}°`
+                    : `${d}°`;
+            ctx.fillStyle = d === 0 ? C.metin : C.metin3;
+            ctx.fillText(etiket, cx + (R + 14) * sinT, cy - (R + 10) * cosT);
+          }
+        }
+      } else {
+        const minDeg = Math.round((geo.minAciRad * 180) / Math.PI);
+        const maxDeg = Math.round((geo.maxAciRad * 180) / Math.PI);
+        for (let d = minDeg; d <= maxDeg; d += 15) {
+          const t = (d * Math.PI) / 180;
+          const sinT = Math.sin(t);
+          const cosT = Math.cos(t);
+          const ana = d % 30 === 0 || d === minDeg || d === maxDeg;
+          ctx.strokeStyle = ana ? 'rgba(215, 204, 184, 0.34)' : 'rgba(215, 204, 184, 0.14)';
+          ctx.beginPath();
+          ctx.moveTo(cx + (R - (ana ? 5 : 3)) * sinT, cy - (R - (ana ? 5 : 3)) * cosT);
+          ctx.lineTo(cx + R * sinT, cy - R * cosT);
+          ctx.stroke();
+          if (ana) {
+            ctx.fillStyle = d === 0 ? C.metin : C.metin3;
+            const etiket = d === 0 ? 'PRUVA 0°' : `${d > 0 ? '+' : ''}${d}°`;
+            ctx.fillText(etiket, cx + (R + 14) * sinT, cy - (R + 10) * cosT);
+          }
+        }
+      }
+
+      // 5. Dönüştürücü / araç simgesi
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (kuzeyModu) ctx.rotate(pruva);
+      ctx.fillStyle = 'rgba(236, 228, 212, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.5);
+      ctx.lineTo(4, 4.5);
+      ctx.lineTo(0, 2.2);
+      ctx.lineTo(-4, 4.5);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
 
-      // Sol üst not
+      // 6. Sol üst bilgi etiketi (kip, stabilizasyon, zemin izdüşümü)
       ctx.fillStyle = C.metin3;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(G >= 420 ? 'gövde çerçevesi · pruva yukarı' : 'pruva yukarı', 10, 8);
+      ctx.font = '9.5px ui-monospace, Menlo, Consolas, monospace';
+      const kipAd = gorunumKipi === 'tam360' ? '360°' : gorunumKipi === 'fls150' ? '±75° FLS' : '180°';
+      const stabAd = kuzeyModu ? 'kuzey ↑' : 'pruva ↑';
+      const egikAd = p360EgikDuzelt && nadirH > 0 ? ` · zemin (h=${sayi(nadirH, 1)}m)` : '';
+      ctx.fillText(`${kipAd} · ${stabAd} · ${sayi(gosterimM, gosterimM < 10 ? 1 : 0)} m${egikAd}`, 10, 7);
 
-      // Sol alt köşe: küçük ölçek / menzil notu
-      const halkaAdim = halkalar.length > 0 ? halkalar[0]! : 0;
-      const menzilMetin = menzilM > 0 ? `${sayi(menzilM, menzilM < 10 ? 1 : 0)} m` : '—';
-      const halkaMetin = halkaAdim > 0 ? `${sayi(halkaAdim, halkaAdim < 1 ? 1 : 0)} m` : '—';
-      let olcekM = halkaAdim;
-      let olcekPx = olcekM > 0 && menzilM > 0 ? (olcekM / menzilM) * R : 0;
-      if (olcekPx > 58) {
-        olcekM = halkaAdim / 2;
-        olcekPx = (olcekM / menzilM) * R;
-      }
-      if (olcekPx < 16 || olcekPx > 58) {
-        olcekM = 0;
-        olcekPx = 0;
-      }
-      const olcekMetin = olcekM > 0 ? `${sayi(olcekM, olcekM < 1 || olcekM % 1 !== 0 ? 1 : 0)} m` : '';
-      const notGen = 112;
-      const notYuk = olcekPx > 0 ? 48 : 34;
-      const notX = 10;
-      const notY = Y - 10 - notYuk;
-      if (Y >= 120 && Math.hypot(notX + notGen - cx, notY - cy) > R + 22) {
-        ctx.fillStyle = 'rgba(14, 19, 25, 0.78)';
-        ctx.fillRect(notX, notY, notGen, notYuk);
-        ctx.strokeStyle = C.izgara;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(notX + 0.5, notY + 0.5, notGen, notYuk);
-
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillStyle = C.metin3;
-        ctx.fillText('MENZİL', notX + 7, notY + 6);
-        ctx.textAlign = 'right';
-        ctx.fillStyle = C.metin;
-        ctx.fillText(menzilMetin, notX + notGen - 7, notY + 6);
-
-        ctx.textAlign = 'left';
-        ctx.fillStyle = C.metin3;
-        ctx.fillText('HALKA', notX + 7, notY + 19);
-        ctx.textAlign = 'right';
-        ctx.fillStyle = C.metin2;
-        ctx.fillText(halkaMetin, notX + notGen - 7, notY + 19);
-
-        if (olcekPx > 0) {
-          const sx = notX + 7;
-          const sy = notY + notYuk - 8;
-          ctx.strokeStyle = C.metin2;
-          ctx.lineWidth = 1.2;
-          ctx.beginPath();
-          ctx.moveTo(sx, sy - 3);
-          ctx.lineTo(sx, sy);
-          ctx.lineTo(sx + olcekPx, sy);
-          ctx.lineTo(sx + olcekPx, sy - 3);
-          ctx.stroke();
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'bottom';
-          ctx.fillStyle = C.metin3;
-          ctx.fillText(olcekMetin, sx + olcekPx + 5, sy + 2);
-        }
-      } else if (Y >= 100) {
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillStyle = C.metin3;
-        ctx.fillText(menzilM > 0 ? `${menzilMetin} · halka ${halkaMetin}` : 'menzil —', 10, Y - 8);
-      }
-
-      // Sağ üst köşe: seçili palet renk çubuğu (eko şeridiyle aynı tablo)
+      // 7. Sağda kalibreli -95 dB … -15 dB akustik renk çubuğu
       const barGen = 10;
-      const barYuk = Math.max(72, Math.min(132, Math.round(Y * 0.36)));
-      const barX = G - 44;
-      const barY = 22;
-      if (G >= 240 && Y >= 120 && Math.hypot(barX - 4 - cx, barY + barYuk - cy) > R + 20) {
+      const barYuk = Math.max(82, Math.min(148, Math.round(Y * 0.56)));
+      const barX = G - 48;
+      const barY = Math.max(22, Math.round((Y - barYuk) * 0.5));
+      if (G >= 240 && Y >= 110) {
         ctx.fillStyle = C.metin3;
         ctx.textAlign = 'right';
-        ctx.textBaseline = 'top';
-        ctx.fillText('ŞİDDET', G - 10, 8);
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('dB', G - 10, barY - 4);
 
         if (p360BarGrad === null || p360BarPalet !== aktifPalet || p360BarY !== barY || p360BarYuk !== barYuk) {
           const rgbTablo = paletRgbTablosu(aktifPalet);
@@ -1595,14 +2118,380 @@ panelBaslat(
         ctx.lineWidth = 1;
         ctx.strokeRect(barX + 0.5, barY + 0.5, barGen, barYuk);
 
+        if (p360EsikU8 > 0) {
+          const ey = Math.round(barY + barYuk - (p360EsikU8 / 255) * barYuk) + 0.5;
+          ctx.strokeStyle = C.esikCizgi;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(barX - 2, ey);
+          ctx.lineTo(barX + barGen + 2, ey);
+          ctx.stroke();
+        }
+
         ctx.fillStyle = C.metin3;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        for (const v of BAR_ETIKET_KISA) {
-          const by = barY + barYuk - (v / 255) * barYuk;
-          ctx.fillText(String(v), barX + barGen + 4, by);
+        ctx.font = '9px ui-monospace, Menlo, Consolas, monospace';
+        for (const db of DB_ETIKETLER) {
+          const frac = (db - PING360_DB_MIN) / (PING360_DB_MAX - PING360_DB_MIN);
+          const by = barY + barYuk - frac * barYuk;
+          ctx.fillText(String(db), barX + barGen + 4, by);
         }
       }
+
+      // 8. İnteraktif fare nişangâhı
+      if (p360Imlec !== null) {
+        const k = ekrandanKutupsala(p360Imlec.px, p360Imlec.py, geo);
+        if (k.icinde) {
+          const { px, py } = p360Imlec;
+          ctx.strokeStyle = 'rgba(245, 232, 198, 0.55)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(px - 7, py);
+          ctx.lineTo(px + 7, py);
+          ctx.moveTo(px, py - 7);
+          ctx.lineTo(px, py + 7);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // ---- Canlı Ses Sinyali Gelişi / Akustik A-Scan Şeridi Çizimi ----
+    function aScanCiz(simdiMs: number): void {
+      const dtS = Math.max(0, Math.min(0.5, (simdiMs - aScanSonCizimMs) * 0.001));
+      aScanSonCizimMs = simdiMs;
+      if (dtS > 0) {
+        const sonum = dtS * 0.24;
+        for (let i = 0; i < ASCAN_TEPE_N; i++) {
+          const v = aScanTepe[i]! - sonum;
+          aScanTepe[i] = v > 0 ? v : 0;
+        }
+      }
+
+      const { g, y, oran } = kanvasBoyutla(aScanKanvas);
+      const ctx = aScanKanvas.getContext('2d')!;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#05080c';
+      ctx.fillRect(0, 0, g, y);
+      ctx.setTransform(oran, 0, 0, oran, 0, 0);
+
+      const G = g / oran;
+      const Y = y / oran;
+      if (G < 80 || Y < 40) return;
+
+      const sol = 42;
+      const sag = 12;
+      const ust = 16;
+      const alt = 18;
+      const plotGen = Math.max(40, G - sol - sag);
+      const plotYuk = Math.max(24, Y - ust - alt);
+      const plotAlt = ust + plotYuk;
+
+      sonAScanDuzen.sol = sol;
+      sonAScanDuzen.gen = plotGen;
+      sonAScanDuzen.ust = ust;
+      sonAScanDuzen.yuk = plotYuk;
+
+      const sonIsin = isinTamponu.sonIsin;
+      const gosterimM = etkinGosterimMenzilM();
+      const sesHizi = sonIsin.dolu && sonIsin.sesHizi > 0 ? sonIsin.sesHizi : 1481;
+      const tMaxMs = ucusSuresiMs(gosterimM, sesHizi);
+      const nadirH = etkinNadirIrtifaM();
+      const vurgu = akustikVurgu(aktifPalet);
+
+      // 1. Su kolonu (Nadir) gölge bölgesi
+      if (nadirH > 0.25 && nadirH < gosterimM) {
+        const nadirX = sol + (nadirH / gosterimM) * plotGen;
+        ctx.fillStyle = 'rgba(103, 232, 249, 0.045)';
+        ctx.fillRect(sol, ust, Math.max(0, nadirX - sol), plotYuk);
+      }
+
+      // 2. Yatay dB kılavuzları (-15, -35, -55, -75, -95 dB)
+      ctx.font = '9px ui-monospace, Menlo, Consolas, monospace';
+      ctx.lineWidth = 1;
+      for (const db of DB_ETIKETLER) {
+        const frac = (db - PING360_DB_MIN) / (PING360_DB_MAX - PING360_DB_MIN);
+        const py = Math.round(plotAlt - frac * plotYuk) + 0.5;
+        if (db > PING360_DB_MIN && db < PING360_DB_MAX) {
+          ctx.strokeStyle = 'rgba(180, 195, 210, 0.08)';
+          ctx.beginPath();
+          ctx.moveTo(sol, py);
+          ctx.lineTo(sol + plotGen, py);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = C.metin3;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (const db of ASCAN_DB_ETIKET) {
+        const frac = (db - PING360_DB_MIN) / (PING360_DB_MAX - PING360_DB_MIN);
+        const py = plotAlt - frac * plotYuk;
+        ctx.fillText(`${db}`, sol - 5, py);
+      }
+
+      // Eşik yatay çizgisi
+      if (p360EsikU8 > 0) {
+        const ey = Math.round(plotAlt - (p360EsikU8 / 255) * plotYuk) + 0.5;
+        ctx.strokeStyle = C.esikCizgi;
+        ctx.setLineDash(KESIK_KISA);
+        ctx.beginPath();
+        ctx.moveTo(sol, ey);
+        ctx.lineTo(sol + plotGen, ey);
+        ctx.stroke();
+        ctx.setLineDash(KESIK_YOK);
+      }
+
+      // 3. Yatay eksen: Gidiş-Dönüş Uçuş Süresi (ms, altta) + Menzil (m, üst kılavuzda çakışmasız)
+      const zamanCentikler = aScanZamanCentikleri(tMaxMs, plotGen < 360 ? 4 : 6);
+      const aralikPx =
+        zamanCentikler.length >= 2 ? ((zamanCentikler[1]! - zamanCentikler[0]!) / tMaxMs) * plotGen : plotGen;
+      const tekSatirCift = aralikPx >= 78;
+      ctx.textBaseline = 'top';
+      for (let i = 0; i < zamanCentikler.length; i++) {
+        const tMs = zamanCentikler[i]!;
+        const x = sol + (tMs / tMaxMs) * plotGen;
+        const xK = Math.round(x) + 0.5;
+        if (tMs > 0 && tMs < tMaxMs) {
+          ctx.strokeStyle = 'rgba(180, 195, 210, 0.08)';
+          ctx.beginPath();
+          ctx.moveTo(xK, ust);
+          ctx.lineTo(xK, plotAlt);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = C.izgaraGuclu;
+        ctx.beginPath();
+        ctx.moveTo(xK, plotAlt);
+        ctx.lineTo(xK, plotAlt + 3);
+        ctx.stroke();
+
+        const rM = (tMs * sesHizi) / 2000;
+        const tMetin = tMs === 0 ? '0 ms' : `${sayi(tMs, tMs < 1 ? 1 : 0)} ms`;
+        const rMetin = `${sayi(rM, rM < 10 ? 1 : 0)} m`;
+        const altEtiket = tMs === 0 ? '0 ms' : tekSatirCift ? `${tMetin} · ${rMetin}` : tMetin;
+        ctx.fillStyle = C.metin3;
+        ctx.textAlign = i === 0 ? 'left' : x > sol + plotGen - 34 ? 'right' : 'center';
+        ctx.fillText(altEtiket, x, plotAlt + 5);
+
+        if (!tekSatirCift && tMs > 0 && x < sol + plotGen - 24) {
+          ctx.fillStyle = 'rgba(175, 190, 205, 0.42)';
+          ctx.textAlign = 'center';
+          ctx.fillText(rMetin, x, ust + 2);
+        }
+      }
+
+      // 4. Nadir / Su Kolonu dikey işareti
+      if (nadirH > 0.25 && nadirH < gosterimM) {
+        const nadirX = Math.round(sol + (nadirH / gosterimM) * plotGen) + 0.5;
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.52)';
+        ctx.setLineDash(KESIK_NADIR);
+        ctx.beginPath();
+        ctx.moveTo(nadirX, ust);
+        ctx.lineTo(nadirX, plotAlt);
+        ctx.stroke();
+        ctx.setLineDash(KESIK_YOK);
+        ctx.fillStyle = 'rgba(134, 232, 249, 0.78)';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(`Nadir ${sayi(nadirH, 1)}m`, Math.min(sol + plotGen - 58, nadirX + 3), ust + 2);
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(sol, ust, plotGen, plotYuk);
+      ctx.clip();
+
+      // 5. TX Gönderim Darbesi (t = 0 ms, darbe_suresi_us)
+      const darbeUs = sonIsin.dolu && sonIsin.darbeUs > 0 ? sonIsin.darbeUs : 100;
+      const darbeMs = darbeUs / 1000;
+      const darbePx = Math.max(4, Math.min(18, (darbeMs / tMaxMs) * plotGen * 3.5));
+      const txGrad = ctx.createLinearGradient(sol, ust, sol + darbePx, ust);
+      txGrad.addColorStop(0, vurgu.tx);
+      txGrad.addColorStop(1, 'rgba(255, 220, 140, 0)');
+      ctx.fillStyle = txGrad;
+      ctx.fillRect(sol, ust + 2, darbePx, plotYuk - 2);
+
+      // 6. Sönümlenen Tepe Tutma (Peak Hold) eğrisi
+      if (sonIsin.dolu) {
+        ctx.beginPath();
+        for (let k = 0; k < ASCAN_TEPE_N; k++) {
+          const x = sol + ((k + 0.5) / ASCAN_TEPE_N) * plotGen;
+          const py = plotAlt - aScanTepe[k]! * (plotYuk - 2);
+          if (k === 0) ctx.moveTo(x, py);
+          else ctx.lineTo(x, py);
+        }
+        ctx.strokeStyle = vurgu.tepe;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // 7. Modüle Akustik Taşıyıcı Dalga Biçimi (RF/Zarf) + pürüzsüz dB Zarf Dolgusu
+      if (sonIsin.dolu && sonIsin.ornekSayisi > 0 && sonIsin.rMax > 0) {
+        const n = sonIsin.ornekSayisi;
+        const rMaxS = sonIsin.rMax;
+        const payda = Math.max(1, 2 * n - 1);
+        const adimSayisi = Math.min(Math.round(plotGen), 480);
+
+        // Zarf dolgusu
+        const dolguGrad = ctx.createLinearGradient(0, ust, 0, plotAlt);
+        dolguGrad.addColorStop(0, vurgu.zarfDolguUst);
+        dolguGrad.addColorStop(1, vurgu.zarfDolguAlt);
+        ctx.beginPath();
+        ctx.moveTo(sol, plotAlt);
+        for (let s = 0; s <= adimSayisi; s++) {
+          const frac = s / adimSayisi;
+          const r = frac * gosterimM;
+          let amp = 0;
+          if (r <= rMaxS) {
+            const bF = ((payda * r) / rMaxS - 1) * 0.5;
+            const b0 = Math.max(0, Math.min(n - 1, bF | 0));
+            const b1 = Math.min(n - 1, b0 + 1);
+            const f = Math.max(0, Math.min(1, bF - b0));
+            const ham = sonIsin.ornekler[b0]! * (1 - f) + sonIsin.ornekler[b1]! * f;
+            amp = ham <= 0.001 ? 0 : p360SiddetLut[Math.round(ham)]! / 255;
+          }
+          const x = sol + frac * plotGen;
+          const py = plotAlt - amp * (plotYuk - 3);
+          ctx.lineTo(x, py);
+        }
+        ctx.lineTo(sol + plotGen, plotAlt);
+        ctx.closePath();
+        ctx.fillStyle = dolguGrad;
+        ctx.fill();
+
+        // Yüksek frekanslı modüle akustik taşıyıcı paketi (RF salınımı)
+        ctx.beginPath();
+        const rfN = Math.min(Math.round(plotGen * 1.5), 720);
+        for (let s = 0; s <= rfN; s++) {
+          const frac = s / rfN;
+          const r = frac * gosterimM;
+          let amp = 0;
+          if (r <= rMaxS) {
+            const bF = ((payda * r) / rMaxS - 1) * 0.5;
+            const b0 = Math.max(0, Math.min(n - 1, bF | 0));
+            const b1 = Math.min(n - 1, b0 + 1);
+            const f = Math.max(0, Math.min(1, bF - b0));
+            const ham = sonIsin.ornekler[b0]! * (1 - f) + sonIsin.ornekler[b1]! * f;
+            amp = ham <= 0.001 ? 0 : p360SiddetLut[Math.round(ham)]! / 255;
+          }
+          const x = sol + frac * plotGen;
+          const envH = amp * (plotYuk - 4);
+          // Akustik gölgeler (amp == 0) düz -95 dB tabanına oturur; yankı paketleri salınır
+          const tasiyici = amp > 0.015 ? Math.sin(s * 0.85 + aScanTasiyiciFaz) : 0;
+          const py = plotAlt - envH * (0.52 + 0.44 * tasiyici);
+          if (s === 0) ctx.moveTo(x, py);
+          else ctx.lineTo(x, py);
+        }
+        ctx.strokeStyle = vurgu.rfDalga;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Üst zarf çizgisi
+        ctx.beginPath();
+        for (let s = 0; s <= adimSayisi; s++) {
+          const frac = s / adimSayisi;
+          const r = frac * gosterimM;
+          let amp = 0;
+          if (r <= rMaxS) {
+            const bF = ((payda * r) / rMaxS - 1) * 0.5;
+            const b0 = Math.max(0, Math.min(n - 1, bF | 0));
+            const b1 = Math.min(n - 1, b0 + 1);
+            const f = Math.max(0, Math.min(1, bF - b0));
+            const ham = sonIsin.ornekler[b0]! * (1 - f) + sonIsin.ornekler[b1]! * f;
+            amp = ham <= 0.001 ? 0 : p360SiddetLut[Math.round(ham)]! / 255;
+          }
+          const x = sol + frac * plotGen;
+          const py = plotAlt - amp * (plotYuk - 3);
+          if (s === 0) ctx.moveTo(x, py);
+          else ctx.lineTo(x, py);
+        }
+        ctx.strokeStyle = vurgu.zarfCizgi;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        // 8. Gerçek zamanlı ilerleyen ses dalgası cephesi imleci (görüntüleme tuvaliyle senkron!)
+        const dalgaSuresi = etkinDalgaSuresiMs(gosterimM, sesHizi);
+        const faz = dalgaCephesiFazi(simdiMs - sonIsin.alimMs, dalgaSuresi);
+        if (faz >= 0) {
+          const wx = sol + faz * plotGen;
+          const izGen = Math.min(wx - sol, 28);
+          if (izGen > 1) {
+            const wGrad = ctx.createLinearGradient(wx - izGen, 0, wx, 0);
+            wGrad.addColorStop(0, 'rgba(0,0,0,0)');
+            wGrad.addColorStop(1, vurgu.dalgaIz);
+            ctx.fillStyle = wGrad;
+            ctx.fillRect(wx - izGen, ust, izGen, plotYuk);
+          }
+          ctx.strokeStyle = vurgu.dalga;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(wx, ust);
+          ctx.lineTo(wx, plotAlt);
+          ctx.stroke();
+        }
+      }
+
+      // İmleç dikey çizgisi (fare A-Scan üstündeyse)
+      let imlecNot = '';
+      if (aScanImlec !== null) {
+        const { px, py } = aScanImlec;
+        if (px >= sol && px <= sol + plotGen && py >= ust && py <= plotAlt) {
+          const frac = (px - sol) / plotGen;
+          const rM = frac * gosterimM;
+          const tMs = frac * tMaxMs;
+          let dbMetin = '—';
+          if (sonIsin.dolu && sonIsin.ornekSayisi > 0 && sonIsin.rMax > 0 && rM <= sonIsin.rMax) {
+            const payda = Math.max(1, 2 * sonIsin.ornekSayisi - 1);
+            const bi = Math.max(0, Math.min(sonIsin.ornekSayisi - 1, Math.round(((payda * rM) / sonIsin.rMax - 1) * 0.5)));
+            dbMetin = `${sayi(u8ToDb(sonIsin.ornekler[bi]!), 1)} dB`;
+          }
+          imlecNot = `t = ${sayi(tMs, 1)} ms · ${sayi(rM, 1)} m · ${dbMetin}`;
+          ctx.strokeStyle = C.imlec;
+          ctx.setLineDash(KESIK_KISA);
+          ctx.beginPath();
+          ctx.moveTo(Math.round(px) + 0.5, ust);
+          ctx.lineTo(Math.round(px) + 0.5, plotAlt);
+          ctx.stroke();
+          ctx.setLineDash(KESIK_YOK);
+        }
+      }
+      ctx.restore();
+
+      // Çerçeve
+      ctx.strokeStyle = C.izgaraGuclu;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sol + 0.5, ust + 0.5, plotGen, plotYuk);
+
+      // Üst başlık şeridi
+      ctx.font = '9.5px ui-monospace, Menlo, Consolas, monospace';
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = C.metin2;
+      ctx.fillText('SES SİNYALİ GELİŞİ · A-SCAN', sol, 3);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = imlecNot ? C.metin : C.metin3;
+      if (imlecNot) {
+        ctx.fillText(imlecNot, sol + plotGen, 3);
+      } else if (sonIsin.dolu) {
+        const aciDeg = (sonIsin.aci_grad * 360) / 400;
+        ctx.fillText(
+          `TX ${tamsayi(sonIsin.darbeUs)} µs · Işın ${sayi(aciDeg, 1)}° · ${tamsayi(sonIsin.frekansKhz)} kHz`,
+          sol + plotGen,
+          3,
+        );
+      } else {
+        ctx.fillText('sinyal bekleniyor', sol + plotGen, 3);
+      }
+
+      // TX etiketi
+      ctx.fillStyle = vurgu.tx;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = '8.5px ui-monospace, Menlo, Consolas, monospace';
+      ctx.fillText('TX', sol + 2, ust + 2);
     }
 
     /** Önbellekli araç ve taban izi yol tamponlarını tek sütun geçişinde (≤ SELALE_GEN) günceller. */
@@ -1665,7 +2554,6 @@ panelBaslat(
           (olcekKipi === 'menzil' || aracGecerli);
 
         if (col !== pingCol) {
-          // Kısa boşluğu dolduran sütun: geçerli veride iz sürekliliğini korur, geçersizde kırar.
           if (olcekKipi === 'derinlik' && !aracGecerli) {
             aracDevam = false;
             aracOncekiT = Number.NaN;
@@ -1801,7 +2689,6 @@ panelBaslat(
       const aktifSagSutun = donduruldu ? donukSagSutunNo : sagSutunNo;
       const kaynak = donduruldu ? donukGecmis : gecmis;
 
-      // ---- 1. Şelale görüntüsü (halka sütun arabelleği, en yeni sağda) ----
       if (aktifSagSutun >= 0) {
         const k = ((aktifSagSutun % SELALE_GEN) + SELALE_GEN) % SELALE_GEN;
         const solParca = SELALE_GEN - (k + 1);
@@ -1813,7 +2700,6 @@ panelBaslat(
         ctx.drawImage(selaleKanvas, 0, 0, k + 1, SELALE_YUK, sol + solParca * px, plotUst, (k + 1) * px, plotYuk);
       }
 
-      // ---- 2. Yatay ve dikey kılavuz çizgileri + etiketli eksen çentikleri ----
       const hedefCentik = plotYuk < 150 ? 4 : 5;
       if (gorunenPencereM !== sonCentikPencere || hedefCentik !== sonCentikHedef) {
         sonCentikPencere = gorunenPencereM;
@@ -1828,7 +2714,6 @@ panelBaslat(
       ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
       ctx.lineWidth = 1;
 
-      // Dikey eksen (menzil / derinlik) kılavuzları ve etiketleri
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       for (const m of metreCentikleri) {
@@ -1851,7 +2736,6 @@ panelBaslat(
         ctx.fillText(`${sayi(m, basamak)}`, sol - 7, py);
       }
 
-      // Dikey eksen başlığı (A3 pencereyi taşımadığı için tahmini ölçek notu)
       ctx.save();
       ctx.translate(11, plotUst + plotYuk / 2);
       ctx.rotate(-Math.PI / 2);
@@ -1867,7 +2751,6 @@ panelBaslat(
       ctx.restore();
       ctx.font = '10px ui-monospace, Menlo, Consolas, monospace';
 
-      // Yatay eksen (zaman) kılavuzları ve etiketleri
       ctx.textBaseline = 'top';
       for (let geri = 0; geri <= zamanPenceresiS; geri += tAdim) {
         const x = sol + ((zamanPenceresiS - geri) / zamanPenceresiS) * selaleGen;
@@ -1889,7 +2772,6 @@ panelBaslat(
         ctx.fillText(zamanEtiketi(geri), x, plotAlt + 6);
       }
 
-      // ---- 3 & 4. Önbellekli araç derinliği ve taban izi yolları (döngüde ayırma ve tekrarlı tarama yok) ----
       if (
         izYolKirli ||
         izYolSol !== sol ||
@@ -1939,15 +2821,13 @@ panelBaslat(
       }
       ctx.restore();
 
-      // Şelale çerçevesi
       ctx.strokeStyle = C.izgaraGuclu;
       ctx.lineWidth = 1;
       ctx.strokeRect(sol + 0.5, plotUst + 0.5, selaleGen, plotYuk);
 
-      // ---- 5. A-kapsamı (son ping profili, sağ kenara bitişik, aynı dikey eksen) ----
+      // A-kapsamı
       ctx.fillStyle = C.zemin;
       ctx.fillRect(aSol, plotUst, aGen, plotYuk);
-      // Dikey eksen kılavuzları A-kapsamında da sürer
       for (const m of metreCentikleri) {
         if (m <= 0 || m >= gorunenPencereM) continue;
         const py = Math.round(degerdenPiksele(m, 0, gorunenPencereM, plotUst, plotYuk)) + 0.5;
@@ -1957,7 +2837,6 @@ panelBaslat(
         ctx.lineTo(aSol + aGen, py);
         ctx.stroke();
       }
-      // Orta şiddet (128) dikey kılavuzu
       const aOrtaX = Math.round(aSol + aGen * 0.5) + 0.5;
       ctx.strokeStyle = C.izgara;
       ctx.beginPath();
@@ -1965,7 +2844,6 @@ panelBaslat(
       ctx.lineTo(aOrtaX, plotAlt);
       ctx.stroke();
 
-      // Eşik dikey çizgisi
       if (esik > 0) {
         const ex = Math.round(aSol + (Math.min(255, esik * kazanc) / 255) * aGen) + 0.5;
         ctx.strokeStyle = C.esikCizgi;
@@ -1980,6 +2858,7 @@ panelBaslat(
       const akapsamGoster = donduruldu ? !donukVeriYok : p1dRozetDurum !== 'veri_yok';
       const seciliSonIdx = donduruldu ? donukSonIdx : p1dSonIdx;
       const sonIdx = seciliSonIdx >= 0 ? seciliSonIdx : kaynak.sonDizin();
+      const vurgu = akustikVurgu(aktifPalet);
       if (kaynak.boyut > 0 && sonIdx >= 0 && akapsamGoster) {
         const n = kaynak.ornekSayisi[sonIdx]!;
         const profilMenzil = kaynak.profilMenzilM[sonIdx]!;
@@ -1994,7 +2873,6 @@ panelBaslat(
           ctx.rect(aSol, plotUst, aGen, plotYuk);
           ctx.clip();
 
-          // Dolgu + eğri
           ctx.beginPath();
           let ilkPy = plotUst;
           let sonPy = plotUst;
@@ -2015,7 +2893,7 @@ panelBaslat(
           }
           ctx.lineTo(aSol, sonPy);
           ctx.closePath();
-          ctx.fillStyle = C.akapsamDolgu;
+          ctx.fillStyle = vurgu.zarfDolguUst;
           ctx.fill();
 
           ctx.beginPath();
@@ -2028,11 +2906,10 @@ panelBaslat(
             if (i === 0) ctx.moveTo(px, py);
             else ctx.lineTo(px, py);
           }
-          ctx.strokeStyle = C.akapsamCizgi;
+          ctx.strokeStyle = vurgu.zarfCizgi;
           ctx.lineWidth = 1.25;
           ctx.stroke();
 
-          // Derinlik kipinde araç çizgisi işareti
           if (olcekKipi === 'derinlik' && Number.isFinite(aracD)) {
             const ay = degerdenPiksele(aracD, 0, gorunenPencereM, plotUst, plotYuk);
             ctx.strokeStyle = C.aracCizgi;
@@ -2045,7 +2922,6 @@ panelBaslat(
             ctx.setLineDash(KESIK_YOK);
           }
 
-          // Taban tespiti yatay işareti (yalnız taban geçerliyse)
           const sonGecerli = donduruldu ? donukSonGecerli : p1dSonGecerli;
           const sonMesafe = donduruldu ? donukSonMesafeM : p1dSonMesafeM;
           const sonGuv = donduruldu ? donukSonGuven : p1dSonGuven;
@@ -2061,7 +2937,6 @@ panelBaslat(
             ctx.lineTo(aSol + aGen, ty);
             ctx.stroke();
             ctx.setLineDash(KESIK_YOK);
-            // Sol kenarda küçük üçgen imi
             ctx.fillStyle = dusuk ? C.tabanDusuk : C.tabanIzi;
             ctx.beginPath();
             ctx.moveTo(aSol, ty);
@@ -2088,7 +2963,6 @@ panelBaslat(
       ctx.textAlign = 'right';
       ctx.fillText('255', aSol + aGen, plotAlt + 6);
 
-      // ---- 6. Dikey renk çubuğu (0 altta → 255 üstte; ham şiddet; gradyan önbellekli) ----
       if (p1dBarGrad === null || p1dBarPalet !== aktifPalet || p1dBarUst !== plotUst || p1dBarAlt !== plotAlt) {
         const rgbTablo = paletRgbTablosu(aktifPalet);
         const grad = ctx.createLinearGradient(0, plotAlt, 0, plotUst);
@@ -2126,7 +3000,6 @@ panelBaslat(
         ctx.fillText(String(v), barSol + barGen + 4, by);
       }
 
-      // ---- 7. Fare imleci çapraz çizgisi ----
       if (imlecKonum !== null) {
         const { px, py } = imlecKonum;
         if (px >= sol && px <= sol + selaleGen && py >= plotUst && py <= plotAlt) {
@@ -2151,15 +3024,12 @@ panelBaslat(
       const dtMs = sonBoslukTickMs === null ? 0 : Math.max(0, Math.min(2000, simdiMs - sonBoslukTickMs));
       sonBoslukTickMs = simdiMs;
 
-      // (a) Akış bekleniyor mu: bağlı ve canlı koşuyor ya da kayıtta oynatılıyor.
-      // Bağlantı koptuğunda, çalıştırma bittiğinde, durdurulduğunda ya da duraklatıldığında sayaçlar ilerlemez.
       const akisBekleniyor = akisBekleniyorMu(!bayat(), calismaDurum, izlemeOynuyor, DURUM_KOSUYOR, DURUM_IZLEME);
       if (akisBekleniyor) {
         p1dBeklemeGecenMs += dtMs;
         p360BeklemeGecenMs += dtMs;
       }
 
-      // Ping1D: (a) akış beklentisi, (b) profil alımı, (c) taban geçerliliği ayrı değerlendirilir.
       const p1dDurum = ping1dAkisDurumu({
         akisBekleniyor,
         beklemeGecenMs: p1dBeklemeGecenMs,
@@ -2197,7 +3067,6 @@ panelBaslat(
         }
       }
 
-      // Ping360 veri boşluğu (AB-304 (c): veri yokken "Satır hızı" son değerde kalmaz, "—" olur)
       const p360Bosluk = akisVeriYokDurumu(akisBekleniyor, p360BeklemeGecenMs, p360Hiz.medyanAralikMs());
       if (p360Bosluk.yok) {
         p360VeriYokCip.hidden = false;
@@ -2217,7 +3086,6 @@ panelBaslat(
         }
       }
 
-      // Taban haritası rozeti: akış beklenirken hem Ping360 hem Ping1D yoksa uyarı göster
       if (akisBekleniyor && p360Bosluk.yok && p1dDurum.veriYok) {
         haritaVeriYokCip.hidden = false;
         const sn = Math.floor(Math.min(p360Bosluk.gecenS, p1dDurum.gecenS));
@@ -2226,8 +3094,6 @@ panelBaslat(
         haritaVeriYokCip.hidden = true;
       }
 
-      // Gerçek veri kesintisinde sim zamanı ilerliyorsa şelale sağa boşluk kaydırsın (sağ kenar tek yönde ilerler).
-      // Kısa ping aralığı içinde sağ kenarı pingten önce ilerletmemek için kısa boşluk eşiği beklenir.
       if (!donduruldu && akisBekleniyor && simTAlindi && sagSutunNo >= 0 && simTS > sagKenarTS + 0.05) {
         const kisaEsik = kisaBoslukEsigiS(p1dSimAralik.ortalamaS(), zamanPenceresiS / SELALE_GEN);
         if (!Number.isFinite(sonPingTS) || simTS - sonPingTS > kisaEsik) {
@@ -2251,15 +3117,21 @@ panelBaslat(
     const dongu = (t: number): void => {
       requestAnimationFrame(dongu);
       if (document.hidden) return;
+      const simdi = performance.now();
       if (t - sonBoslukKontrol >= 250) {
         sonBoslukKontrol = t;
-        veriBosluguGuncelle(performance.now());
+        veriBosluguGuncelle(simdi);
       }
-      if (t - sonCizim < 40) return;
+      if (t - sonCizim < 33) return;
       sonCizim = t;
-      if (kutupKirli) {
+
+      // Aktif akustik darbe dalga cephesi yayılırken veya tepe tutma sönümlenirken pürüzsüz çiz
+      const dalgaSuruyor = isinTamponu.sonIsin.dolu && simdi - isinTamponu.sonIsin.alimMs < 400;
+      if (kutupKirli || dalgaSuruyor) {
         kutupKirli = false;
-        p360Ciz();
+        p360Ciz(simdi);
+        aScanCiz(simdi);
+        if (p360Imlec !== null) p360ImlecGuncelle();
       }
       if (seritKirli) {
         seritKirli = false;
@@ -2276,6 +3148,8 @@ panelBaslat(
     });
     boyutIzleyici.observe(icerik);
     boyutIzleyici.observe(p360Kart.govde);
+    boyutIzleyici.observe(p360TuvalSar);
+    boyutIzleyici.observe(aScanSar);
     boyutIzleyici.observe(p1dTuvalSar);
   },
   { icerikSinifi: 'sonar-sayfa' },

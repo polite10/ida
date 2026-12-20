@@ -44,9 +44,9 @@ void fragment() {
 			vec3 t2 = texture(doku, vec2(p.y * 0.83 + p.x * 0.56, p.x * 0.83 - p.y * 0.56) * 0.0713 + vec2(0.31, 0.17)).rgb;
 			a *= mix(t1, t2, 0.5) * 1.06;
 		}
-		// Açık kum ile koyu çökel kuşakları; yer yer yeşilimsi alg filmi.
-		a *= mix(0.60, 1.12, smoothstep(0.28, 0.74, buyuk));
-		a = mix(a, a * vec3(0.60, 0.74, 0.50), smoothstep(0.56, 0.78, orta) * 0.5);
+		// Açık güneşli kıyı kumu ile hafif çökel kuşakları; yer yer doğal alg filmi.
+		a *= mix(0.78, 1.16, smoothstep(0.28, 0.74, buyuk));
+		a = mix(a, a * vec3(0.72, 0.84, 0.62), smoothstep(0.56, 0.78, orta) * 0.42);
 		// Kum dalgası (santimetre ölçeğinde sırtlar): eğim dokusu tek eksende sıkıştırılır.
 		vec2 uv = vec2(p.x * 0.88 + p.y * 0.47, p.y * 0.88 - p.x * 0.47) * vec2(1.9, 0.27);
 		vec2 e = texture(ayrinti_1, uv).xy * 2.0 - 1.0;

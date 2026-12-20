@@ -72,6 +72,7 @@ var _sis_yogunlugu := 0.0
 var _kare_ms := 0.0
 var _varsayilan_notu := ""
 var gok_malzemesi: ShaderMaterial
+var env_alt_gok: ProceduralSkyMaterial
 var parcaciklar: GPUParticles3D
 var parcacik_malzemesi: ShaderMaterial
 var _baslangic_ms := 0
@@ -81,6 +82,7 @@ var bant_malzemesi: ShaderMaterial   # sade kademe: su çizgisi geçişi (su_ciz
 var _torpido_gorseller: Array = []   # etkin TorpidoGorsel düğümleri
 var _firlatma_bekleyen := {}         # kimlik → ilk geçerli poz bekleniyor (kare sayacı)
 var _hedef_siralari := {}            # kimlik → sabit TGT-01, TGT-02 sıra numarası
+var _hedef_son_donusum := {}         # kimlik → hedefin son bilinen dünya Transform3D pozu
 var _hedef_sayaci := 0
 var _govde_kutulari := {}        # kimlik → A7 sınır kutusu
 var _govde_turleri := {}         # kimlik → A2 tür (1 = araç, 2 = torpido, 3 = hedef)
@@ -141,6 +143,7 @@ func _ready() -> void:
 		kamera.sarsinti_sifirla()
 		_firlatma_bekleyen.clear()
 		_hedef_siralari.clear()
+		_hedef_son_donusum.clear()
 		_hedef_sayaci = 0
 		_taktik_oto_kuruldu = false
 		hud.bildirim_temizle())
@@ -206,13 +209,24 @@ func _ortami_hazirla() -> void:
 	env_ust.fog_aerial_perspective = 0.0
 	env_ust.fog_sky_affect = 0.0
 
+	env_alt_gok = ProceduralSkyMaterial.new()
+	env_alt_gok.sky_top_color = Color(0.18, 0.56, 0.68)
+	env_alt_gok.sky_horizon_color = Color(0.05, 0.30, 0.42)
+	env_alt_gok.ground_horizon_color = Color(0.04, 0.24, 0.34)
+	env_alt_gok.ground_bottom_color = Color(0.015, 0.10, 0.16)
+	env_alt_gok.sun_angle_max = 36.0
+	var sky_alt := Sky.new()
+	sky_alt.sky_material = env_alt_gok
+	sky_alt.radiance_size = Sky.RADIANCE_SIZE_64
+	sky_alt.process_mode = Sky.PROCESS_MODE_QUALITY
+
 	env_alt = Environment.new()
 	env_alt.background_mode = Environment.BG_SKY
-	env_alt.sky = sky
+	env_alt.sky = sky_alt
 	env_alt.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env_alt.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	env_alt.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env_alt.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_alt.tonemap_exposure = env_ust.tonemap_exposure
+	env_alt.tonemap_exposure = 0.90
 
 	son_islem = MeshInstance3D.new()
 	son_islem.name = "SuAltıSonİşlem"
@@ -256,17 +270,17 @@ func _parcaciklari_kur() -> void:
 	parcaciklar.layers = gostergeler.KATMAN   # operatör görünümü; ileride kamera sensörü karesine girmez (A2-K37)
 	var sm := ParticleProcessMaterial.new()
 	sm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	sm.emission_box_extents = Vector3(5.0, 3.0, 5.0)
+	sm.emission_box_extents = Vector3(4.2, 2.6, 4.2)
 	sm.direction = Vector3(0.3, -1.0, 0.2)
 	sm.spread = 180.0
 	sm.initial_velocity_min = 0.005
-	sm.initial_velocity_max = 0.035
+	sm.initial_velocity_max = 0.032
 	sm.gravity = Vector3(0.004, -0.006, 0.002)
-	sm.scale_min = 0.003
-	sm.scale_max = 0.010
+	sm.scale_min = 0.004
+	sm.scale_max = 0.013
 	var ton := Gradient.new()
 	ton.offsets = PackedFloat32Array([0.0, 1.0])
-	ton.colors = PackedColorArray([Color(0.25, 0.25, 0.25, 0.5), Color(1, 1, 1, 1)])
+	ton.colors = PackedColorArray([Color(0.30, 0.48, 0.52, 0.34), Color(0.70, 0.86, 0.90, 0.66)])
 	var ton_dokusu := GradientTexture1D.new()
 	ton_dokusu.gradient = ton
 	sm.color_initial_ramp = ton_dokusu
@@ -276,6 +290,12 @@ func _parcaciklari_kur() -> void:
 	parcacik_malzemesi = ShaderMaterial.new()
 	parcacik_malzemesi.shader = load("res://golgelendiriciler/parcacik.gdshader")
 	parcacik_malzemesi.render_priority = 110   # su altı son işleminden (100) sonra
+	parcacik_malzemesi.set_shader_parameter("menzil", 5.2)
+	parcacik_malzemesi.set_shader_parameter("yakin_menzil", 0.9)
+	parcacik_malzemesi.set_shader_parameter("uzaklik_sonum", 0.28)
+	parcacik_malzemesi.set_shader_parameter("gorunurluk", 0.24)
+	parcacik_malzemesi.set_shader_parameter("su_karisimi", 0.64)
+	parcacik_malzemesi.set_shader_parameter("yumusaklik", 2.4)
 	q.material = parcacik_malzemesi
 	parcaciklar.draw_pass_1 = q
 	parcaciklar.emitting = false
@@ -285,11 +305,11 @@ func _parcaciklari_kur() -> void:
 
 func _kademe_uygula() -> void:
 	var tam := kademe == 2
-	parcaciklar.amount = 700 if tam else 220
+	parcaciklar.amount = 320 if tam else 110
 	# Kostik: tamda bütün geometriye son işlem uygular; sadede taban malzemesi kendi hesaplar.
-	Ortak.ayarla(&"kostik_gucu", 0.0 if tam else 0.85)
-	son_islem_malzeme.set_shader_parameter("kostik_son", 0.9)
-	son_islem_malzeme.set_shader_parameter("huzme_gucu", 1.0)
+	Ortak.ayarla(&"kostik_gucu", 0.0 if tam else 1.15)
+	son_islem_malzeme.set_shader_parameter("kostik_son", 1.35)
+	son_islem_malzeme.set_shader_parameter("huzme_gucu", 1.15)
 	gunes.directional_shadow_max_distance = 45.0
 	gunes.shadow_enabled = tam
 	env_ust.glow_enabled = tam
@@ -297,8 +317,9 @@ func _kademe_uygula() -> void:
 	env_ust.glow_bloom = 0.05
 	env_ust.glow_hdr_threshold = 1.2
 	env_alt.glow_enabled = tam
-	env_alt.glow_intensity = 0.7
-	env_alt.glow_bloom = 0.08
+	env_alt.glow_intensity = 0.65
+	env_alt.glow_bloom = 0.07
+	env_alt.glow_hdr_threshold = 1.15
 	env_alt.fog_enabled = not tam   # sade: Godot sisi; tam: son işlem
 	# Sade su altı: güneşe doğru bakışta su sütunu aydınlanır (ileri saçılım; Godot sisinin kendi terimi, ek geçiş yok).
 	env_alt.fog_sun_scatter = 0.0 if tam else 0.22
@@ -384,11 +405,35 @@ func _ortam_uygula(o: Dictionary) -> void:
 	env_ust.ambient_light_energy = amb_enerji
 	var bs: Vector3 = su._v3(e.get("b_sonsuz", GORSEL_B_SONSUZ))
 	env_ust.background_energy_multiplier = 1.0
-	env_alt.background_energy_multiplier = 1.0
-	env_alt.ambient_light_color = env_ust.ambient_light_color
-	env_alt.ambient_light_energy = amb_enerji
-	env_alt.ambient_light_sky_contribution = 0.0
+	env_alt.background_energy_multiplier = clampf(0.85 * isik_olcegi, 0.50, 1.15)
+	var amb_n := Vector3(amb.x / amb_payda, amb.y / amb_payda, amb.z / amb_payda)
+	var alt_amb := Vector3(
+		lerpf(amb_n.x, 0.24, 0.38),
+		lerpf(amb_n.y, 0.68, 0.38),
+		lerpf(amb_n.z, 0.78, 0.38)
+	)
+	env_alt.ambient_light_color = Color(alt_amb.x, alt_amb.y, alt_amb.z).linear_to_srgb()
+	env_alt.ambient_light_energy = maxf(amb_enerji * 1.16, 0.65)
+	env_alt.ambient_light_sky_contribution = 0.35
 	env_ust.ambient_light_sky_contribution = 0.0
+	if env_alt_gok != null:
+		var bs_i := bs * isik_olcegi
+		env_alt_gok.sky_top_color = Color(
+			clampf(bs_i.x * 1.4 + 0.08, 0.02, 0.65),
+			clampf(bs_i.y * 2.1 + 0.14, 0.10, 0.85),
+			clampf(bs_i.z * 2.2 + 0.16, 0.14, 0.92)
+		).linear_to_srgb()
+		env_alt_gok.sky_horizon_color = Color(
+			clampf(bs_i.x * 1.1 + 0.02, 0.01, 0.45),
+			clampf(bs_i.y * 1.35 + 0.04, 0.05, 0.65),
+			clampf(bs_i.z * 1.40 + 0.05, 0.08, 0.72)
+		).linear_to_srgb()
+		env_alt_gok.ground_horizon_color = env_alt_gok.sky_horizon_color.darkened(0.22)
+		env_alt_gok.ground_bottom_color = Color(
+			clampf(bs_i.x * 0.55, 0.004, 0.25),
+			clampf(bs_i.y * 0.72, 0.02, 0.40),
+			clampf(bs_i.z * 0.80, 0.03, 0.48)
+		).linear_to_srgb()
 	var bb: Vector3 = su._v3(e.get("beta_b", GORSEL_BETA_B))
 	var bd0: Vector3 = su._v3(e.get("beta_d", GORSEL_BETA_D))
 	env_alt.fog_light_color = Color(bs.x * isik_olcegi, bs.y * isik_olcegi, bs.z * isik_olcegi).linear_to_srgb()
@@ -406,7 +451,8 @@ func _ortam_uygula(o: Dictionary) -> void:
 		taban_isik = Vector3(0.42 * exp(-bd0.x * 2.0 * taban_d), 0.38 * exp(-bd0.y * 2.0 * taban_d),
 			0.28 * exp(-bd0.z * 2.0 * taban_d)) * isik_olcegi * 0.35
 	su.alt_malzeme.set_shader_parameter("taban_yansimasi", taban_isik)
-	parcacik_malzemesi.set_shader_parameter("parcacik_rengi", Vector3(0.35, 0.55, 0.55) * isik_olcegi + bs * isik_olcegi)
+	parcacik_malzemesi.set_shader_parameter("parcacik_rengi", Vector3(0.24, 0.46, 0.50) * isik_olcegi + bs * isik_olcegi * 1.1)
+	parcacik_malzemesi.set_shader_parameter("su_rengi", bs * isik_olcegi)
 	_su_tonu_uygula()
 	if son_islem_malzeme:
 		son_islem_malzeme.set_shader_parameter("beta_d", su._v3(e.get("beta_d", GORSEL_BETA_D)))
@@ -554,6 +600,7 @@ func _sahne_kur(bilgi: Dictionary) -> void:
 	kamera.sarsinti_sifirla()
 	_firlatma_bekleyen.clear()
 	_hedef_siralari.clear()
+	_hedef_son_donusum.clear()
 	_hedef_sayaci = 0
 	_taktik_oto_kuruldu = false
 	hud.bildirim_temizle()
@@ -601,6 +648,8 @@ func _govde_olustur(kimlik: int, varlik: int, tur: int) -> void:
 	govdeler[kimlik] = kok
 	_govde_kutulari[kimlik] = yukleyici.varliklar[varlik].get("sinir_kutusu", {})
 	_govde_turleri[kimlik] = tur
+	if tur == 3:
+		_hedef_son_donusum[kimlik] = kok.global_transform
 	if tur == 3 and not _taktik_oto_kuruldu:
 		_taktik_oto_kuruldu = true
 		if not kamera.kullanici_cevirdi:
@@ -671,6 +720,7 @@ func _nisan_ve_hud_guncelle(arac_dugumu: Node3D, yuzey_y: float) -> void:
 		taktik_nesne_var = true
 		var p := dugum.global_position
 		if tur == 3:
+			_hedef_son_donusum[kimlik] = dugum.global_transform
 			var mesafe := 0.0
 			var kerteriz_deg := 0.0
 			var sapma_deg := 180.0
@@ -747,8 +797,14 @@ func _nisan_ve_hud_guncelle(arac_dugumu: Node3D, yuzey_y: float) -> void:
 
 
 func _isabet_oldu(torpido: int, hedef: int, konum: Vector3, normal: Vector3, bagil_hiz: Vector3) -> void:
+	var hedef_donusum: Variant = null
+	if govdeler.has(hedef) and is_instance_valid(govdeler[hedef]):
+		hedef_donusum = (govdeler[hedef] as Node3D).global_transform
+		_hedef_son_donusum[hedef] = hedef_donusum
+	elif _hedef_son_donusum.has(hedef):
+		hedef_donusum = _hedef_son_donusum[hedef]
 	if patlama != null:
-		patlama.baslat(konum, normal, bagil_hiz)
+		patlama.baslat(konum, normal, bagil_hiz, hedef_donusum)
 	if kamera.has_method("sarsinti_tetikle"):
 		kamera.sarsinti_tetikle(0.09, 0.32)
 	if hud.has_method("bildirim_goster"):
@@ -760,6 +816,8 @@ func _govde_kaldir(kimlik: int) -> void:
 	_firlatma_bekleyen.erase(kimlik)
 	if govdeler.has(kimlik):
 		var n: Node = govdeler[kimlik]
+		if int(_govde_turleri.get(kimlik, 0)) == 3 and n is Node3D and is_instance_valid(n):
+			_hedef_son_donusum[kimlik] = (n as Node3D).global_transform
 		if is_instance_valid(n):
 			n.queue_free()
 		govdeler.erase(kimlik)
@@ -802,6 +860,8 @@ func _process(delta: float) -> void:
 	Ortak.ayarla(&"kostik_zamani", gz)
 	var duraklatildi := a2.calisma_durumu() == 2
 	kamera.duraklatildi = duraklatildi
+	if parcaciklar != null:
+		parcaciklar.speed_scale = 0.0 if duraklatildi else 1.0
 	if not _torpido_gorseller.is_empty():
 		_torpido_gorseller = _torpido_gorseller.filter(func(t): return is_instance_valid(t))
 		for t in _torpido_gorseller:

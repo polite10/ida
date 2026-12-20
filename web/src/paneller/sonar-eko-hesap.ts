@@ -5,7 +5,8 @@
 // veri boşluğu ölçütü, menzil↔piksel dönüşümü ve sabit boyutlu ping geçmişi halkası.
 // Hedef algılama, sınıflandırma ya da izleme içermez.
 
-export type EkoPaletAdi = 'iskandil' | 'kehribar' | 'gri';
+export type EkoPaletAdi = 'kehribar' | 'derin_siyan' | 'termal' | 'iskandil' | 'gri';
+export const VARSAYILAN_SONAR_PALETI: EkoPaletAdi = 'kehribar';
 export type EkoOlcekKipi = 'menzil' | 'derinlik';
 export type MenzilPencereSecenegi = 'oto' | 5 | 10 | 20 | 50;
 
@@ -124,14 +125,45 @@ export interface SelaleDoldurmaAraligi {
 }
 
 export const PALET_ADLARI: Readonly<Record<EkoPaletAdi, string>> = {
+  kehribar: 'Kehribar (Oculus)',
+  derin_siyan: 'Derin Siyan',
+  termal: 'Termal',
   iskandil: 'İskandil',
-  kehribar: 'Kehribar',
-  gri: 'Gri',
+  gri: 'Akustik Gri',
 };
 
 type Durak = readonly [number, readonly [number, number, number]];
 
 const PALET_DURAKLARI: Readonly<Record<EkoPaletAdi, readonly Durak[]>> = {
+  // Zifiri akustik gölge → koyu bronz/kahve → parlak kehribar → sıcak altın-fildişi (Oculus / Tritech tarzı)
+  kehribar: [
+    [0, [4, 4, 5]],
+    [0.1, [24, 13, 6]],
+    [0.28, [86, 40, 10]],
+    [0.54, [186, 98, 16]],
+    [0.78, [242, 184, 64]],
+    [0.92, [252, 232, 162]],
+    [1, [255, 252, 240]],
+  ],
+  // Zifiri derin su gölgesi → koyu petrol → Kongsberg derin deniz siyanı → açık buz-beyaz
+  derin_siyan: [
+    [0, [3, 7, 12]],
+    [0.14, [6, 26, 44]],
+    [0.34, [10, 68, 96]],
+    [0.58, [22, 136, 158]],
+    [0.8, [102, 214, 216]],
+    [0.94, [202, 246, 244]],
+    [1, [248, 254, 255]],
+  ],
+  // Akustik magma / termal (tekdüze artan algılanan parlaklık)
+  termal: [
+    [0, [5, 3, 10]],
+    [0.18, [34, 11, 64]],
+    [0.4, [118, 28, 96]],
+    [0.62, [206, 68, 56]],
+    [0.82, [248, 162, 34]],
+    [1, [254, 248, 206]],
+  ],
   // Koyu lacivert → mavi → yeşil → sarı → kırmızı (klasik deniz iskandili)
   iskandil: [
     [0, [6, 12, 26]],
@@ -140,18 +172,12 @@ const PALET_DURAKLARI: Readonly<Record<EkoPaletAdi, readonly Durak[]>> = {
     [0.74, [238, 212, 52]],
     [1, [240, 56, 44]],
   ],
-  // Siyah → kehribar → beyaz (tekdüze artan parlaklık)
-  kehribar: [
-    [0, [6, 5, 4]],
-    [0.28, [84, 38, 6]],
-    [0.58, [204, 118, 18]],
-    [0.84, [248, 198, 86]],
-    [1, [255, 252, 242]],
-  ],
-  // Siyah → gri → beyaz (tekdüze artan parlaklık)
+  // Zifiri gölge → soğuk taş grisi → sıcak akustik kemik/beyaz
   gri: [
-    [0, [6, 8, 10]],
-    [1, [255, 255, 255]],
+    [0, [5, 6, 8]],
+    [0.45, [102, 108, 112]],
+    [0.82, [204, 206, 202]],
+    [1, [252, 252, 248]],
   ],
 };
 
@@ -173,8 +199,10 @@ function paletUret(duraklar: readonly Durak[]): readonly Rgb[] {
 }
 
 const RGB_ONBELLEK: Readonly<Record<EkoPaletAdi, readonly Rgb[]>> = {
-  iskandil: paletUret(PALET_DURAKLARI.iskandil),
   kehribar: paletUret(PALET_DURAKLARI.kehribar),
+  derin_siyan: paletUret(PALET_DURAKLARI.derin_siyan),
+  termal: paletUret(PALET_DURAKLARI.termal),
+  iskandil: paletUret(PALET_DURAKLARI.iskandil),
   gri: paletUret(PALET_DURAKLARI.gri),
 };
 
@@ -188,8 +216,10 @@ function lutOlustur(tablo: readonly Rgb[]): Uint32Array {
 }
 
 const LUT_ONBELLEK: Readonly<Record<EkoPaletAdi, Uint32Array>> = {
-  iskandil: lutOlustur(RGB_ONBELLEK.iskandil),
   kehribar: lutOlustur(RGB_ONBELLEK.kehribar),
+  derin_siyan: lutOlustur(RGB_ONBELLEK.derin_siyan),
+  termal: lutOlustur(RGB_ONBELLEK.termal),
+  iskandil: lutOlustur(RGB_ONBELLEK.iskandil),
   gri: lutOlustur(RGB_ONBELLEK.gri),
 };
 

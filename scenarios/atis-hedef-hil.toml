@@ -50,14 +50,21 @@ yukseklik = 0.0
 [ortam.su]
 sicaklik_c = 20.0
 
+[ortam.dalga]
+spektrum = "jonswap"
+hs = 0.12
+tepe_periyodu_ns = 3_200_000_000
+yon = 0.35
+bilesen_sayisi = 3
+
 [ortam.su_optigi]
-beta_d_m = [0.14, 0.045, 0.035]
-beta_b_m = [0.06, 0.035, 0.030]
-b_sonsuz_rgb_dogrusal = [0.015, 0.12, 0.19]
+beta_d_m = [0.36, 0.068, 0.050]
+beta_b_m = [0.18, 0.068, 0.058]
+b_sonsuz_rgb_dogrusal = [0.010, 0.13, 0.19]
 
 [ortam.isik]
-gunes_yonu_n = [0.4649905549752772, -0.3487429162314579, -0.8137334712067349]
-ortam_isigi_rgb_dogrusal = [0.40, 0.50, 0.65]
+gunes_yonu_n = [0.4998001, 0.2798881, -0.8196722]
+ortam_isigi_rgb_dogrusal = [0.38, 0.48, 0.62]
 
 [hedefler.hedef_1]
 kimlik = 1

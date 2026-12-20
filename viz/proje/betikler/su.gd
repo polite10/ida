@@ -94,7 +94,9 @@ func optik(o: Dictionary, isik_olcegi: float) -> void:
 		ust_malzeme.set_shader_parameter("su_rengi", bs * isik_olcegi)
 		ust_malzeme.set_shader_parameter("sonum", (bd.x + bd.y + bd.z) / 3.0)
 		ust_malzeme.set_shader_parameter("sacilim", (bb.x + bb.y + bb.z) / 3.0)
-	alt_malzeme.set_shader_parameter("yansima_rengi", bs * isik_olcegi * 0.55)
+	# Alttan yüzey yansıması: su_alt.gdshader kendi derinlik/açı aydınlığını ve kırılma parıltılarını
+	# uygular; 0,55 kırpması olmadan tam B∞ bazını ver (çift kararmayı ve koyu tavan etkisini önler).
+	alt_malzeme.set_shader_parameter("yansima_rengi", bs * isik_olcegi)
 
 
 ## Havuz düzlemini A7 örneğinin tabanından türet; uzunluk, genişlik ve yönelim modele aittir.

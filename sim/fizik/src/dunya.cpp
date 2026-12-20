@@ -356,6 +356,8 @@ std::string Dunya::Ic::kur(const AracParametreleri& a, const OrtamParametreleri&
         return hata("SayisalAyarlar", "yuzey_sonumu_gecis_derinligi pozitif ve sonlu olmalı");
     }
     if (!(s.torpido_itki_n >= 0.0) || !sonlu(s.torpido_itki_n) ||
+        !(s.torpido_motor_gecikme_s >= 0.0) || !sonlu(s.torpido_motor_gecikme_s) ||
+        !(s.torpido_itki_rampa_s >= 0.0) || !sonlu(s.torpido_itki_rampa_s) ||
         !(s.torpido_yanma_s >= 0.0) || !sonlu(s.torpido_yanma_s) ||
         !(s.torpido_omur_s > 0.0) || !sonlu(s.torpido_omur_s)) {
         return hata("SayisalAyarlar", "torpido tahrik ve ömür parametreleri sonlu ve geçerli olmalı");
